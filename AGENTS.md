@@ -335,6 +335,10 @@ Most GitHub Actions workflows are path-scoped:
   summary with deltas against the default branch.
 - Both coverage summaries warn, without failing, below
   `.github/coverage-minimums.json`.
+- `e2e-minimega.yml` runs the `src/go/e2e/` tests against a real minimega and
+  KVM guests, one runner per shard of `.github/e2e/shards.json`, when `src/go/`
+  or the E2E setup changes and nightly, and the apps and images repositories
+  call it (see `src/go/e2e/README.md`).
 - `examples.yml` checks the Python example.
 - `docs.yml` builds the docs and API reference for pull requests and publishes
   them to GitHub Pages from `main` (only its deploy job can write).
