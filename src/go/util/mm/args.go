@@ -31,6 +31,27 @@ func ValidateArg(s string) error {
 	return ValidateQuotedArg(s)
 }
 
+// ValidateWord returns an error wrapping ErrUnsafeArg unless minimega reads s,
+// written bare, as one argument: s is not empty and has no white space,
+// control character, quote, backslash or "#". Unlike ValidateArg, it allows a
+// "$" or a URL scheme, which minimega expands or fetches as the topology may
+// intend, such as $IMAGES in a disk path.
+func ValidateWord(s string) error {
+	if s == "" {
+		return fmt.Errorf("%w: empty value", ErrUnsafeArg)
+	}
+
+	unsafe := func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\#`, r)
+	}
+
+	if i := strings.IndexFunc(s, unsafe); i >= 0 {
+		return unsafeRune(s, i)
+	}
+
+	return nil
+}
+
 // ValidateQuotedArg returns an error wrapping ErrUnsafeArg unless minimega takes s, double-quoted, as one literal
 // argument: UTF-8 with no quote, backslash, "$", control character but \n or \t, or file:/http:/https:/tar: scheme.
 func ValidateQuotedArg(s string) error {
