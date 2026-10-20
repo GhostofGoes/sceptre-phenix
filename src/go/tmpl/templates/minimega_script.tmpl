@@ -6,7 +6,7 @@ vlans range {{ . }}
 
 {{- range $alias, $id := .VLANs.Aliases }}
   {{ if ne $id 0 }}
-vlans add {{ $alias }} {{ $id }}
+vlans add {{ mmWord "VLAN alias" $alias }} {{ $id }}
   {{- end }}
 {{- end }}
 
@@ -25,14 +25,15 @@ ns add-host localhost
     {{- end }}
 
 {{/* added space to place hostname above relevant block */}}
-## VM: {{ .General.Hostname }} ##
+## VM: {{ .ScriptWord "hostname" .General.Hostname }} ##
     {{- if (derefBool .General.DoNotBoot) }}
 ## DoNotBoot: {{ derefBool .General.DoNotBoot }} ##
     {{- else }}
         {{- if (derefBool .General.Snapshot) }}
+            {{- $node := . }}
             {{- $hostname := .General.Hostname }}
             {{- range $i, $drive := .Hardware.Drives }}
-disk snapshot {{ $drive.Image }} {{ $.DriveSnapshotName $hostname $i }}
+disk snapshot {{ $node.ScriptWord (printf "drive %d image" (addInt $i 1)) $drive.Image }} {{ $.DriveSnapshotName $hostname $i }}
             {{- end }}
             {{- $firstDrive := index .Hardware.Drives 0 }}
             {{- if ne $firstDrive.GetInjectPartition 0 }}
@@ -43,31 +44,31 @@ disk snapshot {{ $drive.Image }} {{ $.DriveSnapshotName $hostname $i }}
         {{- end }}
 clear vm config
         {{- if ne (index $.Schedules .General.Hostname) "" }}
-vm config schedule {{ index $.Schedules .General.Hostname }}
+vm config schedule {{ .ScriptWord "schedule host" (index $.Schedules .General.Hostname) }}
         {{- end }}
         {{- /* minimega checks cpu and net against the machine type, so it comes first */}}
         {{- if and .Hardware.Machine (not (index .Advanced "machine")) }}
 vm config machine {{ .Hardware.Machine }}
         {{- end }}
 vm config vcpus {{ .Hardware.VCPU }}
-vm config cpu {{ .Hardware.CPU }}
+vm config cpu {{ .ScriptWord "CPU" .Hardware.CPU }}
 vm config memory {{ .Hardware.Memory }}
 vm config snapshot {{ derefBool .General.Snapshot }}
         {{- if (derefBool .General.Snapshot) }}
-vm config disk {{ .Hardware.DiskConfig ($.SnapshotName .General.Hostname) }}
+vm config disk {{ .DiskConfig ($.SnapshotName .General.Hostname) }}
         {{- else }}
-vm config disk {{ .Hardware.DiskConfig "" }}
+vm config disk {{ .DiskConfig "" }}
         {{- end }}
         {{- if and .EffectiveVGA (not (index .Advanced "vga")) }}
 vm config vga {{ .EffectiveVGA }}
         {{- end }}
         {{- if .Network }}
-vm config net {{ .Network.InterfaceConfig }}
+vm config net {{ .InterfaceConfig }}
         {{- end }}
         {{- if eq .General.VMType "kvm" }}
 .preprocess false vm config qemu-override "-vnc unix:" "-vnc lossy=on,vnc=unix:"
         {{- end }}
-        {{- range $config, $value := .Advanced }}
+        {{- range $config, $value := .AdvancedConfig }}
 vm config {{ $config }} {{ $value }}
         {{- end }}
         {{- range $match, $replacement := .Overrides }}
@@ -76,6 +77,6 @@ vm config {{ $config }} {{ $value }}
         {{- range $label, $value := .Labels }}
 .preprocess false vm config tags "{{ escapeQuoted $label }}" "{{ escapeQuoted $value }}"
         {{- end }}
-vm launch {{ .General.VMType }} {{ .General.Hostname }}
+vm launch {{ .ScriptWord "VM type" .General.VMType }} {{ .General.Hostname }}
     {{- end }}
 {{- end }}
