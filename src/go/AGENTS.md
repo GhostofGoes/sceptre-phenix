@@ -221,4 +221,6 @@ uploading any failing input. `.github/workflows/security.yml` reports
 govulncheck findings in the job summary without failing (locally,
 `scripts/vuln-report.sh go` with `govulncheck` installed). Go changes can also
 trigger `.github/workflows/e2e.yml` because browser smoke tests build and run
-the backend. Keep workflow paths, Go/tool versions, and local commands aligned.
+the backend, and `.github/workflows/e2e-minimega.yml` runs the `e2e`
+build-tagged tests in `e2e/` against a real minimega; `go test ./...` does not
+build them. Keep workflow paths, Go/tool versions, and local commands aligned.
