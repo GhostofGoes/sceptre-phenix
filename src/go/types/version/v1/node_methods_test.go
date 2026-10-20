@@ -22,7 +22,8 @@ func TestNodeDelayed(t *testing.T) {
 	}{
 		{name: "no delay", want: ""},
 		{name: "empty delay", delay: &Delay{}, want: ""},
-		{name: "timer", delay: &Delay{TimerF: "5m", UserF: true}, want: "timer:5m"},
+		{name: "timer", delay: &Delay{TimerF: "5m"}, want: "timer:5m"},
+		{name: "user over timer", delay: &Delay{TimerF: "5m", UserF: true}, want: "user"},
 		{name: "user", delay: &Delay{UserF: true, C2F: []C2Delay{{HostnameF: "a"}}}, want: "user"},
 		{name: "c2", delay: &Delay{C2F: []C2Delay{{HostnameF: "a"}, {HostnameF: "b", UseUUIDF: true}}}, want: "cc:a,b"},
 	}
@@ -179,8 +180,8 @@ func TestNodeAddDeletion(t *testing.T) {
 		t.Errorf("deletions (-want +got):\n%s", diff)
 	}
 
-	if got := n.FileDeletions(); got != `"/tmp/a","/tmp/b"` {
-		t.Errorf("FileDeletions() = %q", got)
+	if got, err := n.FileDeletions(); err != nil || got != `"/tmp/a","/tmp/b"` {
+		t.Errorf("FileDeletions() = %q, %v", got, err)
 	}
 
 	if d := n.Deletions()[0]; d.Path() != "/tmp/a" || d.Description() != "replaced" {
@@ -371,12 +372,12 @@ func TestHardwareDiskConfig(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := h.DiskConfig(tt.snapshot); got != tt.want {
-			t.Errorf("DiskConfig(%q) = %q, want %q", tt.snapshot, got, tt.want)
+		if got, err := h.DiskConfig(tt.snapshot); err != nil || got != tt.want {
+			t.Errorf("DiskConfig(%q) = %q, %v, want %q", tt.snapshot, got, err, tt.want)
 		}
 	}
 
-	if got := (Hardware{}).DiskConfig("snap"); got != "" {
-		t.Errorf("DiskConfig() with no drives = %q, want empty", got)
+	if got, err := (Hardware{}).DiskConfig("snap"); err != nil || got != "" {
+		t.Errorf("DiskConfig() with no drives = %q, %v, want empty", got, err)
 	}
 }
