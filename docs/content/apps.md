@@ -47,8 +47,10 @@ annotation when you create the experiment (see
 
 The `startup` app generates scripts that configure supported guest operating
 systems when an experiment starts. These scripts configure settings such as the
-hostname, time zone, and network interfaces. [Scenario](configuration.md#scenario) metadata for the app can
-also add settings such as Windows domain membership.
+hostname, time zone, and network interfaces. On Linux guests they also set each
+interface's `mtu` from the topology; an interface without one keeps the guest's
+MTU. [Scenario](configuration.md#scenario) metadata for the app can also add
+settings such as Windows domain membership.
 
 By default, phēnix injects the generated scripts into the VM's first drive. For
 images where disk injection is unavailable or intentionally disabled, phēnix
@@ -69,7 +71,7 @@ The supported metadata is:
 
 | Metadata | Guest OS | Fields | Result |
 |----------|----------|--------|--------|
-| `domain_controller` | Linux, RHEL, or CentOS | `domain`, `username`, `password` | Joins the guest to the domain with `realm join`. |
+| `domain_controller` | Linux, RHEL, or CentOS | `domain`, `username`, `password` | Joins the guest to the domain with `realm join`, unless `realm list` already lists it. |
 | `domain_controller` | Windows | `domain`, `ip`, `username`, `password` | Uses `ip` as the first network adapter's DNS server, then joins the domain. |
 | `auto_logon` | Windows | `username`, `password`, and optional `local` | Configures automatic logon. |
 
@@ -419,10 +421,12 @@ the [topology](configuration.md#topology) (see the
 
 For each VM with an `os_type` of `linux` and at least one serial interface, the
 app generates a script that starts a `socat` process for each serial interface.
-The process creates a pseudo-terminal at the `device` path of the interface, at
-its `baud_rate`, and carries the serial traffic over UDP multicast on its
+The process creates a pseudo-terminal and links it at the `device` path of the
+interface, replacing whatever is there, at its `baud_rate`, and carries the serial traffic over UDP multicast on its
 `udp_port`. The script also adds a route for multicast traffic through the
-address of the interface.
+address of the interface. Use a `device` path the guest does not already have,
+such as the schema default `/dev/ttyphenix0`: `/dev/ttyS0` is the guest's own
+first serial port.
 
 The app adds the script to the VM as a disk injection at
 `/etc/phenix/serial-startup.bash`, along with the `serial-startup.service`
@@ -455,10 +459,10 @@ spec:
             type: serial
             udp_port: 8989
             baud_rate: 9600
-            device: /dev/ttyS0
+            device: /dev/ttyphenix0
 ```
 
-With this interface, `/dev/ttyS0` in the VM is a 9600 baud serial port. Its
+With this interface, `/dev/ttyphenix0` in the VM is a 9600 baud serial port. Its
 traffic reaches the other VMs that have a serial interface in the same subnet
 (`10.0.0.0/24`) with UDP port 8989.
 
