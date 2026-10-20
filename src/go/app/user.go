@@ -183,18 +183,43 @@ func (u UserApp) shellOut(ctx context.Context, action Action, exp *types.Experim
 		return fmt.Errorf("unmarshaling experiment from JSON: %w", err)
 	}
 
+	return u.adoptResult(action, exp, result, stdOut)
+}
+
+// adoptResult takes into exp what the app's stage may change of the
+// experiment it returned, whose JSON is output.
+func (u UserApp) adoptResult(action Action, exp, result *types.Experiment, output []byte) error {
 	if action == ActionConfigure || action == ActionPreStart || action == ActionCleanup {
-		if err := preserveAppHardware(exp.Spec, result.Spec, stdOut); err != nil {
+		if err := preserveAppHardware(exp.Spec, result.Spec, output); err != nil {
 			return fmt.Errorf("applying hardware settings from user app %s: %w", u.options.Name, err)
 		}
-
-		exp.SetSpec(result.Spec)
 	}
 
 	switch action {
 	case ActionConfigure, ActionPreStart:
-		// These stages only return spec updates.
-	case ActionPostLaunch, ActionPostStart, ActionRunning, ActionCleanup:
+		if err := checkInjections(result.Spec); err != nil {
+			return fmt.Errorf("user app %s returned an experiment phenix refuses: %w", u.options.Name, err)
+		}
+
+		exp.SetSpec(result.Spec)
+	case ActionPostLaunch, ActionPostStart, ActionRunning:
+		if metadata, ok := result.Status.AppStatus()[u.options.Name]; ok {
+			exp.Status.SetAppStatus(u.options.Name, metadata)
+		}
+	case ActionCleanup:
+		// Nothing renders the spec of a stopping experiment, and failing here
+		// would skip the cleanup of every app after this one; the next
+		// configure or start refuses the spec instead.
+		if err := checkInjections(result.Spec); err != nil {
+			plog.Warn(
+				plog.TypePhenixApp,
+				"user app returned an experiment the next configure or start refuses",
+				"app", u.options.Name, "exp", exp.Metadata.Name, "err", err,
+			)
+		}
+
+		exp.SetSpec(result.Spec)
+
 		if metadata, ok := result.Status.AppStatus()[u.options.Name]; ok {
 			exp.Status.SetAppStatus(u.options.Name, metadata)
 		}
@@ -280,4 +305,35 @@ func appTopology(spec ifaces.ExperimentSpec) *v1.TopologySpec {
 func appKVMNode(node *v1.Node) bool {
 	return node != nil && !node.External() && node.GeneralF != nil && node.GeneralF.HostnameF != "" &&
 		(node.GeneralF.VMTypeF == "kvm" || node.GeneralF.VMTypeF == "")
+}
+
+// checkInjections refuses an experiment spec a user app returned when a node
+// minimega launches has an injection, a deletion or an advanced setting
+// phenix refuses, such as an injection that names no source, which the
+// minimega script would render as the experiment's base directory. External
+// nodes are never injected into or launched.
+func checkInjections(spec ifaces.ExperimentSpec) error {
+	if spec == nil {
+		return nil
+	}
+
+	for _, node := range spec.Topology().Nodes() {
+		if node.External() {
+			continue
+		}
+
+		if err := v1.CheckInjections(node.Injections()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
+		}
+
+		if err := v1.CheckDeletions(node.Deletions()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
+		}
+
+		if err := v1.CheckAdvanced(node.Advanced()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
+		}
+	}
+
+	return nil
 }
