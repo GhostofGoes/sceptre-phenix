@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/hashicorp/go-multierror"
 	"inet.af/netaddr"
@@ -101,18 +100,8 @@ func (t *Tap) createTaps(ctx context.Context, exp *types.Experiment, stage strin
 	}
 
 	// Check every tap in each stage, before minimega is asked for anything.
-	var vlans []string
-
-	for _, tp := range amd.Taps {
-		if err := tp.Validate(); err != nil {
-			return fmt.Errorf("checking %s app metadata: %w", t.Name(), err)
-		}
-
-		if slices.Contains(vlans, tp.VLAN) {
-			return fmt.Errorf("checking %s app metadata: more than one tap for VLAN %s", t.Name(), tp.VLAN)
-		}
-
-		vlans = append(vlans, tp.VLAN)
+	if err := validateTaps(amd.Taps); err != nil {
+		return fmt.Errorf("checking %s app metadata: %w", t.Name(), err)
 	}
 
 	// Only create taps during the stage the app is configured to run in.
@@ -138,6 +127,7 @@ func (t *Tap) createTaps(ctx context.Context, exp *types.Experiment, stage strin
 	pairs := t.discoverUsedPairs()
 
 	status := TapAppStatus{Host: host} //nolint:exhaustruct // partial initialization
+	appName := t.Name()
 
 	for _, t := range amd.Taps {
 		opts := []tap.Option{tap.Experiment(exp.Metadata.Name), tap.UsedPairs(pairs)}
@@ -153,7 +143,17 @@ func (t *Tap) createTaps(ctx context.Context, exp *types.Experiment, stage strin
 
 		pair, err := t.Create(host)
 		if err != nil {
-			return fmt.Errorf("creating host tap for VLAN %s: %w", t.VLAN, err)
+			err = fmt.Errorf("creating host tap for VLAN %s: %w", t.VLAN, err)
+
+			// No status is recorded for a failed stage, so nothing else would
+			// delete the taps already created; record the ones left, if any.
+			if left, delErr := deleteTaps(exp, host, status.Taps); delErr != nil {
+				exp.Status.SetAppStatus(appName, TapAppStatus{Host: host, Taps: left})
+
+				return multierror.Append(err, delErr)
+			}
+
+			return err
 		}
 
 		if !pair.IsZero() {
@@ -193,6 +193,11 @@ func (Tap) Running(ctx context.Context, exp *types.Experiment) error {
 }
 
 func (t *Tap) Cleanup(ctx context.Context, exp *types.Experiment) error {
+	return t.deleteRecordedTaps(exp)
+}
+
+// deleteRecordedTaps deletes the taps the app's status records.
+func (t *Tap) deleteRecordedTaps(exp *types.Experiment) error {
 	if _, ok := exp.Status.AppStatus()[t.Name()]; !ok {
 		// No status was ever recorded for this app, meaning its taps were never
 		// created. This happens, for example, when the app is configured to run
@@ -209,24 +214,19 @@ func (t *Tap) Cleanup(ctx context.Context, exp *types.Experiment) error {
 		return fmt.Errorf("getting experiment status for %s app: %w", t.Name(), err)
 	}
 
-	var (
-		host = status.Host
-		errs error
-	)
+	// minimega fails to delete a tap that is gone, so a status that still
+	// listed the deleted taps would fail every later trigger and cleanup.
+	left, err := deleteTaps(exp, status.Host, status.Taps)
+	if err != nil {
+		status.Taps = left
+		exp.Status.SetAppStatus(t.Name(), status)
 
-	for _, t := range status.Taps {
-		t.Init(exp.Spec.DefaultBridge(), tap.Experiment(exp.Metadata.Name))
-
-		err := t.Delete(host)
-		if err != nil {
-			errs = multierror.Append(
-				errs,
-				fmt.Errorf("deleting host tap for VLAN %s: %w", t.VLAN, err),
-			)
-		}
+		return err
 	}
 
-	return errs
+	exp.Status.SetAppStatus(t.Name(), nil)
+
+	return nil
 }
 
 func (t Tap) discoverUsedPairs() []netaddr.IPPrefix {
@@ -251,4 +251,52 @@ func (t Tap) discoverUsedPairs() []netaddr.IPPrefix {
 	}
 
 	return pairs
+}
+
+// validateTaps checks every configured tap before any is created, so a refused
+// configuration leaves nothing on the host.
+func validateTaps(taps []*tap.Tap) error {
+	vlans := make(map[string]struct{}, len(taps))
+
+	for i, tp := range taps {
+		if tp == nil {
+			return fmt.Errorf("taps[%d] of the tap app is empty", i)
+		}
+
+		if _, ok := vlans[tp.VLAN]; ok {
+			return fmt.Errorf("more than one tap for VLAN %s", tp.VLAN)
+		}
+
+		vlans[tp.VLAN] = struct{}{}
+
+		if err := tp.Validate(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// deleteTaps deletes the given taps from host. It returns the taps it failed
+// to delete and every failure.
+func deleteTaps(exp *types.Experiment, host string, taps []*tap.Tap) ([]*tap.Tap, error) {
+	var (
+		left []*tap.Tap
+		errs error
+	)
+
+	for _, tp := range taps {
+		tp.Init(exp.Spec.DefaultBridge(), tap.Experiment(exp.Metadata.Name))
+
+		err := tp.Delete(host)
+		if err != nil {
+			left = append(left, tp)
+			errs = multierror.Append(
+				errs,
+				fmt.Errorf("deleting host tap for VLAN %s: %w", tp.VLAN, err),
+			)
+		}
+	}
+
+	return left, errs
 }
