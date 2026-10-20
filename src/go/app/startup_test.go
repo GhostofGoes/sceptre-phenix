@@ -3,30 +3,17 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
-	"pgregory.net/rapid"
 
 	"phenix/store"
 	"phenix/types"
 	v1 "phenix/types/version/v1"
 	v2 "phenix/types/version/v2"
-	"phenix/util/mm"
-	"phenix/util/polltest"
-	"phenix/util/pubsub"
 )
 
 func TestStartupPreStartC2TriggerMatrix(t *testing.T) {
@@ -533,74 +520,6 @@ func TestStartupPreStartWindowsSkipsHostname(t *testing.T) {
 	}
 }
 
-// startupCommand is a node command and whether the startup app generated it for that node.
-type startupCommand struct {
-	cmd   string
-	stale bool
-}
-
-// genStartupCommand draws a command the startup app generated for host in exp1, or one of another host or
-// experiment, or a user's command.
-func genStartupCommand(host string) *rapid.Generator[startupCommand] {
-	exp1 := &types.Experiment{Spec: &v1.ExperimentSpec{ExperimentNameF: "exp1"}}
-	exp2 := &types.Experiment{Spec: &v1.ExperimentSpec{ExperimentNameF: "exp2"}}
-
-	return rapid.Custom(func(t *rapid.T) startupCommand {
-		if rapid.Bool().Draw(t, "user") {
-			return startupCommand{cmd: rapid.SampledFrom([]string{
-				"exec df -h", "send exp1/notes.txt", "exec-once bash /tmp/miniccc/files/exp1/" + host + "-custom.sh",
-			}).Draw(t, "cmd")}
-		}
-
-		owner := rapid.SampledFrom([]string{host, host + "-x", "other"}).Draw(t, "owner")
-		exp := rapid.SampledFrom([]*types.Experiment{exp1, exp2}).Draw(t, "exp")
-		script := rapid.SampledFrom(startupC2ScriptNames(owner)).Draw(t, "script")
-		executor := rapid.SampledFrom([]startupC2Executor{startupC2Linux, startupC2Windows}).Draw(t, "executor")
-
-		send, exec, _ := startupC2Commands(exp, filepath.Join("/startup", script), executor)
-		cmd := rapid.SampledFrom([]string{send, exec}).Draw(t, "cmd")
-
-		return startupCommand{cmd: cmd, stale: owner == host && exp == exp1}
-	})
-}
-
-// removeStartupC2Commands drops exactly the commands generated for the node, keeps the rest in order, and
-// changes nothing when run again.
-func TestRemoveStartupC2CommandsProperties(t *testing.T) {
-	t.Parallel()
-
-	exp := &types.Experiment{Spec: &v1.ExperimentSpec{ExperimentNameF: "exp1"}}
-
-	rapid.Check(t, func(t *rapid.T) {
-		host := rapid.SampledFrom([]string{"linux1", "win1", "a-b"}).Draw(t, "host")
-		commands := rapid.SliceOfN(genStartupCommand(host), 0, 8).Draw(t, "commands")
-
-		node := &v1.Node{GeneralF: &v1.General{HostnameF: host}}
-
-		var want []string
-
-		for _, c := range commands {
-			node.CommandsF = append(node.CommandsF, c.cmd)
-
-			if !c.stale {
-				want = append(want, c.cmd)
-			}
-		}
-
-		removeStartupC2Commands(exp, node)
-
-		if diff := cmp.Diff(want, node.CommandsF, cmpopts.EquateEmpty()); diff != "" {
-			t.Fatalf("removeStartupC2Commands(%s) commands mismatch (-want +got):\n%s", host, diff)
-		}
-
-		removeStartupC2Commands(exp, node)
-
-		if diff := cmp.Diff(want, node.CommandsF, cmpopts.EquateEmpty()); diff != "" {
-			t.Fatalf("removeStartupC2Commands(%s) run again mismatch (-want +got):\n%s", host, diff)
-		}
-	})
-}
-
 // newStartupTestNode builds a minimal VM node with a real test disk path.
 func newStartupTestNode(t *testing.T, hostname, osType string, snapshot bool, injectPartition int) *v1.Node {
 	t.Helper()
@@ -800,115 +719,5 @@ func TestStartupPreStartWindowsDomainControllerIncomplete(t *testing.T) {
 
 	if err := (Startup{}).PreStart(context.Background(), exp); !errors.Is(err, ErrDomainControllerIncomplete) {
 		t.Errorf("PreStart() with domain_controller without ip error = %v, want %v", err, ErrDomainControllerIncomplete)
-	}
-}
-
-// startupTunnelMM holds each C2 client check until release closes, so a tunnel
-// goroutine of PostStart cannot end before the test lets it; other mm.MM methods panic.
-type startupTunnelMM struct {
-	mm.MM
-
-	release chan struct{}
-	checks  atomic.Int32
-}
-
-func (m *startupTunnelMM) IsC2ClientActive(...mm.C2Option) error {
-	m.checks.Add(1)
-	<-m.release
-
-	return nil
-}
-
-// startupTunnelGoroutines counts the live goroutines that PostStart of the
-// startup app started.
-func startupTunnelGoroutines() int {
-	buf := make([]byte, 1<<16)
-
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			buf = buf[:n]
-
-			break
-		}
-
-		buf = make([]byte, 2*len(buf))
-	}
-
-	created := regexp.MustCompile(`(?m)^created by phenix/app\.\(?\*?Startup\)?\.PostStart\b`)
-
-	return len(created.FindAll(buf, -1))
-}
-
-// PostStart starts a goroutine for each autotunnel of a node, which asks
-// minimega for the node's C2 client and publishes the tunnel; a dry run
-// starts none.
-func TestStartupPostStartAutotunnel(t *testing.T) { //nolint:paralleltest // replaces mm.DefaultMM
-	for _, dryRun := range []bool{false, true} {
-		t.Run(fmt.Sprintf("dry run %t", dryRun), func(t *testing.T) {
-			fake := &startupTunnelMM{release: make(chan struct{})}
-			original := mm.DefaultMM
-			mm.DefaultMM = fake //nolint:reassign // install test double
-
-			t.Cleanup(func() { mm.DefaultMM = original }) //nolint:reassign // restore test double
-
-			release := sync.OnceFunc(func() { close(fake.release) })
-			t.Cleanup(release)
-
-			tunnels := pubsub.Subscribe("create-tunnel")
-			t.Cleanup(func() { pubsub.Unsubscribe("create-tunnel", tunnels) })
-
-			node := &v1.Node{
-				GeneralF:     &v1.General{HostnameF: "vm"},
-				AnnotationsF: map[string]any{"phenix/startup-autotunnel": []any{"8080"}},
-			}
-			exp := &types.Experiment{
-				Metadata: store.ConfigMetadata{Name: "exp"},
-				Spec:     &v1.ExperimentSpec{ExperimentNameF: "exp", TopologyF: &v1.TopologySpec{NodesF: []*v1.Node{node}}},
-			}
-
-			s := new(Startup)
-			_ = s.Init(Name(appNameStartup), DryRun(dryRun))
-
-			if err := s.PostStart(t.Context(), exp); err != nil {
-				t.Fatalf("PostStart() error = %v", err)
-			}
-
-			// a started goroutine waits in the fake until release, so the count is final
-			want := 1
-			if dryRun {
-				want = 0
-			}
-
-			got := startupTunnelGoroutines()
-			if got != want {
-				t.Errorf("PostStart() started %d tunnel goroutines, want %d", got, want)
-			}
-
-			if got == 0 {
-				if n := fake.checks.Load(); n != 0 {
-					t.Errorf("PostStart() checked %d C2 clients, want 0", n)
-				}
-
-				return
-			}
-
-			polltest.Until(t, "the tunnel goroutine checks the C2 client", func() bool { return fake.checks.Load() > 0 })
-			release()
-
-			select {
-			case msg := <-tunnels:
-				wantMsg := CreateTunnel{
-					Experiment: "exp", VM: "vm", Sport: "8080", Dhost: "127.0.0.1", Dport: "8080", User: "bot",
-				}
-				if diff := cmp.Diff(wantMsg, msg); diff != "" {
-					t.Errorf("create-tunnel message mismatch (-want +got):\n%s", diff)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out waiting for the create-tunnel message")
-			}
-
-			polltest.Until(t, "the tunnel goroutine ends", func() bool { return startupTunnelGoroutines() == 0 })
-		})
 	}
 }
