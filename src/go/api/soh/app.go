@@ -19,6 +19,7 @@ import (
 	ifaces "phenix/types/interfaces"
 	"phenix/util"
 	"phenix/util/mm"
+	"phenix/util/plog"
 )
 
 func init() { //nolint:gochecknoinits // app registration
@@ -216,12 +217,26 @@ func (s *SOH) Running(ctx context.Context, exp *types.Experiment) error {
 		return err
 	}
 
+	// A dry run has no VMs to check, and minimega would create the namespace
+	// for the checks' commands.
+	if s.options.DryRun {
+		plog.LoggerFromContext(ctx, plog.TypeSoh).Info("skipping SoH checks since this is a dry run")
+
+		return nil
+	}
+
 	s.apps = exp.Spec.Scenario().Apps()
 
 	return s.runChecks(ctx, exp)
 }
 
-func (SOH) Cleanup(ctx context.Context, exp *types.Experiment) error {
+func (s *SOH) Cleanup(ctx context.Context, exp *types.Experiment) error {
+	// A dry run sent no C2 commands, and minimega would create the namespace
+	// to clear their responses.
+	if s.options.DryRun {
+		return nil
+	}
+
 	err := mm.ClearC2Responses(mm.C2NS(exp.Spec.ExperimentName()))
 	if err != nil {
 		return fmt.Errorf("deleting minimega C2 responses: %w", err)
