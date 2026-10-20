@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,10 @@ type Action string
 
 // AppFactory is a function that returns a new app struct.
 type AppFactory func() App
+
+// CreateTunnelTopic is the pubsub topic the startup app publishes CreateTunnel
+// requests to. Only phenix ui subscribes to it.
+const CreateTunnelTopic = "create-tunnel"
 
 type CreateTunnel struct {
 	Experiment string
@@ -110,6 +115,7 @@ const (
 	osLinux               = "linux"
 	osRHEL                = "rhel"
 	osCentOS              = "centos"
+	osMinirouter          = "minirouter"
 )
 
 // Actions returns the supported experiment app lifecycle actions.
@@ -312,15 +318,63 @@ func StageApplicable(stage Action, name string) bool {
 	return true
 }
 
+// defaultAppsEnabled reports whether the default apps apply to the node. An
+// annotation defaultAppsSetting cannot read keeps them enabled.
 func defaultAppsEnabled(node ifaces.NodeSpec) bool {
-	enabled, ok := node.GetAnnotation(defaultAppsAnnotation)
+	enabled, err := defaultAppsSetting(node)
+
+	return err != nil || enabled
+}
+
+// defaultAppsSetting reads the node's phenix/default-apps annotation: a
+// boolean, a string [strconv.ParseBool] accepts in any case, such as "false" or
+// "0", or a number, where 0 is false. An absent annotation means true.
+func defaultAppsSetting(node ifaces.NodeSpec) (bool, error) {
+	value, ok := node.GetAnnotation(defaultAppsAnnotation)
 	if !ok {
-		return true
+		return true, nil
 	}
 
-	value, ok := enabled.(bool)
+	switch v := value.(type) {
+	case bool:
+		return v, nil
+	case string:
+		if enabled, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v))); err == nil {
+			return enabled, nil
+		}
+	case int:
+		return v != 0, nil
+	case int64:
+		return v != 0, nil
+	case uint64:
+		return v != 0, nil
+	case float64:
+		return v != 0, nil
+	}
 
-	return !ok || value
+	shown := fmt.Sprint(value)
+	if v, ok := value.(string); ok {
+		shown = strconv.Quote(v)
+	}
+
+	return true, fmt.Errorf(
+		"node %s: annotation %s is %s, want true or false",
+		node.General().Hostname(), defaultAppsAnnotation, shown,
+	)
+}
+
+// checkDefaultAppsSettings returns an error naming every node whose
+// phenix/default-apps annotation defaultAppsSetting cannot read.
+func checkDefaultAppsSettings(exp *types.Experiment) error {
+	var errs []error
+
+	for _, node := range exp.Spec.Topology().Nodes() {
+		if _, err := defaultAppsSetting(node); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // App is the interface that identifies all the required functionality for a
@@ -401,6 +455,14 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 	// External apps in this run share one reading of the cluster's hosts and
 	// the experiment's VMs.
 	ctx = withStageRuntime(ctx)
+
+	// Refuse an annotation the default apps would otherwise read as enabled
+	// when the experiment is created, configured or started.
+	if options.Stage == ActionConfigure || options.Stage == ActionPreStart {
+		if err := checkDefaultAppsSettings(exp); err != nil {
+			return fmt.Errorf("applying default apps for action %s: %w", options.Stage, err)
+		}
+	}
 
 	if options.Stage == ActionPreStart && !options.Trigger {
 		// Reset status.apps for experiment. Note that this will get rid of any app
