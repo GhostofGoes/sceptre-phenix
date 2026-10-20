@@ -15,6 +15,7 @@ import (
 	"phenix/tmpl"
 	"phenix/types"
 	v1 "phenix/types/version/v1"
+	"phenix/util/common"
 	"phenix/util/mm"
 )
 
@@ -244,4 +245,48 @@ func stubUserAppOutput(t *testing.T, output string) UserApp {
 func stubAppRuntime(t *testing.T) context.Context {
 	t.Helper()
 	return context.WithValue(t.Context(), stageRuntimeKey{}, &stageRuntime{read: true})
+}
+
+// TestUserAppGetsTheHostnameSuffixes is a regression test: apps trimmed only
+// the default suffixes -minimega and -phenix from host names to tell the
+// headnode, since phenix passed them no --hostname-suffixes.
+func TestUserAppGetsTheHostnameSuffixes(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "suffixes")
+
+	if err := os.WriteFile(
+		filepath.Join(dir, UserAppPrefix+"suffixes-test"),
+		[]byte("#!/bin/sh\ncat >/dev/null\nprintf %s \"$PHENIX_HOSTNAME_SUFFIXES\" > "+out+"\n"),
+		0o700,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	originalMM, originalSuffixes := mm.DefaultMM, common.HostnameSuffixes
+	t.Cleanup(func() {
+		mm.DefaultMM = originalMM                  //nolint:reassign // restore test double
+		common.HostnameSuffixes = originalSuffixes //nolint:reassign // restore configuration
+	})
+
+	mm.DefaultMM = runtimeMM{hosts: mm.Hosts{{Name: "compute-0"}}} //nolint:reassign // install test double
+	common.HostnameSuffixes = "-foo,-bar"                          //nolint:reassign // configure the test
+
+	var u UserApp
+	if err := u.Init(Name("suffixes-test")); err != nil {
+		t.Fatal(err)
+	}
+
+	exp := types.NewExperiment(store.ConfigMetadata{Name: "suffixes-test"})
+	exp.Spec.SetExperimentName("suffixes-test")
+
+	if err := u.shellOut(context.Background(), ActionConfigure, exp); err != nil {
+		t.Fatalf("running user app: %v", err)
+	}
+
+	got, err := os.ReadFile(out)
+	if err != nil || string(got) != "-foo,-bar" {
+		t.Errorf("the app got PHENIX_HOSTNAME_SUFFIXES %q (%v), want -foo,-bar", got, err)
+	}
 }
