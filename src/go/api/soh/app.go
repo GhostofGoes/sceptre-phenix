@@ -139,6 +139,13 @@ func (s *SOH) Configure(ctx context.Context, exp *types.Experiment) error {
 			FindNodesWithLabels("soh-elastic-server"); len(
 			servers,
 		) == 0 {
+			if vlan := s.md.PacketCapture.ElasticServer.VLAN; vlan != "" && !strings.EqualFold(vlan, "MGMT") {
+				plog.LoggerFromContext(ctx, plog.TypeSoh).Warn(
+					"ignoring packetCapture.elasticServer.vlan: the Elastic server and monitors always use the MGMT VLAN",
+					"vlan", vlan,
+				)
+			}
+
 			ip, mask, _ := net.ParseCIDR(s.md.PacketCapture.ElasticServer.IPAddress)
 			cidr, _ := mask.Mask.Size()
 
