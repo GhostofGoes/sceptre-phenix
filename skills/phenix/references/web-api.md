@@ -220,6 +220,12 @@ lack it). Points that are easy to miss:
   `400` `invalid_request`. An update may keep a stored base directory that is
   outside it. An API delete does not remove a base directory outside that
   folder (it logs a warning). The CLI has no such limit.
+- `POST /configs?dryRun=true` runs the checks of a create plus the Topology
+  node checks of `phenix workflow apply` (a create skips them), as
+  `phenix config validate` does, stores and broadcasts nothing, and answers
+  `200` with `{kind, name, action, notes, warnings}` (`action` is `update`
+  for a stored config). It needs `configs` `create`, fails as a create fails,
+  and refuses a bare `dryRun` (`400`).
 - `POST /configs/delete` with `{"kind": "<kind>|all"}` deletes every config of
   the kind that the role may delete, as `phenix config delete all [kind]`
   does, and answers `{deleted, failed}`. It leaves the config of a running
