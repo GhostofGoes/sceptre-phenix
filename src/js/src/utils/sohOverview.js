@@ -41,22 +41,6 @@ export const VERDICTS = {
   },
 };
 
-// the table's filters and the verdicts each one shows
-export const FILTERS = [
-  { key: 'all', label: 'All', verdicts: null },
-  {
-    key: 'attention',
-    label: 'Needs attention',
-    verdicts: ['degraded', 'failing'],
-  },
-  { key: 'healthy', label: 'Healthy', verdicts: ['healthy'] },
-  {
-    key: 'nodata',
-    label: 'No SOH data',
-    verdicts: ['waiting', 'unconfigured'],
-  },
-];
-
 // VMs that should be running but are not (stopped or flushed); VMs that are
 // not booted on purpose, external, or waiting for a delayed start are not down
 export function vmsDown(summary) {
@@ -113,17 +97,6 @@ export function verdictLabel(summary) {
       : 'waiting for first run';
   }
   return VERDICTS[key].label;
-}
-
-// counts of experiments per filter key
-export function filterCounts(summaries) {
-  const counts = {};
-  for (const filter of FILTERS) {
-    counts[filter.key] = summaries.filter(
-      (s) => !filter.verdicts || filter.verdicts.includes(verdict(s)),
-    ).length;
-  }
-  return counts;
 }
 
 // The numbers for the line above the table.
