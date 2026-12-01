@@ -22,6 +22,7 @@ import (
 	"phenix/types"
 	ifaces "phenix/types/interfaces"
 	"phenix/types/version"
+	v1 "phenix/types/version/v1"
 	"phenix/util/common"
 	"phenix/util/file"
 	"phenix/util/freshness"
@@ -779,6 +780,11 @@ func Start(ctx context.Context, opts ...StartOption) error {
 			exp.Spec.ExperimentName(),
 		)
 	)
+
+	// apps can change the spec after the config was validated
+	if err = v1.ValidateScriptPrepend(exp.Spec.ScriptPrepend()); err != nil {
+		return fmt.Errorf("generating minimega script: %w", err)
+	}
 
 	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", exp.Spec, mmScript)
 	if err != nil {
