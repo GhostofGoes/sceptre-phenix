@@ -767,3 +767,17 @@ needs `vms/forwards` `create` on that VM, or the request gets `403`.
 ```json
 {"annotations": {"phenix/startup-autotunnel": ["8080:80"], "vncBanner": "lab"}}
 ```
+
+## Port forwards
+
+`GET /experiments/{exp}/vms/{name}/forwards` gives each forward with `status`
+(`active`, `waiting` for the VM or its miniccc client, or `retrying` after a
+failed try), `auto` (true for a `phenix/startup-autotunnel` forward, owned by
+`bot`) and `error` (the last failure, left out when empty). phenix keeps a
+forward until its owner deletes it or the experiment stops, and opens a closed
+tunnel again on the same cluster port. The list reads no minimega state: the
+statuses are at most 10 s old. Status changes come as `experiment/vm/forward`
+`update` messages on `/ws`, with the forward. `DELETE` removes a forward that
+is not active also when minimega no longer has the VM. Forwards made before a
+`phenix ui` restart are not known after it; the annotation's forwards are read
+again.
