@@ -148,7 +148,8 @@ phenix config create </path/to/file.yaml> ...       # create from file(s); a dir
 phenix config create --skip-validation <file>       # skip schema validation
 phenix config apply <file>... [-f <file>] [--dry-run]  # create new configs, update changed ones, keep equal ones; files only
 phenix config diff <file>...                        # unified diff from each stored config to the file; exit 0 same, 1 differs, 2 error; files only
-phenix config create|apply|diff ... -e <NAME=value> --env-file <file>  # variables for the ${NAME} placeholders (see workflow.md, Variables)
+phenix config validate <file>... [-f <file>]        # the checks of a create (schema, name, kind hooks) plus the workflow-apply topology node checks that create skips, no store write, no app configure stage; "would update <kind>/<name>" note for a stored config; exit 1 if one fails
+phenix config create|apply|diff|validate ... -e <NAME=value> --env-file <file>  # variables for the ${NAME} placeholders (see workflow.md, Variables)
 phenix config edit <kind>/<name> [--force]          # open in $EDITOR
 phenix config delete <kind>/<name> ... [--dry-run]  # delete one or more specific configs by kind/name
 phenix config delete 'topology/cm-*' [--dry-run]    # delete each topology whose name matches; quote the pattern
