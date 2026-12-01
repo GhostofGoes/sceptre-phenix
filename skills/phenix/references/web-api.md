@@ -325,6 +325,16 @@ lack it). Points that are easy to miss:
   the running stage of a stopped experiment. `DELETE` on the same path cancels
   the triggers of the apps `apps` names. Without `apps`, it cancels every app
   a trigger runs and the experiment's `experiments.periodic` job.
+- `POST /experiments/{name}/trigger?apps=soh&hosts=web,db` runs the soh checks
+  of only those VMs (`hosts` can repeat). It needs `apps` to be only `soh`,
+  the running stage and one experiment (`all` is `400`). It answers `400` for
+  no VM, a name with `$`, a VM not in the topology, or a VM the soh app does
+  not check (external, do not boot, `skipHosts`, no soh app). It answers
+  `409` for a stopped experiment, before the first run of every VM, and while
+  a soh run is in progress. The fresh results replace those of the VMs, and
+  the reachability results from them on every VM; the other results stay.
+  The run skips `flows`, and does not change `lastRun` or `initialized`. Its
+  history entry has a `scope`, which `GET /soh` leaves out.
 - `GET /experiments/{name}/scorch/pipelines` answers `200` with no pipelines
   for an experiment without a scorch app, and its `executing` lists the runs
   that this server executes and can cancel (not a run the CLI executes in
@@ -365,6 +375,18 @@ lack it). Points that are easy to miss:
   `soh_disabled`: the scenario sets `disabled: true` on the soh app. Such an
   app does not run at post-start, so `soh_initialized` stays false until
   `POST /experiments/{name}/trigger?apps=soh` runs it.
+- While `soh_running` is true, `GET /soh`, `GET /experiments/{name}/soh` and
+  `GET /experiments/{name}/soh/vms/{vm}` give `soh_progress`, the progress
+  stored at the last phase change. `GET /experiments/{name}/soh` nodes have
+  `ips`, and VLAN node IDs start after the last topology node.
+- `GET /experiments/{name}/soh/vms` lists each topology node with `state`
+  (`running`, `notrunning`, `notboot`, `notdeploy`, `external`, `delayed`,
+  `unknown`, `stopped`), `checked`, `checks`, `failing_kinds` and
+  `last_checked`, with `vms_error`, `vms_observed_at` and `vms_stale` as
+  `GET /soh`. `GET /experiments/{name}/soh/vms/{vm}` gives the VM, its
+  `configured` checks (target text as the results give it, never a test
+  script) and its `results` (null when none); `404` for a VM not in the
+  topology. Both need `experiments` `get` and `vms` `list`.
 - Bulk VM actions, `POST /disks/clone/jobs` and `POST .../files/archive` start
   [background jobs](jobs.md) and answer `202` with a `Location`.
 - Workflow routes are covered in [`workflow.md`](workflow.md#rest-endpoints).
@@ -441,6 +463,12 @@ lack it). Points that are easy to miss:
   phase, step, error}`. `GET /experiments` items and SoH summaries give the
   latest `progress` (null or absent when idle). `apps/<app>` results name the
   `stage`.
+- A soh run sends `apps/soh` `progress` messages under `experiments/trigger`
+  `create`: `{operation: "soh", percent, phase, done, total, step, hosts,
+  stage}`. The phases are the enabled `checks` names, then `done`; `done` and
+  `total` count the C2 commands of the phase. `hosts` is only in a run of some
+  VMs, whose `start` message carries the same shape with percent 0. A failed
+  or canceled run sends no `done`. A CLI run sends no `progress` to the UI.
 
 When a config fails its schema, the config routes (`POST /configs`,
 `PUT /configs/{kind}/{name}`) and the workflow routes answer 400 with the
