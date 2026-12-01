@@ -2,11 +2,12 @@
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CARD_ACCENTS, CARD_BORDER } from '@/utils/soh/graph.js';
 import {
   LEGEND,
   composeSvg,
   exportFileName,
-  localUrls,
+  imageDataUrls,
   pngScale,
   svgToJpeg,
   svgToPng,
@@ -101,7 +102,7 @@ describe('file names', () => {
 describe('SVG serialization', () => {
   const base = {
     graph: '<circle cx="10" cy="20" r="5" style="fill:#4F8F00"/>',
-    defs: '<pattern id="switch"><image href="data:image/png;base64,AA=="/></pattern>',
+    defs: '<image id="soh-icon-vlan" href="data:image/png;base64,AA==" width="24" height="24"/>',
     bbox: { x: 0, y: 0, width: 100, height: 50 },
     transform: { k: 1, x: 0, y: 0 },
     scale: 1,
@@ -137,19 +138,26 @@ describe('SVG serialization', () => {
     expect(svg).toContain('xmlns:xlink="http://www.w3.org/1999/xlink"');
     expect(svg).toContain('State of Health: a&lt;b &amp; &quot;c&quot;');
     expect(svg).not.toContain('a<b');
-    expect(svg).toContain('<defs><pattern id="switch">');
+    expect(svg).toContain('<defs><image id="soh-icon-vlan"');
     expect(svg).toContain(base.graph);
     for (const item of LEGEND) expect(svg).toContain(`>${item.label}<`);
     // the VLAN legend entry uses the graph's VLAN icon when defs carry it
-    expect(svg).toContain('fill="url(#switch)"');
-    expect(composeSvg({ ...base, defs: '' }).svg).not.toContain('url(#switch)');
+    expect(svg).toContain('<use href="#soh-icon-vlan"');
+    expect(composeSvg({ ...base, defs: '' }).svg).not.toContain(
+      '#soh-icon-vlan',
+    );
     expect(svg.endsWith('</svg>')).toBe(true);
   });
 
-  it('rings the black "not booted" legend dot so it shows on the dark ground', () => {
+  it('marks each status with the accent of its cards, and failing checks with an orange edge', () => {
     const { svg } = composeSvg(base);
     expect(svg).toMatch(
-      /fill="black" stroke="whitesmoke" stroke-width="1.5"\/><text[^>]*>Not booted</,
+      new RegExp(
+        `fill="${CARD_ACCENTS.notboot}" stroke="${CARD_BORDER}" stroke-width="1"/><text[^>]*>Not booted<`,
+      ),
+    );
+    expect(svg).toMatch(
+      /fill="none" stroke="#FF9900" stroke-width="2"\/><text[^>]*>Checks failing</,
     );
   });
 
@@ -231,30 +239,33 @@ describe('SVG serialization', () => {
       ),
     );
   });
+});
 
-  it('points any paint server at its fragment, and leaves the rest alone', () => {
-    const id = fc.stringMatching(/^[A-Za-z][\w.-]{0,8}$/);
-    // the page's address, as a computed style quotes it
-    const page = fc
-      .webUrl({ withQueryParameters: true })
-      .filter((url) => !/["'()]/.test(url));
-    const quote = fc.constantFrom('', '"', "'");
-    const other = fc.string().filter((v) => !v.includes('url('));
-    fc.assert(
-      fc.property(
-        other,
-        page,
-        quote,
-        id,
-        other,
-        (before, url, q, frag, after) => {
-          const value = `${before}url(${q}${url}#${frag}${q})${after}`;
-          const local = localUrls(value);
-          expect(local).toBe(`${before}url(#${frag})${after}`);
-          expect(localUrls(local)).toBe(local);
-        },
+describe('icons for the export', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reads each image as a data URL by its key, and leaves out one it cannot read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) =>
+        url === '/gone.png'
+          ? new Response('', { status: 404 })
+          : url === '/down.png'
+            ? Promise.reject(new TypeError('offline'))
+            : new Response(new Blob([url], { type: 'image/png' })),
       ),
     );
+    const icons = await imageDataUrls({
+      linux: '/linux.png',
+      vlan: '/vlan.png',
+      router: '/gone.png',
+      firewall: '/down.png',
+    });
+    expect(Object.keys(icons).sort()).toEqual(['linux', 'vlan']);
+    expect(icons.linux).toBe(`data:image/png;base64,${btoa('/linux.png')}`);
+    expect(await imageDataUrls({})).toEqual({});
   });
 });
 

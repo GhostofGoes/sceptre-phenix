@@ -37,19 +37,19 @@
       id: 'png',
       label: 'PNG',
       icon: 'image',
-      hint: 'Image of the graph, 2× size',
+      hint: 'Image of the whole graph, 2× size',
     },
     {
       id: 'jpeg',
       label: 'JPEG',
       icon: 'camera',
-      hint: 'Smaller image of the graph, 2× size',
+      hint: 'Smaller image of the whole graph, 2× size',
     },
     {
       id: 'svg',
       label: 'SVG',
       icon: 'file-code',
-      hint: 'Vector image, scales cleanly',
+      hint: 'Vector image of the whole graph',
     },
     {
       id: 'gexf',

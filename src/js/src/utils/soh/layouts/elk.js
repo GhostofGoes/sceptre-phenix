@@ -85,8 +85,8 @@ export async function compute(graph) {
       'elk.algorithm': 'layered',
       'elk.direction': 'DOWN',
       'elk.edgeRouting': 'POLYLINE',
-      'elk.spacing.nodeNode': '28',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '44',
+      'elk.spacing.nodeNode': '40',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '80',
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.separateConnectedComponents': 'true',
     },
@@ -94,7 +94,11 @@ export async function compute(graph) {
       .filter((n) => !folded.has(n.id))
       .map((n) => {
         const b = blocks.get(n.id);
-        return { id: String(n.id), width: b ? b.w : 40, height: b ? b.h : 16 };
+        return {
+          id: String(n.id),
+          width: b ? b.w : n.width,
+          height: b ? b.h : n.height,
+        };
       }),
     edges: orientedEdges(graph, adj)
       .filter((e) => !folded.has(e.s) && !folded.has(e.t))

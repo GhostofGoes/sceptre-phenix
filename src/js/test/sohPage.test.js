@@ -1,7 +1,10 @@
 // The State of Health page: what surrounds the graph, its layout, the SOH runs
-// it follows from `apps/soh` messages, and its downloads.
+// it follows from `apps/soh` messages, the VM card, the style modal and the
+// downloads. The Vue Flow graph is a stand-in (happy-dom has no layout): it
+// shows the props the page gives it and opens a card as the graph does.
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { h } from 'vue';
 
 const {
   axios,
@@ -23,23 +26,112 @@ vi.mock('@/utils/pageLoader.js', fetching);
 vi.mock('@/utils/errorNotif.js', modules.errorNotif);
 vi.mock('file-saver', modules.fileSaver);
 
+import { CARD_ACCENTS, CARD_BORDER, DOT_SCALE } from '@/utils/soh/graph.js';
 import { DRAWIO_SCALE } from '@/utils/soh/drawio.js';
-import { layoutInput } from '@/utils/soh/graph.js';
 import {
   GROUPS_MAX_NODES,
   LAYOUT_STORAGE_KEY,
   runLayout,
 } from '@/utils/soh/layouts.js';
+import { layoutInput } from '@/utils/soh/graph.js';
 import { UPDATED_MESSAGE } from '@/utils/staleChunk.js';
+import VmLabelsModal from '@/components/VMLabelsModal.vue';
 import StateOfHealth from '@/views/StateOfHealth.vue';
-import { buttons, mountComponent, toasts } from './helpers/mount.js';
+import { sohVmDetail } from './helpers/fixtures.js';
+import { buttons, mountComponent, textOf, toasts } from './helpers/mount.js';
 import { denyOnly } from './helpers/permissions.js';
 import { sohFixture } from './helpers/sohFixture.js';
 
-// The page on experiment demo with this state, not attached to the
-// document, which so has no #graph to draw into.
-const open = (state = {}, component = StateOfHealth) =>
-  mountComponent(component, { route: '/soh/demo', data: state });
+// What the graph stand-in was asked to do: fit, zoomIn, zoomOut and
+// focusNode calls, in order.
+const flowCalls = [];
+
+// The graph: a name button for each VM, which opens its card as a click on
+// the card does, and the methods the page calls. centers() gives the layout
+// centers, as the real graph does until a node is dragged.
+const FlowStub = {
+  name: 'SohFlowGraph',
+  props: [
+    'nodes',
+    'edges',
+    'layout',
+    'running',
+    'vlanIds',
+    'highlight',
+    'label',
+  ],
+  emits: ['open', 'moved'],
+  methods: {
+    fit(animate) {
+      flowCalls.push(['fit', animate]);
+    },
+    zoomIn() {
+      flowCalls.push(['zoomIn']);
+    },
+    zoomOut() {
+      flowCalls.push(['zoomOut']);
+    },
+    focusNode(id) {
+      flowCalls.push(['focusNode', id]);
+      return Promise.resolve(null);
+    },
+    centers() {
+      return new Map(this.layout.positions);
+    },
+  },
+  render() {
+    return h(
+      'div',
+      { class: 'flow-stub', role: 'group', 'aria-label': this.label },
+      this.nodes
+        .filter((n) => n.image !== 'switch')
+        .map((n) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'soh-flow-node-name',
+              'data-status': n.status,
+              onClick: (event) => this.$emit('open', n, event.currentTarget),
+            },
+            n.label,
+          ),
+        ),
+    );
+  },
+};
+
+// The page on experiment demo with this state, the graph a stand-in.
+const open = (state = {}, component = StateOfHealth, attachTo) =>
+  mountComponent(component, {
+    route: '/soh/demo',
+    data: state,
+    stubs: { SohFlowGraph: FlowStub },
+    attachTo,
+  });
+
+// The page, attached to the document, given this load of GET
+// experiments/demo/soh, once the graph is drawn.
+async function drawnPage(more = {}, layout = 'layered') {
+  localStorage.setItem(LAYOUT_STORAGE_KEY, layout);
+  const page = await open(undefined, StateOfHealth, document.body);
+  const state = { started: true, ...sohFixture(), ...more };
+  loaderSpy.options.apply(state);
+  await vi.waitFor(() => expect(graph(page)?.props('layout')).toBeTruthy());
+  return page;
+}
+
+// the graph stand-in, once the page draws one
+const graph = (page) => {
+  const flow = page.findComponent(FlowStub);
+  return flow.exists() ? flow : null;
+};
+
+// the buttons beside the filters: Refresh Network and the SOH button
+const actionButtons = (page) => buttons(page.find('.soh-actions'));
+
+// the buttons of the bar above the graph
+const barButtons = (page) => buttons(page.find('.soh-graph-bar-end'));
 
 const big = Array.from({ length: GROUPS_MAX_NODES + 1 }, (_, id) => ({
   id,
@@ -69,25 +161,41 @@ const layoutNote = (page) => {
   return note.exists() ? note.text() : undefined;
 };
 
+// sends the page a websocket message
+async function send(type, name, action, result) {
+  for (const handler of [...ws.handlers]) {
+    handler({ resource: { type, name, action }, result });
+  }
+  await flushPromises();
+}
+
 beforeEach(() => {
   resetMocks({ store: { token: 't', features: [], role: null } });
+  flowCalls.length = 0;
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('rendering', () => {
   const { nodes, edges } = sohFixture();
 
-  it('links to the experiment page with the experiment icon', async () => {
+  it('goes back to the State of Health overview, or to the experiment', async () => {
     const page = await open({ nodes, edges });
-    const go = page
-      .findAll('a.button')
-      .find((a) => a.text().trim() === 'Go to experiment');
-    expect(go.attributes('href')).toBe('/experiment/demo');
-    expect(go.find('[data-icon]').attributes('data-icon')).toBe('flask');
+    const links = page
+      .findAll('.soh-nav a.button')
+      .map((a) => [
+        textOf(a),
+        a.attributes('href'),
+        a.find('[data-icon]').attributes('data-icon'),
+      ]);
+    expect(links).toEqual([
+      ['Back to State of Health', '/soh', 'arrow-left'],
+      ['Go to experiment', '/experiment/demo', 'flask'],
+    ]);
   });
 
   it('counts the VMs and VLANs the filter shows', async () => {
@@ -100,6 +208,27 @@ describe('rendering', () => {
     expect(await counts({ nodes, edges })).toBe('19 VMs 4 VLANs');
     const one = [nodes[0], nodes.find((n) => n.image === 'switch')];
     expect(await counts({ nodes: one })).toBe('1 VM 1 VLAN');
+  });
+
+  it('shows each state of the legend by its card accent and its name', async () => {
+    const page = await open({ nodes, edges });
+    const items = page.findAll('.soh-legend li').map((li) => ({
+      text: textOf(li),
+      swatch: li.find('.soh-legend-swatch').exists()
+        ? (li.find('.soh-legend-swatch').attributes('style') ?? '')
+        : null,
+    }));
+    expect(items.map((i) => i.text)).toEqual([
+      'VLAN segment',
+      'Running',
+      'Not running',
+      'Not booted',
+      'Not deployed',
+      'External / HIL',
+      'Checks failing',
+    ]);
+    // not booted is a light gray, which shows on the dark graph
+    expect(items[3].swatch).toContain(CARD_ACCENTS.notboot);
   });
 
   it('offers each layout, starting with the one last chosen', async () => {
@@ -125,19 +254,23 @@ describe('rendering', () => {
     expect(page.text()).toContain('VLAN groups is off above 300 nodes');
   });
 
-  it('holds the layouts, Fit and Download until there is a graph', async () => {
+  it('holds the layouts, search, zoom, Fit and Download until there is a graph', async () => {
     const page = await open({ nodes: null });
 
     expect(page.text()).toContain(
       'There are no nodes matching your filter criteria!',
     );
+    expect(graph(page)).toBeNull();
     expect(layoutButtons(page).map((b) => b.off)).toEqual(Array(5).fill(true));
     expect(buttons(page)).toEqual([
       'Refresh Network',
       'Loading… (disabled)',
+      'Zoom in (disabled)',
+      'Zoom out (disabled)',
       'Fit (disabled)',
       'Download (disabled)',
     ]);
+    expect(page.find('.soh-find input').attributes('disabled')).toBeDefined();
     expect(page.findAll('.soh-download-item b').map((b) => b.text())).toEqual([
       'PNG',
       'JPEG',
@@ -174,11 +307,9 @@ describe('rendering', () => {
     ],
   ])('holds the SOH button and %s', async (_, state, label, note) => {
     const page = await open({ nodes, loaded: true, ...state });
-    expect(buttons(page)).toEqual([
+    expect(actionButtons(page)).toEqual([
       'Refresh Network',
       `${label} (disabled)`,
-      'Fit',
-      'Download',
     ]);
     const shown = page.find('#soh-run-note');
     expect(shown.exists() ? shown.text() : undefined).toBe(note);
@@ -204,7 +335,7 @@ describe('rendering', () => {
     });
     await flushPromises();
 
-    expect(buttons(page).slice(0, 2)).toEqual(['Refresh Network', 'Run SOH']);
+    expect(actionButtons(page)).toEqual(['Refresh Network', 'Run SOH']);
     expect(page.find('#soh-run-note').text()).toBe(
       'The soh app is disabled in the scenario and has not run. Run SOH starts it manually.',
     );
@@ -222,21 +353,14 @@ describe('rendering', () => {
       nodes,
       edges: [],
     });
-    // Fit and Download wait for the redraw's layout
-    await vi.waitFor(() =>
-      expect(buttons(page)).toEqual([
-        'Refresh Network',
-        'SOH Is Initializing (disabled)',
-        'Fit',
-        'Download',
-      ]),
-    );
+    await flushPromises();
+    expect(actionButtons(page)).toEqual([
+      'Refresh Network',
+      'SOH Is Initializing (disabled)',
+    ]);
     expect(page.find('#soh-run-note').text()).toBe(
       'SOH is running its first checks.',
     );
-    expect(
-      page.findAll('.soh-actions button')[1].attributes('aria-describedby'),
-    ).toBe('soh-run-note');
 
     // once it has run, it is like any other
     loaderSpy.options.apply({
@@ -247,7 +371,7 @@ describe('rendering', () => {
       edges: [],
     });
     await flushPromises();
-    expect(buttons(page)[1]).toBe('Run SOH');
+    expect(actionButtons(page)[1]).toBe('Run SOH');
     expect(page.find('#soh-run-note').exists()).toBe(false);
 
     // a role that may not trigger apps has no Run SOH to start it with
@@ -258,7 +382,7 @@ describe('rendering', () => {
       running: true,
       sohDisabled: true,
     });
-    expect(buttons(viewer).slice(0, 2)).toEqual(['Refresh Network', 'Fit']);
+    expect(actionButtons(viewer)).toEqual(['Refresh Network']);
     expect(viewer.find('#soh-run-note').text()).toBe(
       'The soh app is disabled in the scenario and has not run.',
     );
@@ -286,19 +410,15 @@ describe('rendering', () => {
     );
   });
 
-  it('offers Run SOH once SOH has started in the running experiment', async () => {
-    const page = await open({
-      nodes,
-      loaded: true,
-      running: true,
-      sohInitialized: true,
-    });
-    expect(buttons(page)).toEqual([
-      'Refresh Network',
-      'Run SOH',
-      'Fit',
-      'Download',
-    ]);
+  it('reloads the network with the status filter picked', async () => {
+    axios.get.mockResolvedValue({ data: {} });
+    const page = await open({ nodes, edges });
+    await page.find('input[type="radio"][value="notboot"]').setValue(true);
+    await flushPromises();
+    expect(axios.get).toHaveBeenCalledWith(
+      'experiments/demo/soh?statusFilter=notboot',
+      expect.anything(),
+    );
   });
 });
 
@@ -311,80 +431,489 @@ describe('SOH runs', () => {
       running: true,
       sohInitialized: true,
     });
-    const soh = async (action, name = 'demo') => {
-      const msg = { resource: { type: 'apps/soh', name, action } };
-      for (const handler of ws.handlers) handler(msg);
-      await flushPromises();
+    const soh = async (action, body, name = 'demo') => {
+      await send('apps/soh', name, action, body);
       // it follows the Refresh Network button
-      return buttons(page)[1];
+      return actionButtons(page)[1];
     };
     return { page, soh };
   }
 
+  // the progress bar beside Run SOH: its label, or its failure text
+  const bar = (page) => {
+    const el = page.find('.soh-actions .exp-progress');
+    return el.exists() ? textOf(el) : null;
+  };
+
   it('shows a run from start to success, then reloads the graph', async () => {
     axios.get.mockResolvedValue({ data: {} });
     const { page, soh } = await opened();
-    expect(buttons(page)[1]).toBe('Run SOH');
+    expect(actionButtons(page)[1]).toBe('Run SOH');
+    expect(bar(page)).toBeNull();
 
     expect(await soh('start')).toBe('SOH Is Running (disabled)');
     expect(axios.get).not.toHaveBeenCalled();
 
+    await soh('progress', {
+      operation: 'soh',
+      percent: 0.42,
+      phase: 'files',
+      done: 3,
+      total: 12,
+      step: '',
+    });
+    expect(bar(page)).toContain('Files');
+    expect(page.find('.soh-actions progress').attributes('value')).toBe('42');
+
     expect(await soh('success')).toBe('Run SOH');
+    expect(bar(page)).toBeNull();
     expect(axios.get.mock.calls.map(([url]) => url)).toEqual([
       'experiments/demo/soh',
     ]);
   });
 
-  it('reports a failed run and offers another', async () => {
-    const { soh } = await opened();
+  it('keeps the bar of a run when another start comes during it', async () => {
+    const { page, soh } = await opened();
+    await soh('start');
+    await soh('progress', {
+      percent: 0.5,
+      phase: 'services',
+      done: 1,
+      total: 2,
+    });
+    const before = bar(page);
+    // a second trigger that the server skips still sends start
+    await soh('start');
+    expect(bar(page)).toBe(before);
+    expect(page.find('.soh-actions progress').attributes('value')).toBe('50');
+  });
+
+  it('shows the stored progress of a run in progress when the page loads', async () => {
+    const page = await open();
+    loaderSpy.options.apply({
+      started: true,
+      soh_initialized: true,
+      soh_running: true,
+      soh_progress: {
+        operation: 'soh',
+        percent: 0.25,
+        phase: 'reachability',
+        done: 1,
+        total: 4,
+        step: '',
+      },
+      nodes: [],
+      edges: [],
+    });
+    await flushPromises();
+    expect(bar(page)).toContain('Reachability');
+    expect(actionButtons(page)[1]).toBe('SOH Is Running (disabled)');
+  });
+
+  it('reports a failed run in the bar and offers another', async () => {
+    const { page, soh } = await opened();
 
     await soh('start');
-    expect(await soh('error')).toBe('Run SOH');
+    await soh('progress', { percent: 0.2, phase: 'files', done: 0, total: 3 });
+    expect(await soh('error', { error: 'C2 timed out' })).toBe('Run SOH');
     expect(notify.show).toHaveBeenCalledWith(
       'Could not trigger the State of Health update.',
     );
+    expect(bar(page)).toContain('C2 timed out');
     expect(toasts()).toEqual([]);
     expect(axios.get).not.toHaveBeenCalled();
+
+    // the next run starts afresh
+    await soh('start');
+    expect(bar(page)).not.toContain('C2 timed out');
   });
 
   it('offers another run once one is canceled', async () => {
     axios.get.mockResolvedValue({ data: {} });
-    const { soh } = await opened();
+    const { page, soh } = await opened();
 
     await soh('start');
     expect(await soh('canceled')).toBe('Run SOH');
+    expect(bar(page)).toBeNull();
     expect(notify.show).not.toHaveBeenCalled();
   });
 
-  it('ignores runs in other experiments', async () => {
-    const { soh } = await opened();
+  it('says a run request is on its way until the server answers', async () => {
+    let answer;
+    axios.post.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { page } = await opened();
 
-    await soh('start', 'other');
-    expect(await soh('success', 'other')).toBe('Run SOH');
+    await page.findAll('.soh-actions button')[1].trigger('click');
+    expect(bar(page)).toContain('Sending run request');
+    answer({});
+    await flushPromises();
+    expect(bar(page)).not.toContain('Sending');
+  });
+
+  it('clears the request bar and shows the error when the server refuses a run', async () => {
+    axios.post.mockRejectedValue(new Error('refused'));
+    const { page } = await opened();
+
+    await page.findAll('.soh-actions button')[1].trigger('click');
+    await flushPromises();
+    expect(bar(page)).toBeNull();
+    expect(actionButtons(page)[1]).toBe('Run SOH');
+    expect(notify.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'refused' }),
+    );
+  });
+
+  it('ignores runs in other experiments', async () => {
+    const { page, soh } = await opened();
+
+    await soh('start', undefined, 'other');
+    expect(await soh('success', undefined, 'other')).toBe('Run SOH');
+    expect(bar(page)).toBeNull();
     expect(axios.get).not.toHaveBeenCalled();
   });
 });
 
-describe('downloading the graph', () => {
-  // The page attached to the document, so that it draws the load it is
-  // given in the layered layout, and a function that downloads it in a format.
-  async function drawn(state = {}) {
-    localStorage.setItem(LAYOUT_STORAGE_KEY, 'layered');
-    const page = await mountComponent(StateOfHealth, {
-      route: '/soh/demo',
-      attachTo: document.body,
+describe('the graph drawn', () => {
+  it('gives the graph the nodes, the layout and its accessible name', async () => {
+    const page = await drawnPage();
+    const flow = graph(page);
+    const { nodes, edges } = sohFixture();
+    expect(flow.props('nodes').map((n) => n.label)).toEqual(
+      nodes.map((n) => n.label),
+    );
+    expect(flow.props('edges')).toHaveLength(edges.length);
+    expect(flow.props('running')).toBe(true);
+    expect(flow.props('label')).toBe('Topology graph for experiment demo');
+    // where the layered layout puts each node
+    const { result } = await runLayout('layered', layoutInput(nodes, edges));
+    expect(flow.props('layout').positions).toEqual(result.positions);
+  });
+
+  it('keeps the layout, and so every position, on a reload with the same nodes', async () => {
+    const page = await drawnPage();
+    const layout = graph(page).props('layout');
+
+    const again = { started: true, ...sohFixture() };
+    again.nodes[0].status = 'notrunning';
+    loaderSpy.options.apply(again);
+    await flushPromises();
+    await vi.waitFor(() =>
+      expect(graph(page).props('nodes')[0].status).toBe('notrunning'),
+    );
+    expect(graph(page).props('layout')).toBe(layout);
+
+    // new nodes are laid out again
+    const more = sohFixture();
+    more.nodes.push({
+      id: 50,
+      label: 'new',
+      image: 'linux',
+      status: 'running',
     });
-    // a circle per node once it is drawn
-    const load = (more) => {
-      const state = { started: true, ...sohFixture(), ...more };
-      loaderSpy.options.apply(state);
-      return vi.waitFor(() =>
-        expect(document.querySelectorAll('#graph circle')).toHaveLength(
-          state.nodes.length,
-        ),
-      );
+    loaderSpy.options.apply({ started: true, ...more });
+    await vi.waitFor(() =>
+      expect(graph(page).props('layout')).not.toBe(layout),
+    );
+    expect(graph(page).props('layout').positions.has(50)).toBe(true);
+  });
+
+  it('changes a VM status on the graph from its websocket message, in place', async () => {
+    const page = await drawnPage();
+    const layout = graph(page).props('layout');
+    const status = () =>
+      graph(page)
+        .props('nodes')
+        .find((n) => n.label === 'fw').status;
+
+    await send('experiment/vm', 'demo/fw', 'stop');
+    expect(status()).toBe('notrunning');
+    await send('experiment/vm', 'demo/fw', 'start');
+    expect(status()).toBe('running');
+    await send('experiment/vm', 'demo/fw', 'delete');
+    expect(status()).toBe('notdeploy');
+    // another experiment's VM of the same name is not this one
+    await send('experiment/vm', 'other/fw', 'start');
+    expect(status()).toBe('notdeploy');
+    expect(graph(page).props('layout')).toBe(layout);
+  });
+
+  it('fits, zooms in and zooms out from the bar', async () => {
+    const page = await drawnPage();
+    expect(barButtons(page)).toEqual([
+      'Zoom in',
+      'Zoom out',
+      'Fit',
+      'Download',
+    ]);
+    const click = (label) =>
+      page
+        .findAll('.soh-graph-bar-end button')
+        .find((b) => (b.attributes('aria-label') ?? textOf(b)) === label)
+        .trigger('click');
+    await click('Zoom in');
+    await click('Zoom out');
+    await click('Fit');
+    expect(flowCalls).toEqual([['zoomIn'], ['zoomOut'], ['fit', true]]);
+  });
+
+  it('finds a node by name, rings it and goes to it, until Escape', async () => {
+    const page = await drawnPage();
+    const input = page.find('.soh-find input');
+    expect(input.attributes('aria-label')).toBe('Find a node');
+    await input.setValue('histo');
+    await flushPromises();
+    const items = page.findAll('.soh-find .dropdown-item');
+    expect(items.map((i) => textOf(i))).toEqual(['historian']);
+    await items[0].trigger('click');
+    await flushPromises();
+
+    const historian = sohFixture().nodes.find((n) => n.label === 'historian');
+    expect(graph(page).props('highlight')).toBe(String(historian.id));
+    expect(flowCalls).toEqual([['focusNode', String(historian.id)]]);
+
+    await input.trigger('keydown', { key: 'Escape' });
+    expect(graph(page).props('highlight')).toBeNull();
+
+    // VLANs are found too, and say so
+    await input.setValue('cor');
+    await flushPromises();
+    expect(
+      page.findAll('.soh-find .dropdown-item').map((i) => textOf(i)),
+    ).toEqual([
+      'corp (VLAN)',
+      'corp-0',
+      'corp-1',
+      'corp-2',
+      'corp-3',
+      'corp-4',
+      'corp-5',
+      'corp-6',
+      'corp-7',
+      'corp-8',
+    ]);
+  });
+});
+
+describe('the VM card', () => {
+  // the name button of a VM on the graph stand-in
+  const nameButton = (page, label) =>
+    page.findAll('.flow-stub button').find((b) => b.text() === label);
+
+  async function withCard(label = 'corp-0') {
+    axios.get.mockResolvedValue({ data: sohVmDetail({ name: label }) });
+    const page = await drawnPage();
+    const button = nameButton(page, label);
+    button.element.focus();
+    await button.trigger('click');
+    await vi.waitFor(() =>
+      expect(document.querySelector('.soh-vm-card')).not.toBeNull(),
+    );
+    await flushPromises();
+    return { page, button };
+  }
+
+  it('opens the card of a VM, and gives focus back to its name on the graph', async () => {
+    const { page, button } = await withCard();
+    const card = page.find('.soh-vm-card');
+    expect(textOf(card.find('h2'))).toBe('corp-0');
+    expect(axios.get).toHaveBeenCalledWith(
+      'experiments/demo/soh/vms/corp-0',
+      expect.anything(),
+    );
+    // the page's own actions are in the card's foot
+    expect(
+      card
+        .findAll('.soh-vm-card-actions button')
+        .map((b) => b.attributes('aria-label')),
+    ).toEqual(
+      expect.arrayContaining(['Edit notes and labels', 'Customize style']),
+    );
+
+    await card.find('.soh-vm-close').trigger('click');
+    await flushPromises();
+    expect(page.find('.soh-vm-card').exists()).toBe(false);
+    expect(document.activeElement).toBe(button.element);
+  });
+
+  it('edits the labels of the VM, then reloads the graph and the card', async () => {
+    const { page } = await withCard();
+    const modal = vi
+      .spyOn(page.vm.$buefy.modal, 'open')
+      .mockImplementation(() => ({ close() {} }));
+    await page
+      .find('.soh-vm-card-actions [aria-label="Edit notes and labels"]')
+      .trigger('click');
+    expect(modal).toHaveBeenCalledTimes(1);
+    const [{ component, props, events }] = modal.mock.calls[0];
+    expect(component).toBe(VmLabelsModal);
+    expect(props).toMatchObject({ vmName: 'corp-0', experiment: 'demo' });
+
+    axios.get.mockClear();
+    events.saved();
+    await flushPromises();
+    expect(axios.get.mock.calls.map(([url]) => url).sort()).toEqual([
+      'experiments/demo/soh',
+      'experiments/demo/soh/vms/corp-0',
+    ]);
+  });
+
+  it('gives focus to Find a node when the name it opened from is gone', async () => {
+    const { page, button } = await withCard();
+    button.element.remove();
+    await page.find('.soh-vm-close').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(page.find('.soh-find input').element);
+  });
+
+  it('leaves out the label and style actions for a role that may not change the VM', async () => {
+    rbac.allowed = denyOnly(['vms', 'patch', 'demo/corp-0']);
+    const { page } = await withCard();
+    expect(
+      page
+        .findAll('.soh-vm-card-actions [aria-label]')
+        .map((b) => b.attributes('aria-label')),
+    ).not.toContain('Customize style');
+  });
+});
+
+describe('the style modal', () => {
+  async function styleOf(label) {
+    axios.get.mockResolvedValue({ data: sohVmDetail({ name: label }) });
+    const page = await drawnPage();
+    const name = page
+      .findAll('.flow-stub button')
+      .find((b) => b.text() === label);
+    await name.trigger('click');
+    await vi.waitFor(() =>
+      expect(document.querySelector('.soh-style-button')).not.toBeNull(),
+    );
+    const paint = page.find('.soh-style-button');
+    paint.element.focus();
+    await paint.trigger('click');
+    await flushPromises();
+    return { page, paint };
+  }
+
+  // the style modal's overrides, its preview's variables and its title
+  const modalState = (page) => {
+    const modal = page
+      .findAll('.modal-card')
+      .find((m) => m.find('.soh-style-preview').exists());
+    return {
+      title: textOf(modal.find('h2')),
+      overrides: modal
+        .findAll('input[type="checkbox"]')
+        .map((c) => c.element.checked),
+      preview: modal.find('.soh-style-preview').attributes('style'),
+      modal,
     };
-    await load(state);
+  };
+
+  it('opens over the VM card that opened it', async () => {
+    const { page } = await styleOf('corp-0');
+    const { modal } = modalState(page);
+    const card = page.find('.soh-vm-card');
+    expect(card.exists()).toBe(true);
+    // modals of the same z-index stack in document order
+    expect(
+      card.element.compareDocumentPosition(modal.element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('starts from the card as drawn, and saves the style in the tag format', async () => {
+    axios.patch.mockResolvedValue({});
+    const { page, paint } = await styleOf('corp-0');
+    const { title, overrides, preview, modal } = modalState(page);
+    expect(title).toBe('corp-0 Style');
+    expect(overrides).toEqual([false, false, false]);
+    // the card-shaped preview has the accent of a running VM
+    expect(preview).toContain(`--soh-status-accent: ${CARD_ACCENTS.running}`);
+    expect(page.vm.styleModal).toMatchObject({
+      fill: CARD_ACCENTS.running,
+      stroke: CARD_BORDER,
+      dash: 'solid',
+    });
+
+    // override the stroke style only
+    await modal.findAll('input[type="checkbox"]')[2].setValue(true);
+    await modal.find('select').setValue('dotted');
+    expect(modalState(page).preview).toContain('--soh-border-style: dotted');
+    axios.get.mockClear();
+    await modal
+      .findAll('footer button')
+      .find((b) => b.text() === 'Save')
+      .trigger('click');
+    await flushPromises();
+    // the graph and the open card show the new style
+    expect(axios.get.mock.calls.map(([url]) => url).sort()).toEqual([
+      'experiments/demo/soh',
+      'experiments/demo/soh/vms/corp-0',
+    ]);
+    expect(axios.patch).toHaveBeenCalledWith('experiments/demo/vms/corp-0', {
+      tag_update_mode: 'ADD',
+      tags: {
+        __sohStyle: 'stroke-dasharray: 0 2.094; stroke-linecap: round; ',
+      },
+    });
+    expect(page.vm.styleModal.active).toBe(false);
+    expect(document.activeElement).toBe(paint.element);
+  });
+
+  it('reads back a saved style, and saves it again unchanged', async () => {
+    axios.patch.mockResolvedValue({});
+    const { page } = await styleOf('corp-5');
+    const { overrides, preview, modal } = modalState(page);
+    expect(overrides).toEqual([true, true, true]);
+    expect(preview).toContain('--soh-accent: #123456');
+    expect(preview).toContain('--soh-border: #abcdef');
+    expect(preview).toContain('--soh-border-style: dashed');
+    await modal
+      .findAll('footer button')
+      .find((b) => b.text() === 'Save')
+      .trigger('click');
+    await flushPromises();
+    expect(axios.patch.mock.calls[0][1].tags.__sohStyle).toBe(
+      'fill: #123456; stroke: #abcdef; stroke-dasharray: 3 2.236; ',
+    );
+  });
+
+  it('stays open and shows the error when the save fails', async () => {
+    axios.patch.mockRejectedValue(new Error('denied'));
+    const { page } = await styleOf('corp-0');
+    axios.get.mockClear();
+    await modalState(page)
+      .modal.findAll('footer button')
+      .find((b) => b.text() === 'Save')
+      .trigger('click');
+    await flushPromises();
+    expect(notify.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'denied' }),
+    );
+    expect(page.vm.styleModal.active).toBe(true);
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it('gives focus to the card title when its style button is gone', async () => {
+    const { page, paint } = await styleOf('corp-0');
+    paint.element.remove();
+    await modalState(page)
+      .modal.findAll('footer button')
+      .find((b) => b.text() === 'Close')
+      .trigger('click');
+    await flushPromises();
+    expect(page.vm.styleModal.active).toBe(false);
+    expect(document.activeElement).toBe(
+      page.find('.soh-vm-card-title').element,
+    );
+  });
+});
+
+describe('downloading the graph', () => {
+  // The page with the fixture drawn in the layered layout, and a function
+  // that downloads it in a format.
+  async function drawn(state = {}) {
+    const page = await drawnPage(state);
     const download = async (format) => {
       const item = page
         .findAll('.soh-download-item')
@@ -394,55 +923,56 @@ describe('downloading the graph', () => {
       await vi.waitFor(() => expect(saver.saveAs).toHaveBeenCalled());
       return saver.saveAs.mock.calls[0];
     };
-    return Object.assign(download, { page, load });
+    return Object.assign(download, { page });
   }
 
-  it("saves the graph with the experiment's VMs and the positions shown", async () => {
+  // the graph's centers, as the stand-in gives them to the page
+  const centersOf = (page) => graph(page).vm.centers();
+
+  it("saves the graph with the experiment's VMs and the positions shown, in dot units", async () => {
     vi.useFakeTimers({
       now: new Date(2026, 8, 30, 12, 0, 0),
       toFake: ['Date'],
     });
+    const download = await drawn();
     axios.get.mockResolvedValue({
       data: { vms: [{ name: 'historian', host: 'compute7' }] },
     });
 
-    const [blob, name] = await (await drawn())('GEXF');
+    const [blob, name] = await download('GEXF');
     expect(axios.get).toHaveBeenCalledWith('experiments/demo/vms', undefined);
     expect(name).toBe('demo-soh-layered-20260930-120000.gexf');
     const xml = await blob.text();
     expect(xml).toContain('experiment demo: 19 VMs and 4 VLANs');
     expect(xml).toContain('<attvalue for="host" value="compute7"/>');
-    // where the layered layout put each node, with Gephi's y axis up
-    const { nodes, edges } = sohFixture();
-    const { result } = await runLayout('layered', layoutInput(nodes, edges));
+    // where the graph shows each node, divided by DOT_SCALE, with Gephi's y
+    // axis up
     const round = (v) => Math.round(v * 100) / 100;
-    for (const n of nodes) {
-      const { x, y } = result.positions.get(n.id);
+    for (const [id, { x, y }] of centersOf(download.page)) {
       expect(xml).toMatch(
         new RegExp(
-          `<node id="${n.id}"(?:(?!</node>)[^])*<viz:position x="${round(x)}" y="${round(-y)}" z="0"/>`,
+          `<node id="${id}"(?:(?!</node>)[^])*<viz:position x="${round(x / DOT_SCALE)}" y="${round(-y / DOT_SCALE)}" z="0"/>`,
         ),
       );
     }
   });
 
   it('saves it without VM details the user may not read', async () => {
+    const download = await drawn();
     axios.get.mockRejectedValue(new Error('forbidden'));
 
-    const [blob] = await (await drawn())('GEXF');
+    const [blob] = await download('GEXF');
     expect(await blob.text()).toContain(
       'VM details (host, addresses, CPUs, memory, disk) not available',
     );
   });
 
-  it('titles the SVG with the experiment, what the filter shows, the layout and the time', async () => {
+  it('saves an SVG of every card, titled with the experiment, the filter, the layout and the time', async () => {
     const now = new Date(2026, 8, 30, 12, 0, 0);
     vi.useFakeTimers({ now, toFake: ['Date'] });
     // the OS and VLAN icons the export embeds
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(new Blob(['icon']))),
-    );
+    const fetch = vi.fn(async (url) => new Response(new Blob([url])));
+    vi.stubGlobal('fetch', fetch);
     axios.get.mockResolvedValue({ data: {} });
     const download = await drawn();
     await download.page
@@ -453,21 +983,33 @@ describe('downloading the graph', () => {
       expect.anything(),
     );
     // the server sends only the nodes the filter shows
-    await download.load({
-      nodes: sohFixture().nodes.filter(
-        (n) => n.status === 'running' || n.image === 'switch',
-      ),
-    });
+    const shown = sohFixture().nodes.filter(
+      (n) => n.status === 'running' || n.image === 'switch',
+    );
+    loaderSpy.options.apply({ started: true, ...sohFixture(), nodes: shown });
+    await vi.waitFor(() =>
+      expect(graph(download.page).props('nodes')).toHaveLength(shown.length),
+    );
 
     const [blob, name] = await download('SVG');
     expect(notify.error).not.toHaveBeenCalled();
     expect(name).toBe('demo-soh-layered-20260930-120000.svg');
+    expect(blob.type).toBe('image/svg+xml;charset=utf-8');
     const svg = await blob.text();
     expect(svg).toContain('>State of Health: demo<');
     expect(svg).toContain(
       `>6 VMs · 4 VLANs · filter: Running · layout: Layered · ${now.toLocaleString()}<`,
     );
+    // a card for each VM shown, and each icon once, as data
+    expect(svg.match(/<g class="soh-card">/g)).toHaveLength(6);
+    for (const vm of shown.filter((n) => n.image !== 'switch')) {
+      expect(svg).toContain(`>${vm.label}<`);
+    }
+    expect(svg.match(/<image id="soh-icon-/g)).toHaveLength(
+      new Set(fetch.mock.calls.map(([url]) => url)).size,
+    );
     expect(svg).not.toContain('/src/assets/imgs/');
+    expect(svg).not.toContain('foreignObject');
   });
 
   it('saves no file and shows the error for a format it does not know', async () => {
@@ -481,66 +1023,75 @@ describe('downloading the graph', () => {
     expect(download.page.vm.exporting).toBe(false);
   });
 
-  it('saves a JPEG of the same titled image, on a canvas with no transparent area', async () => {
-    vi.useFakeTimers({
-      now: new Date(2026, 8, 30, 12, 0, 0),
-      toFake: ['Date'],
-    });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(new Blob(['icon']))),
-    );
-    // happy-dom has no canvas: one that records the drawing and the encoding
-    const steps = [];
-    const canvas = {
-      getContext: () => ({
-        set fillStyle(v) {
-          steps.push(['fill', v]);
+  it.each([
+    ['PNG', 'png', 'image/png', undefined],
+    ['JPEG', 'jpg', 'image/jpeg', 0.92],
+  ])(
+    'saves a %s of the same titled image, on a canvas with no transparent area',
+    async (format, ext, type, quality) => {
+      vi.useFakeTimers({
+        now: new Date(2026, 8, 30, 12, 0, 0),
+        toFake: ['Date'],
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(new Blob(['icon']))),
+      );
+      const download = await drawn();
+      // happy-dom has no canvas: one that records the drawing and the encoding
+      const steps = [];
+      const canvas = {
+        getContext: () => ({
+          set fillStyle(v) {
+            steps.push(['fill', v]);
+          },
+          fillRect: (...a) => steps.push(['fillRect', ...a]),
+          drawImage: (img) => steps.push(['image', img.src]),
+        }),
+        toBlob: (done, as, q) => {
+          steps.push(['encode', as, q]);
+          done(new Blob(['image'], { type: as }));
         },
-        fillRect: (...a) => steps.push(['fillRect', ...a]),
-        drawImage: (img) => steps.push(['image', img.src]),
-      }),
-      toBlob: (done, type, quality) => {
-        steps.push(['encode', type, quality]);
-        done(new Blob(['jpeg'], { type }));
-      },
-    };
-    const create = document.createElement.bind(document);
-    vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) =>
-      tag === 'canvas' ? canvas : create(tag, ...rest),
-    );
-    vi.stubGlobal(
-      'Image',
-      class {
-        decode() {
-          return Promise.resolve();
-        }
-      },
-    );
+      };
+      const create = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) =>
+        tag === 'canvas' ? canvas : create(tag, ...rest),
+      );
+      vi.stubGlobal(
+        'Image',
+        class {
+          decode() {
+            return Promise.resolve();
+          }
+        },
+      );
 
-    const [blob, name] = await (await drawn())('JPEG');
-    expect(notify.error).not.toHaveBeenCalled();
-    expect(name).toBe('demo-soh-layered-20260930-120000.jpg');
-    expect(blob.type).toBe('image/jpeg');
-    const [fill, rect, image, encode] = steps;
-    document.createElement.mockRestore();
-    expect(fill).toEqual(['fill', '#333']);
-    expect(rect).toEqual(['fillRect', 0, 0, canvas.width, canvas.height]);
-    // the image is the composed SVG with its title, at twice its size
-    const svg = decodeURIComponent(image[1].split(',').slice(1).join(','));
-    expect(svg).toContain('>State of Health: demo<');
-    const width = Number(/<svg [^>]*width="(\d+)"/.exec(svg)[1]);
-    expect(canvas.width).toBe(2 * width);
-    expect(encode).toEqual(['encode', 'image/jpeg', 0.92]);
-  });
+      const [blob, name] = await download(format);
+      expect(notify.error).not.toHaveBeenCalled();
+      expect(name).toBe(`demo-soh-layered-20260930-120000.${ext}`);
+      expect(blob.type).toBe(type);
+      const [fill, rect, image, encode] = steps;
+      document.createElement.mockRestore();
+      expect(fill).toEqual(['fill', '#333']);
+      expect(rect).toEqual(['fillRect', 0, 0, canvas.width, canvas.height]);
+      // the image is the composed SVG with its title, at twice its size
+      const svg = decodeURIComponent(image[1].split(',').slice(1).join(','));
+      expect(svg).toContain('>State of Health: demo<');
+      expect(svg).toContain('<g class="soh-card">');
+      const width = Number(/<svg [^>]*width="(\d+)"/.exec(svg)[1]);
+      expect(canvas.width).toBe(2 * width);
+      expect(encode).toEqual(['encode', type, quality]);
+    },
+  );
 
-  it('saves a draw.io file with the positions shown', async () => {
+  it('saves a draw.io file with the positions shown, in dot units', async () => {
     vi.useFakeTimers({
       now: new Date(2026, 8, 30, 12, 0, 0),
       toFake: ['Date'],
     });
 
-    const [blob, name] = await (await drawn())('draw.io');
+    const download = await drawn();
+    const [blob, name] = await download('draw.io');
     expect(name).toBe('demo-soh-layered-20260930-120000.drawio');
     expect(blob.type).toBe('application/vnd.jgraph.mxfile');
     const doc = new DOMParser().parseFromString(
@@ -550,20 +1101,26 @@ describe('downloading the graph', () => {
     expect(doc.querySelector('diagram').getAttribute('name')).toBe(
       'State of Health: demo',
     );
-    // where the layered layout put each node, at draw.io's scale
+    // where the graph shows each node, at draw.io's scale of the dot units
     const { nodes, edges } = sohFixture();
-    const { result } = await runLayout('layered', layoutInput(nodes, edges));
+    const centers = centersOf(download.page);
     const cells = [...doc.querySelectorAll('UserObject')];
     expect(cells).toHaveLength(nodes.length);
     for (const n of nodes) {
       const geo = cells
         .find((c) => c.getAttribute('label') === n.label)
         .querySelector('mxGeometry');
-      const { x, y } = result.positions.get(n.id);
+      const { x, y } = centers.get(n.id);
       const center = (at, size) =>
         Number(geo.getAttribute(at)) + Number(geo.getAttribute(size)) / 2;
-      expect(center('x', 'width')).toBeCloseTo(x * DRAWIO_SCALE, 1);
-      expect(center('y', 'height')).toBeCloseTo(y * DRAWIO_SCALE, 1);
+      expect(center('x', 'width')).toBeCloseTo(
+        (x / DOT_SCALE) * DRAWIO_SCALE,
+        1,
+      );
+      expect(center('y', 'height')).toBeCloseTo(
+        (y / DOT_SCALE) * DRAWIO_SCALE,
+        1,
+      );
     }
     expect(doc.querySelectorAll('mxCell[edge="1"]')).toHaveLength(edges.length);
   });
@@ -574,7 +1131,8 @@ describe('downloading the graph', () => {
       toFake: ['Date'],
     });
 
-    const [blob, name] = await (await drawn())('Mermaid');
+    const download = await drawn();
+    const [blob, name] = await download('Mermaid');
     expect(name).toBe('demo-soh-layered-20260930-120000.mmd');
     expect(blob.type).toBe('text/plain;charset=utf-8');
     const text = await blob.text();
@@ -587,39 +1145,7 @@ describe('downloading the graph', () => {
   });
 });
 
-describe('the graph drawn', () => {
-  it('draws into its own view and recolors only its own nodes, whatever else is on the page', async () => {
-    // another element with the graph's id, before the page's in the document
-    const other = document.createElement('div');
-    other.id = 'graph';
-    other.innerHTML = '<svg><circle fill="black"></circle></svg>';
-    document.body.append(other);
-    localStorage.setItem(LAYOUT_STORAGE_KEY, 'layered');
-    const page = await mountComponent(StateOfHealth, {
-      route: '/soh/demo',
-      attachTo: document.body,
-    });
-    const state = { started: true, ...sohFixture() };
-    loaderSpy.options.apply(state);
-    const circles = () => page.findAll('#graph circle');
-    await vi.waitFor(() => expect(circles()).toHaveLength(state.nodes.length));
-    const fills = () => circles().map((c) => c.attributes('fill'));
-    const before = fills();
-
-    for (const handler of ws.handlers) {
-      handler({
-        resource: { type: 'experiment/vm', name: 'demo/fw', action: 'stop' },
-      });
-    }
-    expect(fills()).not.toEqual(before);
-    expect(other.innerHTML).toBe('<svg><circle fill="black"></circle></svg>');
-  });
-});
-
 describe('the layout drawn', () => {
-  // the page lays out the graph and stops short of drawing it, as the
-  // document has no #graph
-
   it('draws Force instead of VLAN groups for a graph too big for it, saying why once', async () => {
     localStorage.setItem(LAYOUT_STORAGE_KEY, 'groups');
     const page = await open();
@@ -633,6 +1159,9 @@ describe('the layout drawn', () => {
       'VLAN groups is off above 300 nodes (this graph has 301): it would ' +
       'take many seconds to compute. Showing Force.';
     expect(toasts()).toEqual([{ text: notice, type: 'is-warning' }]);
+    await vi.waitFor(() => expect(graph(page)).not.toBeNull(), {
+      timeout: 5000,
+    });
     expect(layoutHint(page)).not.toBe('Computing layout…');
     // the bar shows the layout drawn, and why
     expect(chosenLayout(page)).toBe('Force');
@@ -650,10 +1179,12 @@ describe('the layout drawn', () => {
 
     const page = await open();
     loaderSpy.options.apply({ started: true, nodes: big, edges: [] });
-    await flushPromises();
+    await vi.waitFor(() => expect(graph(page)).not.toBeNull(), {
+      timeout: 5000,
+    });
     expect(toasts()).toEqual([]);
     expect(chosenLayout(page)).toBe('Force');
-    expect(layoutHint(page)).toBe('Physics simulation');
+    expect(layoutHint(page)).toBe('Computed spring layout');
     expect(layoutNote(page)).toBe('VLAN groups is off above 300 nodes.');
     // viewing the page picks nothing
     expect(localStorage.getItem(LAYOUT_STORAGE_KEY)).toBeNull();
@@ -695,7 +1226,6 @@ describe('the layout drawn', () => {
       .mockImplementation(() => {});
     await page.find('.soh-stale button').trigger('click');
     expect(reload).toHaveBeenCalledTimes(1);
-    reload.mockRestore();
   });
 
   it('reports another layout failure and falls back to Force', async () => {
@@ -710,6 +1240,69 @@ describe('the layout drawn', () => {
     expect(layoutButtons(page).find((b) => b.chosen).label).toBe('Force');
     // the next visit does not fail the same way again
     expect(localStorage.getItem(LAYOUT_STORAGE_KEY)).toBeNull();
+  });
+
+  // The page from modules loaded afresh, with the fixture drawn in Force and
+  // a Radial tree layout that computes until the test answers it.
+  async function slowRadial() {
+    vi.resetModules();
+    const { LAYOUTS } = await import('@/utils/soh/layouts.js');
+    let answer;
+    const compute = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    vi.spyOn(
+      LAYOUTS.find((l) => l.id === 'radial'),
+      'load',
+    ).mockResolvedValue({ kind: 'static', compute });
+    const { default: fresh } = await import('@/views/StateOfHealth.vue');
+    localStorage.setItem(LAYOUT_STORAGE_KEY, 'force');
+    const page = await open(undefined, fresh);
+    loaderSpy.options.apply({ started: true, ...sohFixture() });
+    await vi.waitFor(() => expect(page.vm.drawn?.layoutId).toBe('force'));
+    const pick = (label) =>
+      layoutButton(page, label).find('input').setValue(true);
+    return { page, compute, pick, answer: (result) => answer(result) };
+  }
+
+  it('drops a layout that ends after a newer one is drawn', async () => {
+    const { page, compute, pick, answer } = await slowRadial();
+    await pick('Radial tree');
+    await vi.waitFor(() => expect(compute).toHaveBeenCalledTimes(1));
+    expect(layoutHint(page)).toBe('Computing layout…');
+
+    await pick('Layered');
+    await vi.waitFor(() => expect(page.vm.drawn.layoutId).toBe('layered'));
+    const layered = graph(page).props('layout');
+    answer({ positions: new Map() });
+    await flushPromises();
+    expect(page.vm.drawn.layoutId).toBe('layered');
+    expect(graph(page).props('layout')).toBe(layered);
+    expect(page.vm.layoutBusy).toBe(false);
+    expect(layoutHint(page)).toBe('Top-down tiers (dagre)');
+  });
+
+  it('computes no layout that a newer pick replaces before it starts', async () => {
+    const { page, compute, pick } = await slowRadial();
+    await pick('Radial tree');
+    await pick('Layered');
+    await vi.waitFor(() => expect(page.vm.drawn.layoutId).toBe('layered'));
+    await flushPromises();
+    expect(compute).not.toHaveBeenCalled();
+    expect(page.vm.layoutBusy).toBe(false);
+  });
+
+  it('stops computing when the layout drawn is picked again during another', async () => {
+    const { page, compute, pick } = await slowRadial();
+    const force = page.vm.drawn.layout;
+    await pick('Radial tree');
+    await vi.waitFor(() => expect(compute).toHaveBeenCalledTimes(1));
+    expect(page.vm.layoutBusy).toBe(true);
+
+    await pick('Force');
+    await flushPromises();
+    expect(page.vm.layoutBusy).toBe(false);
+    expect(layoutHint(page)).toBe('Computed spring layout');
+    expect(graph(page).props('layout')).toBe(force);
+    expect(barButtons(page)).toContain('Fit');
   });
 
   // The page from modules loaded afresh, and the layout libraries it has

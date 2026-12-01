@@ -22,15 +22,18 @@ export function compute(graph) {
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: 'TB',
-    nodesep: 28,
-    ranksep: 48,
+    nodesep: 40,
+    ranksep: 80,
     ranker: 'network-simplex',
   });
   g.setDefaultEdgeLabel(() => ({}));
   for (const n of graph.nodes) {
     if (folded.has(n.id)) continue;
     const b = blocks.get(n.id);
-    g.setNode(String(n.id), { width: b ? b.w : 40, height: b ? b.h : 16 });
+    g.setNode(String(n.id), {
+      width: b ? b.w : n.width,
+      height: b ? b.h : n.height,
+    });
   }
   for (const e of orientedEdges(graph, adj)) {
     if (folded.has(e.s) || folded.has(e.t)) continue;
