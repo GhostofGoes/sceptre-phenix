@@ -1276,3 +1276,51 @@ describe('live updates', () => {
     expect(ws.handlers).toHaveLength(0);
   });
 });
+
+describe('the view state kept for each user', () => {
+  const search = (wrapper) => wrapper.find('.vlans-search input');
+  const pressedChips = (wrapper) =>
+    wrapper
+      .findAll('.vlans-chip[aria-pressed="true"]')
+      .map((chip) => textOf(chip));
+
+  // picks Running and searches, then leaves for another page
+  async function leaveFiltered() {
+    const first = await page();
+    await click(first, 'Running 2');
+    await search(first).setValue('red');
+    await flushPromises();
+    expect(cardNames(first)).toEqual(['red-team-2']);
+    await first.router.push('/hosts');
+    await flushPromises();
+    first.unmount();
+  }
+
+  it('opens a plain visit on the filter and the search the user left', async () => {
+    await leaveFiltered();
+    const again = await page();
+    await flushPromises();
+    expect(query(again)).toEqual({ filter: 'running', q: 'red' });
+    expect(search(again).element.value).toBe('red');
+    expect(pressedChips(again)).toEqual(['Running 2']);
+    expect(cardNames(again)).toEqual(['red-team-2']);
+  });
+
+  it('opens a link on the query it names', async () => {
+    await leaveFiltered();
+    const linked = await page('/vlans?filter=issues');
+    await flushPromises();
+    expect(query(linked)).toEqual({ filter: 'issues' });
+    expect(search(linked).element.value).toBe('');
+    expect(pressedChips(linked)).toEqual(['Issues 6']);
+  });
+
+  it('shows another user the defaults', async () => {
+    await leaveFiltered();
+    resetMocks({ store: { token: 't', features: [], username: 'bob' } });
+    const other = await page();
+    await flushPromises();
+    expect(query(other)).toEqual({});
+    expect(pressedChips(other)).toEqual(['All 6']);
+  });
+});
