@@ -565,6 +565,15 @@ A running capture in WebShark (`/webshark/captures/{name}` while live) sends no
 bytes captured so far, but a resume with `If-Range` gets the whole capture
 again. `GET .../captures/{iface}/stream` is a live stream with no ranges.
 
+`GET /webshark/watch?capture={name}` is server-sent events. `capture-changed`
+gives `size`, `mtime`, `kind` (`init` or `append`), `heartbeat` (the ms
+between `heartbeat` events) and, for a running capture, `interval` (the least
+ms before the next `append`). When a running capture stops, the watch sends
+the last `append` at once, then `capture-ended` `{size, mtime, failed}`, then
+only heartbeats, so an `EventSource` does not reconnect. A watch of a running
+capture that opens after it stopped gets `init` with no `interval`, then
+`capture-ended`. The WebShark page closes its watch on `capture-ended`.
+
 ## Experiment captures
 
 An experiment capture records a running experiment's traffic on all its hosts
