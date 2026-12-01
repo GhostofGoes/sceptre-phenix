@@ -29,7 +29,7 @@
     <div class="captures-bar">
       <p class="captures-intro">
         Experiment captures merge the traffic of all hosts into one file on the
-        head node.
+        head node. VM and VLAN captures each record one VM interface.
       </p>
       <b-tooltip
         v-if="canCreate"
@@ -62,7 +62,9 @@
       Could not read the captures: {{ error }}
     </p>
 
+    <h2 class="captures-heading">Experiment captures</h2>
     <b-table
+      class="experiment-captures-table"
       :data="captures"
       detailed
       detail-key="id"
@@ -212,6 +214,103 @@
         </table>
       </template>
     </b-table>
+
+    <h2 class="captures-heading">VM and VLAN captures</h2>
+    <p class="vm-captures-intro">
+      Each row is one VM interface capture, started on the interface, on a VLAN,
+      or in a subnet. A completed capture stays in the list until the experiment
+      stops or the phēnix server restarts.
+    </p>
+    <b-table class="vm-captures-table" :data="vmRows" custom-row-key="key">
+      <template #empty>
+        <section class="section">
+          <div class="content has-text-white has-text-centered">
+            {{ vmEmptyText }}
+          </div>
+        </section>
+      </template>
+      <b-table-column
+        field="vm"
+        label="VM"
+        cell-class="nowrap-cell"
+        v-slot="props">
+        {{ props.row.vm }}
+      </b-table-column>
+      <b-table-column field="iface" label="Interface" numeric v-slot="props">
+        {{ props.row.iface }}
+      </b-table-column>
+      <b-table-column field="vlan" label="VLAN" v-slot="props">
+        {{ props.row.vlan }}
+      </b-table-column>
+      <b-table-column field="kind" label="Kind" v-slot="props">
+        {{ kindText(props.row.kind) }}
+      </b-table-column>
+      <b-table-column field="state" label="State" v-slot="props">
+        <b-tag :type="vmCaptureStateType(props.row)" class="vm-capture-state">
+          {{ vmCaptureStateText(props.row) }}
+        </b-tag>
+        <span v-if="props.row.error" class="vm-capture-error">
+          {{ props.row.error }}
+        </span>
+      </b-table-column>
+      <b-table-column field="file" label="File" v-slot="props">
+        {{ props.row.file }}
+      </b-table-column>
+      <b-table-column
+        field="size"
+        label="Size"
+        numeric
+        cell-class="nowrap-cell"
+        v-slot="props">
+        {{ bytesText(props.row.size) }}
+      </b-table-column>
+      <b-table-column field="packets" label="Packets" numeric v-slot="props">
+        {{ countText(props.row.packets) }}
+      </b-table-column>
+      <b-table-column field="start" label="Started" v-slot="props">
+        <time-with-age :time="props.row.start" fallback="Unknown" />
+      </b-table-column>
+      <b-table-column field="stop" label="Stopped" v-slot="props">
+        <time-with-age :time="props.row.stop" />
+      </b-table-column>
+      <b-table-column
+        field="actions"
+        label="Actions"
+        cell-class="nowrap-cell"
+        v-slot="props">
+        <div class="capture-actions">
+          <router-link
+            v-if="vmWebSharkLink(props.row)"
+            class="button is-light is-small vm-capture-webshark"
+            :to="vmWebSharkLink(props.row)">
+            <b-icon :icon="captureIcon" size="is-small" />
+            <span>Open in WebShark</span>
+          </router-link>
+          <b-button
+            v-if="props.row.running && canStopVm(props.row.vm)"
+            class="vm-capture-stop"
+            type="is-danger"
+            size="is-small"
+            icon-left="stop"
+            :aria-label="`Stop the capture on interface ${props.row.iface} of ${props.row.vm}`"
+            :loading="!!stopping[props.row.key]"
+            @click="stopVm(props.row)">
+            Stop
+          </b-button>
+          <b-button
+            v-if="!props.row.running && props.row.file && canDownload"
+            class="vm-capture-download"
+            type="is-light"
+            size="is-small"
+            icon-left="file-download"
+            :aria-label="`Download ${props.row.file}`"
+            :loading="!!downloading[props.row.key]"
+            @click="downloadFile(props.row.key, props.row)">
+            Download
+          </b-button>
+        </div>
+      </b-table-column>
+    </b-table>
   </div>
 </template>
 
@@ -233,17 +332,26 @@
   import { inForeground } from '@/utils/foreground.js';
   import { RESOURCES, startPoll } from '@/utils/freshness.js';
   import { roleAllowed } from '@/utils/rbac.js';
-  import { webSharkInstalled } from '@/utils/webshark.js';
+  import * as vmsApi from '@/api/vms.js';
+  import {
+    fileTarget,
+    liveTarget,
+    webSharkInstalled,
+  } from '@/utils/webshark.js';
   import {
     captureDrops,
     captureScope,
     countText,
     isRunning,
+    kindText,
     msText,
     statusText,
     statusType,
     unsupportedNotice,
     budgetBanner,
+    vmCaptureRows,
+    vmCaptureStateText,
+    vmCaptureStateType,
   } from './experimentCaptures.js';
   import { CAPTURE_ICON } from './vmActions.js';
 
@@ -264,9 +372,10 @@
   // The Captures tab of the running experiment page: its experiment
   // captures, each one traffic capture of all hosts merged into one file on
   // the head node, with their per-host streams, the Open vSwitch mirror
-  // budget, and the actions on them. The page owns the list; this tab asks
-  // for it again every few seconds while it shows (`reload`), and after it
-  // stops or deletes a capture.
+  // budget, and the actions on them; then its VM interface captures, running
+  // and completed, from VM, VLAN and subnet starts. The page owns the list;
+  // this tab asks for it again every few seconds while it shows (`reload`),
+  // and after it stops or deletes a capture.
   export default {
     name: 'ExperimentCapturesTab',
     components: { TimeWithAge },
@@ -275,6 +384,12 @@
       // whether the tab shows, which it polls only while it does
       active: { type: Boolean, default: false },
       captures: { type: Array, default: () => [] },
+      // the running and the completed VM interface captures
+      vmCaptures: { type: Array, default: () => [] },
+      completedVmCaptures: { type: Array, default: () => [] },
+      // the experiment's VMs, for the VLAN of a capture the server did not
+      // record the start of
+      vms: { type: Array, default: () => [] },
       budget: { type: Array, default: () => [] },
       budgetError: { type: String, default: '' },
       // { available, reason }: whether minimega supports experiment captures
@@ -294,9 +409,12 @@
         captureScope,
         countText,
         isRunning,
+        kindText,
         msText,
         statusText,
         statusType,
+        vmCaptureStateText,
+        vmCaptureStateType,
         captureIcon: CAPTURE_ICON,
       };
     },
@@ -354,6 +472,17 @@
         if (!this.loaded) return 'Loading captures…';
         return 'This experiment has no experiment captures';
       },
+      vmRows() {
+        return vmCaptureRows(
+          this.vmCaptures,
+          this.completedVmCaptures,
+          this.vms,
+        );
+      },
+      vmEmptyText() {
+        if (!this.loaded) return 'Loading captures…';
+        return 'This experiment has no running or completed VM or VLAN captures';
+      },
     },
     methods: {
       startPolling() {
@@ -387,6 +516,51 @@
         };
       },
 
+      // a running capture opens live; a completed one by its file
+      vmWebSharkLink(row) {
+        if (!webSharkInstalled(usePhenixStore().features)) return null;
+        if (row.running) {
+          if (
+            !roleAllowed('vms/captures', 'list', `${this.experiment}/${row.vm}`)
+          ) {
+            return null;
+          }
+          const { query } = liveTarget(row.vm, row.iface, row.vlan || null);
+          return {
+            name: 'webshark',
+            query: { exp: this.experiment, ...query },
+          };
+        }
+        if (!row.file || !this.canDownload) return null;
+        return {
+          name: 'webshark',
+          query: { exp: this.experiment, ...fileTarget(row.file).query },
+        };
+      },
+
+      canStopVm(vm) {
+        return roleAllowed(
+          'vms/captures',
+          'delete',
+          `${this.experiment}/${vm}`,
+        );
+      },
+
+      // stops the capture on one VM interface, as the VM's network menu does;
+      // the page's toast for the stop's websocket event tells of it
+      async stopVm(row) {
+        if (this.stopping[row.key]) return;
+        this.setFlag('stopping', row.key, true);
+        try {
+          await vmsApi.deleteVmCapture(this.experiment, row.vm, row.iface);
+        } catch (err) {
+          useErrorNotification(err);
+        } finally {
+          this.setFlag('stopping', row.key, false);
+          if (!this.left) this.$emit('reload');
+        }
+      },
+
       setFlag(name, id, on) {
         const { [id]: _, ...rest } = this[name];
         this[name] = on ? { ...rest, [id]: true } : rest;
@@ -417,9 +591,14 @@
 
       // Saves a capture's file as the Files tab does: through a request up
       // to 256 MiB, else through the browser's own download.
-      async download(capture) {
-        if (this.downloading[capture.id]) return;
-        this.setFlag('downloading', capture.id, true);
+      download(capture) {
+        return this.downloadFile(capture.id, capture);
+      },
+
+      // saves the file of capture, whose spinner is under id
+      async downloadFile(id, capture) {
+        if (this.downloading[id]) return;
+        this.setFlag('downloading', id, true);
         const file = fileOf(capture);
         try {
           if (downloadsAsBlob(file)) {
@@ -440,7 +619,7 @@
         } catch (err) {
           useErrorNotification(err);
         } finally {
-          this.setFlag('downloading', capture.id, false);
+          this.setFlag('downloading', id, false);
         }
       },
 
@@ -496,6 +675,21 @@
 
   .captures-intro {
     margin: 0 !important;
+  }
+
+  .captures-heading {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: white;
+  }
+
+  .vm-captures-intro {
+    margin-bottom: 0.75rem;
+  }
+
+  .vm-capture-error {
+    margin-left: 0.4rem;
   }
 
   .capture-actions {

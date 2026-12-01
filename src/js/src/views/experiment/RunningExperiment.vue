@@ -425,6 +425,9 @@
             :experiment="$route.params.id"
             :active="activeTab == TAB.CAPTURES"
             :captures="captureList?.experimentCaptures ?? []"
+            :vm-captures="captureList?.captures ?? []"
+            :completed-vm-captures="captureList?.completedCaptures ?? []"
+            :vms="experiment?.vms ?? []"
             :budget="captureList?.budget ?? []"
             :budget-error="captureList?.budgetError ?? ''"
             :support="captureSupport"
@@ -501,6 +504,7 @@
   import {
     captureSupport,
     runningCount,
+    runningVmCount,
   } from '@/components/experiment/experimentCaptures.js';
   import {
     TAB,
@@ -589,6 +593,10 @@
   // event shows no toast, as the page's own toast tells of it
   const STOP_QUIET_MS = 60000;
 
+  // how long a VM capture event waits to list the captures again, so a
+  // burst of them, as a VLAN capture sends, lists them once
+  const CAPTURE_RELOAD_MS = 250;
+
   // what each power action did, for its outcome summary
   const VM_ACTION_DONE = {
     start: 'Started',
@@ -671,6 +679,7 @@
       removeWsHandler(this.handleWs);
       this.offWsReconnect();
       clearTimeout(this.screenshotsTimer);
+      clearTimeout(this.captureReloadTimer);
       this.stopCaptureCountPoll?.();
       this.unsubscribeVms();
 
@@ -843,8 +852,12 @@
         return this.runningCaptureCount > 0 && this.activeTab != TAB.CAPTURES;
       },
 
+      // the running experiment captures, and the VM and VLAN captures
       runningCaptureCount() {
-        return runningCount(this.captureList?.experimentCaptures);
+        return (
+          runningCount(this.captureList?.experimentCaptures) +
+          runningVmCount(this.captureList?.captures)
+        );
       },
 
       // the toolbar's capture button, which says why when it cannot start one
@@ -1266,6 +1279,8 @@
         const name = eventVmName(msg, this.$route.params.id, this.experiment);
         if (name === null) return;
 
+        if (type === 'experiment/vm/capture') this.queueCaptureReload();
+
         if (type === 'experiment/vm') {
           this.vmSeqs.record(name, msg);
           this.runningVms = this.runningCount.changed(
@@ -1346,6 +1361,15 @@
         } finally {
           if (request === this.capturesRequest) this.capturesLoading = false;
         }
+      },
+
+      // lists the captures again soon, once for a burst of VM capture events
+      queueCaptureReload() {
+        if (this.captureReloadTimer) return;
+        this.captureReloadTimer = setTimeout(() => {
+          this.captureReloadTimer = null;
+          this.loadCaptures();
+        }, CAPTURE_RELOAD_MS);
       },
 
       // opens the experiment capture dialog on a VLAN, or on all of them for
