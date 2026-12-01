@@ -39,6 +39,9 @@ type CreateTunnel struct {
 // TriggerStateCanceled is the state published when a triggered app run is canceled.
 const TriggerStateCanceled = "canceled"
 
+// TriggerStateError is the state published when a triggered app run fails.
+const TriggerStateError = "error"
+
 // ErrAlreadyRunning is the error of an app whose running stage is already in
 // progress for the experiment. A run that gets it does not clear the running
 // flag, because the flag belongs to the run in progress.
@@ -84,7 +87,7 @@ func releaseRunning(exp *types.Experiment, app string) error {
 func publishRunResult(expName, appName string, err error) {
 	pub := TriggerPublication{Experiment: expName, App: appName, State: "success"} //nolint:exhaustruct // partial initialization
 	if err != nil {
-		pub.State, pub.Error = "error", err
+		pub.State, pub.Error = TriggerStateError, err
 	}
 
 	pubsub.Publish("trigger-app", pub)
@@ -504,7 +507,7 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 		}
 
 		if err != nil {
-			publish(a.Name(), "error", err)
+			publish(a.Name(), TriggerStateError, err)
 
 			plog.Error(
 				plog.TypePhenixApp,
@@ -654,7 +657,7 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 			}
 
 			if err != nil {
-				publish(a.Name(), "error", err)
+				publish(a.Name(), TriggerStateError, err)
 
 				if errors.Is(err, ErrUserAppNotFound) {
 					plog.Warn(

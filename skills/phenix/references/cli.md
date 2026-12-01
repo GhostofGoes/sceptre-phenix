@@ -213,9 +213,11 @@ phenix experiment restart <exp> [flags]              # the flags of stop (-f, -K
 phenix experiment reconfigure <exp>
 phenix experiment trigger <exp> <lifecycle> [app ...]  # re-fire a lifecycle stage for app(s)
 phenix experiment trigger <exp> --cancel [app ...]   # stop the triggers that phenix ui runs (needs phenix ui)
+phenix experiment trigger <exp> running soh --vm web [--vm db]  # soh checks of only those VMs
 phenix experiment scorch <exp> [-r|--run <id>]      # run SCORCH run <id> (default 0) and wait until it ends
 phenix experiment scorch <exp> -r <id> --status|--cancel|--cleanup|--clear  # needs phenix ui
 phenix experiment soh [exp] [--status S]            # state of health summary, or one experiment's VMs and failing checks
+phenix experiment soh <exp> --vm <vm> [-o json]      # one VM: its state, configured checks and latest results
 phenix experiment captures <exp>                    # running packet captures, as vm capture list
 phenix experiment files list|get|checksum|delete|archive <exp> ...  # the experiment's files, as its Files tab
 phenix experiment netflow start|stop|status|captures|download <exp> ...  # netflow capture (needs phenix ui)
@@ -292,7 +294,11 @@ validate the experiment config, run config hooks, or guard against running
 experiments. The command runs the stage in its own process, and Ctrl+C stops
 it. `--cancel` (no lifecycle) stops the triggers that `phenix ui` runs for
 the experiment. Without app names, it also ends the experiment's
-`experiments.periodic` job (see [`jobs.md`](jobs.md)).
+`experiments.periodic` job (see [`jobs.md`](jobs.md)). `--vm` (repeatable or
+comma-separated) runs the soh checks of only those VMs: only with `running
+soh` and one running experiment, and only after one run of every VM. It
+validates as `POST /experiments/{name}/trigger?hosts=` does. `--vm` and
+`--cancel` cannot be used together.
 
 ```bash
 phenix experiment trigger my-exp running             # every app's running stage
