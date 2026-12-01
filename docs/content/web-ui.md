@@ -29,6 +29,8 @@ The status of the background load is in the refresh button on the top right. It 
 
 ![Refresh button with an orange icon, and its tooltip that reads Updated 3 min ago · may be out of date: older than 90 s.](images/header_refresh_stale.png){: width=400 .center}
 
+Your browser also keeps the last list of the Experiments, Hosts, Disks, Configs, Users and VLANs pages. After a reload or in a new tab, these pages show the saved list at once. They load a fresh copy at the same time. A page does not show a saved list that is older than 24 hours. The list stays in the browser until you log out or another user logs in. Logout removes the saved lists of every user. To remove them without a logout, clear the site data of phēnix in your browser settings.
+
 ## Background Jobs Menu
 
 This menu shows the [background jobs](jobs.md) you started, such as bulk VM actions, file archives, or cloning a disk image (see [Background Jobs](jobs.md#what-runs-as-a-job) for the full list). The menu lists every running or queued job and the ten most recent finished ones. Jobs keep running when you leave the
