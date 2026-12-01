@@ -4,7 +4,7 @@ What each subcommand is for, with the command lines common workflows need. The
 [skill body](../SKILL.md) covers the concepts.
 
 The generated CLI reference owns every command's flags and their defaults:
-[phenix.sceptre.dev/latest/cli](https://phenix.sceptre.dev/latest/cli/), built
+[phenix.sceptre.dev/cli](https://phenix.sceptre.dev/cli/), built
 from `docs/content/cli/` in the phēnix repository, one page per top-level
 command. `make cli-docs` regenerates it from the Cobra command tree, and CI
 fails when it is out of date. The command lines below are a summary; read the
@@ -13,7 +13,7 @@ generated page for a command's complete flags.
 ## Global flags and configuration precedence
 
 The options of `phenix` itself, listed on the reference's
-[overview page](https://phenix.sceptre.dev/latest/cli/#options), are
+[overview page](https://phenix.sceptre.dev/cli/#options), are
 persistent flags every subcommand accepts. Each is bound to viper: its
 config-file key is the flag name, and its environment variable is `PHENIX_`
 followed by the name in upper case with `.` and `-` as `_`, so
@@ -32,7 +32,7 @@ mode over `--unix-socket` uses `auto` whatever its own setting. In `auto`
 mode, a stop deletes the experiment's own bridge (named after the experiment,
 never `phenix`) on each experiment host, unless another running experiment
 uses it; `manual` mode never deletes a bridge. See
-[Bridge Mode](https://phenix.sceptre.dev/latest/bridge-mode/).
+[Bridge Mode](https://phenix.sceptre.dev/bridge-mode/).
 
 `--color` (`auto` default, `on`, `off`) sets when phenix colors its
 text output: doctor statuses, the summary and hints, the `Error:` label,
@@ -48,7 +48,7 @@ in the file phenix read and keep its comments; `set` refuses a value that does n
 the type of the setting's flag, and a string setting keeps text such as `0123`; `log.*`, `ui.logs.level`, `ui.users`, `experiment.disk-check` and `minimega.read-connections` are hot-reloaded, other keys
 need a `phenix ui` restart) → **4. built-in default**. A `PHENIX_*` variable hides
 what `settings set` writes; `phenix doctor` warns about each such override. See
-[Settings & Configuration](https://phenix.sceptre.dev/latest/settings/) for the
+[Settings & Configuration](https://phenix.sceptre.dev/settings/) for the
 full settings reference, including UI-only settings (`ui.logs.level`,
 `ui.features`, `ui.file-server-endpoint`, `ui.shutdown-grace-period`,
 `ui.netflow.max-size`, `ui.captures.max-size`) not
@@ -84,7 +84,7 @@ The deprecated `unix-socket-gid` key (`PHENIX_UNIX_SOCKET_GID`) still works
 when `ui.unix-socket-gid` is not set, and `phenix ui` then writes a
 deprecation warning to stderr. The flag `phenix ui --unix-socket-gid` sets
 `ui.unix-socket-gid`. Every deprecated part of the CLI is in
-[Deprecations](https://phenix.sceptre.dev/latest/deprecations/).
+[Deprecations](https://phenix.sceptre.dev/deprecations/).
 
 ## Output formats, dry runs and output files
 

@@ -63,5 +63,5 @@ Optional apps are added explicitly in the scenario's `apps` list. Examples:
 apps a running phenix can see with `phenix experiment apps`.
 
 For per-app metadata schemas and the SCORCH scenario format, pull in
-[Sceptre Phenix Scenario Configuration](https://phenix.sceptre.dev/latest/configuration/#scenario)
-and [Apps](https://phenix.sceptre.dev/latest/apps/) as needed.
+[Sceptre Phenix Scenario Configuration](https://phenix.sceptre.dev/configuration/#scenario)
+and [Apps](https://phenix.sceptre.dev/apps/) as needed.
