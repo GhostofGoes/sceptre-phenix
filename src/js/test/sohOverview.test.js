@@ -1,5 +1,5 @@
 // The State of Health overview: how it judges each experiment's health, the
-// line and filters above its table, and the page itself.
+// line above its table, and the page itself.
 import { flushPromises } from '@vue/test-utils';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,9 +15,7 @@ vi.mock('@/utils/websocket', modules.websocket);
 vi.mock('@/utils/pageLoader.js', capturing);
 
 import {
-  FILTERS,
   VERDICTS,
-  filterCounts,
   overview,
   problemCount,
   problems,
@@ -42,7 +40,7 @@ import {
   textOf,
   tooltipButtons,
 } from './helpers/mount.js';
-import { denyOnly } from './helpers/permissions.js';
+import { allowAll, denyOnly } from './helpers/permissions.js';
 
 // every test starts with a user who may do anything
 beforeEach(() => resetMocks({ store: { role: { name: 'Global Admin' } } }));
@@ -317,14 +315,9 @@ describe('any summary', () => {
     );
   });
 
-  it('puts every experiment in one filter, and sums the line over running ones', () => {
+  it('sums the line over running experiments', () => {
     fc.assert(
       fc.property(fc.array(summaryArb, { maxLength: 8 }), (list) => {
-        const counts = filterCounts(list);
-        expect(counts.all).toBe(list.length);
-        expect(counts.attention + counts.healthy + counts.nodata).toBe(
-          list.length,
-        );
         const line = overview(list);
         const running = list.filter((s) => s.running);
         expect(line.total).toBe(list.length);
@@ -442,9 +435,6 @@ const page = (experiments, data) =>
 const names = (wrapper) =>
   tableRows(wrapper).map((cells) => textOf(cells.Experiment.find('a')));
 
-const filterButton = (wrapper, label) =>
-  wrapper.findAll('.filters button').find((b) => textOf(b).startsWith(label));
-
 const publish = (msg) => {
   for (const handler of ws.handlers) handler(msg);
   return flushPromises();
@@ -464,7 +454,7 @@ describe('SohOverview view', () => {
     pageStatus.fresh = false;
   });
 
-  it('filters rows by verdict and name', async () => {
+  it('finds rows by name, whatever their verdict', async () => {
     const wrapper = await page([
       summary({ name: 'a', configured: false }),
       summary({ name: 'b' }),
@@ -474,19 +464,13 @@ describe('SohOverview view', () => {
         hosts_with_errors: 1,
       }),
     ]);
+    expect(names(wrapper)).toEqual(['c', 'b', 'a']);
 
-    await filterButton(wrapper, 'Needs attention').trigger('click');
-    expect(names(wrapper)).toEqual(['c']);
-
-    await filterButton(wrapper, 'No SOH data').trigger('click');
-    expect(names(wrapper)).toEqual(['a']);
-
-    await filterButton(wrapper, 'All').trigger('click');
     await wrapper.find('input[placeholder="Find an Experiment"]').setValue('B');
     expect(names(wrapper)).toEqual(['b']);
   });
 
-  it('sorts any rows worst first and shows each filter its share', async () => {
+  it('sorts any rows worst first', async () => {
     const byName = (rows, name) => rows.find((r) => r.name === name);
     await fc.assert(
       fc.asyncProperty(fc.array(summaryArb, { maxLength: 6 }), async (list) => {
@@ -497,17 +481,6 @@ describe('SohOverview view', () => {
           expect([...shown].sort()).toEqual(rows.map((r) => r.name));
           const ranks = shown.map((name) => rank(byName(rows, name)));
           expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
-
-          const counts = filterCounts(rows);
-          for (const filter of FILTERS) {
-            await filterButton(wrapper, filter.label).trigger('click');
-            const kept = names(wrapper);
-            expect(kept).toHaveLength(counts[filter.key]);
-            for (const name of kept) {
-              const key = verdict(byName(rows, name));
-              expect(filter.verdicts ?? [key]).toContain(key);
-            }
-          }
         } finally {
           wrapper.unmount();
         }
@@ -527,8 +500,8 @@ describe('SohOverview view', () => {
     pageStatus.fresh = false;
 
     const healthy = await page([summary()]);
-    await filterButton(healthy, 'Needs attention').trigger('click');
-    expect(emptyText(healthy)).toBe('No experiments in Needs attention');
+    await healthy.find('input[placeholder="Find an Experiment"]').setValue('x');
+    expect(emptyText(healthy)).toBe('No experiments match your search');
   });
 
   it('sorts the SoH column worst first', async () => {
@@ -971,6 +944,13 @@ describe('SohOverview view', () => {
     const shown = (i) => detail(i).findAll('.problems tbody tr');
     const hint = (i) => textOf(detail(i).find('.hint'));
 
+    expect(detail(0).findAll('.problems th').map(textOf)).toEqual([
+      'Node',
+      'Check',
+      'Target',
+      'Result',
+      'Checked',
+    ]);
     expect(shown(0)).toHaveLength(PROBLEMS_SHOWN);
     expect(hint(0)).toMatch(/^Show all 8 problems ·/);
     expect(hint(0)).not.toContain('this list stops');
@@ -998,6 +978,80 @@ describe('SohOverview view', () => {
     expect(wrapper.findAll('tr.detail')).toHaveLength(1);
     await toggles[0].trigger('click');
     expect(wrapper.findAll('tr.detail')).toHaveLength(0);
+  });
+
+  it("opens and closes a row's problems from its verdict, for rows with problems", async () => {
+    const vms = summary().vms;
+    const wrapper = await page([
+      summary({
+        name: 'a',
+        checks: { total: 2, passing: 1, failing: 1 },
+        failing_checks: [{ host: 'web', check: 'ping', error: 'down' }],
+      }),
+      summary({ name: 'b', vms: { ...vms, running: 23, notrunning: 1 } }),
+      summary({ name: 'c' }),
+    ]);
+    const verdicts = () => tableRows(wrapper).map((cells) => cells.SoH);
+    const toggle = (name) =>
+      wrapper.find(`button.problems-toggle[aria-label="Problems of ${name}"]`);
+    const opened = () =>
+      wrapper.findAll('tr.detail h4').map((h) => textOf(h).split(' in ')[1]);
+
+    expect(
+      verdicts().map((cell) => {
+        const tag = cell.find('.tag');
+        return [
+          tag.element.tagName.toLowerCase(),
+          tag.attributes('type'),
+          tag.attributes('aria-expanded'),
+          tag.attributes('aria-label'),
+        ];
+      }),
+    ).toEqual([
+      ['button', 'button', 'false', 'degraded: problems of b'],
+      ['button', 'button', 'false', 'checks failing: problems of a'],
+      ['span', undefined, undefined, undefined],
+    ]);
+
+    const [degraded, failing] = verdicts().map((cell) => cell.find('.tag'));
+    await failing.trigger('click');
+    expect(opened()).toEqual(['a']);
+    expect(failing.attributes('aria-expanded')).toBe('true');
+    expect(toggle('a').attributes('aria-expanded')).toBe('true');
+
+    await degraded.trigger('click');
+    expect(opened()).toEqual(['b', 'a']);
+
+    // the verdict and the toggle open and close the same list
+    await toggle('a').trigger('click');
+    expect(failing.attributes('aria-expanded')).toBe('false');
+    await failing.trigger('click');
+    await failing.trigger('click');
+    expect(opened()).toEqual(['b']);
+  });
+
+  it.each([
+    ['shown when the role may read it', allowAll, ['Go to experiment a']],
+    [
+      'hidden when the role may read other experiments only',
+      denyOnly(['experiments', 'get', 'a']),
+      [],
+    ],
+    [
+      'hidden when the role may read no experiments',
+      denyOnly(['experiments', 'get']),
+      [],
+    ],
+  ])('links to the experiment page: %s', async (_, allowed, labels) => {
+    rbac.allowed = allowed;
+    const wrapper = await page([summary({ name: 'a' })]);
+    const [cells] = tableRows(wrapper);
+    const flask = tooltipButtons(cells.Actions)
+      .filter((b) => b.label.startsWith('Go to experiment'))
+      .map((b) => b.label);
+    expect(flask).toEqual(labels);
+    // the name opens the topology graph whatever the role
+    expect(cells.Experiment.find('a').attributes('href')).toBe('/soh/a');
   });
 
   it('describes the VM bar for rows without VM states', async () => {
@@ -1033,24 +1087,26 @@ describe('rendering', () => {
     { name: 'dns-lab', configured: false, running: false, vms: { total: 6 } },
   ];
 
-  it('shows the summary line and filter counts', async () => {
+  it('shows the summary line, the search and the legend', async () => {
     const wrapper = await page(experiments());
     const text = textOf(wrapper);
 
     expect(text).toContain(
       'SOH active on 2 of 3 experiments · 1 host failing checks · 1 VM down',
     );
-    expect(wrapper.findAll('.filters button').map(textOf)).toEqual([
-      'All 3',
-      'Needs attention 1',
-      'Healthy 1',
-      'No SOH data 1',
-    ]);
-    expect(wrapper.find('.count.attn').exists()).toBe(true);
     expect(
       wrapper.find('input[placeholder="Find an Experiment"]').exists(),
     ).toBe(true);
     expect(textOf(wrapper.find('.legend'))).toContain('External / HIL');
+    expect(textOf(wrapper)).not.toContain('Needs attention');
+    const style = (selector) =>
+      componentDeclarations('src/views/SohOverview.vue', selector);
+    expect(style('.legend')['font-size']).toBe('1rem');
+    // the swatches scale with the legend text
+    expect(style('.legend i')).toMatchObject({
+      width: '0.9em',
+      height: '0.9em',
+    });
   });
 
   it('says when VM states may be out of date', async () => {
@@ -1096,9 +1152,14 @@ describe('rendering', () => {
   it('draws a row per experiment with its health', async () => {
     const wrapper = await page(experiments());
     const rows = tableRows(wrapper).map((cells) => {
-      const [run] = tooltipButtons(cells.Actions);
+      const [run, , experiment] = tooltipButtons(cells.Actions);
       return {
         link: cells.Experiment.find('a').attributes('href'),
+        experiment: [
+          experiment.tooltip,
+          experiment.label,
+          experiment.control.attributes('href'),
+        ],
         name: cells.Experiment.findAll('a, .sub').map(textOf).join(' '),
         verdict: textOf(cells.SoH),
         checks: cells.Checks.findAll('.big, .sub, .dash').map(textOf).join(' '),
@@ -1108,21 +1169,36 @@ describe('rendering', () => {
 
     expect(rows).toEqual([
       {
-        link: '/experiment/ics-water-plant',
+        link: '/soh/ics-water-plant',
+        experiment: [
+          'Go to experiment',
+          'Go to experiment ics-water-plant',
+          '/experiment/ics-water-plant',
+        ],
         name: 'ics-water-plant soh-baseline · 4 VMs',
         verdict: 'degraded',
         checks: '9 / 10 1 failing',
         run: 'Run SOH on ics-water-plant',
       },
       {
-        link: '/experiment/ot-substation',
+        link: '/soh/ot-substation',
+        experiment: [
+          'Go to experiment',
+          'Go to experiment ot-substation',
+          '/experiment/ot-substation',
+        ],
         name: 'ot-substation soh-baseline · 24 VMs',
         verdict: 'healthy',
         checks: '212 / 212 all passing',
         run: 'Run SOH on ot-substation',
       },
       {
-        link: '/experiment/dns-lab',
+        link: '/soh/dns-lab',
+        experiment: [
+          'Go to experiment',
+          'Go to experiment dns-lab',
+          '/experiment/dns-lab',
+        ],
         name: 'dns-lab no scenario · 6 VMs',
         verdict: 'not configured',
         checks: '—',

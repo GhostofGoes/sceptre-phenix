@@ -1,23 +1,6 @@
 <template>
   <div class="content soh-overview">
     <div class="toolbar">
-      <div class="buttons has-addons filters mb-0" role="group">
-        <button
-          v-for="f in filters"
-          :key="f.key"
-          type="button"
-          class="button is-light"
-          :class="{ 'is-selected': filter === f.key }"
-          :aria-pressed="filter === f.key"
-          @click="filter = f.key">
-          {{ f.label }}
-          <span
-            class="count"
-            :class="{ attn: f.key === 'attention' && counts.attention > 0 }"
-            >{{ counts[f.key] }}</span
-          >
-        </button>
-      </div>
       <div v-if="loaded" class="summary">
         SOH active on
         <b>{{ totals.active }} of {{ totals.total }}</b>
@@ -91,8 +74,7 @@
           </button>
           <span v-else class="problems-toggle" aria-hidden="true"></span>
           <div class="exp-name">
-            <router-link
-              :to="{ name: 'experiment', params: { id: props.row.name } }">
+            <router-link :to="{ name: 'soh', params: { id: props.row.name } }">
               {{ props.row.name }}
             </router-link>
             <div class="sub">
@@ -138,7 +120,20 @@
         centered
         :custom-sort="sortByVerdict"
         v-slot="props">
+        <button
+          v-if="problemCount(props.row) > 0"
+          type="button"
+          class="tag is-medium verdict"
+          :class="verdictInfo(props.row).type"
+          :title="verdictTitle(props.row)"
+          :aria-expanded="opened.includes(props.row.name) ? 'true' : 'false'"
+          :aria-label="`${verdictLabel(props.row)}: problems of ${props.row.name}`"
+          @click="toggleProblems(props.row.name)">
+          <b-icon :icon="verdictInfo(props.row).icon" size="is-small" />
+          <span>{{ verdictLabel(props.row) }}</span>
+        </button>
         <span
+          v-else
           class="tag is-medium verdict"
           :class="verdictInfo(props.row).type"
           :title="verdictTitle(props.row)">
@@ -312,6 +307,18 @@
               <b-icon icon="heartbeat" />
             </router-link>
           </b-tooltip>
+          <b-tooltip
+            v-if="roleAllowed('experiments', 'get', props.row.name)"
+            label="Go to experiment"
+            type="is-dark"
+            position="is-left">
+            <router-link
+              class="button is-light is-small"
+              :aria-label="`Go to experiment ${props.row.name}`"
+              :to="{ name: 'experiment', params: { id: props.row.name } }">
+              <b-icon icon="flask" />
+            </router-link>
+          </b-tooltip>
         </div>
       </b-table-column>
 
@@ -342,7 +349,7 @@
         <table class="problems">
           <thead>
             <tr>
-              <th>Host</th>
+              <th>Node</th>
               <th>Check</th>
               <th>Target</th>
               <th>Result</th>
@@ -418,12 +425,10 @@
   import { roleAllowed } from '@/utils/rbac.js';
   import { relativeTime } from '@/utils/relativeTime.js';
   import {
-    FILTERS,
     HEALTHY_REACHABILITY,
     VERDICTS,
     VM_COLORS,
     clockTime,
-    filterCounts,
     overview,
     problemCount,
     problems,
@@ -474,20 +479,18 @@
     components: { ExperimentProgress },
 
     setup() {
-      return { ...useTable(), listedProgress, pluralWord };
+      return { ...useTable(), listedProgress, pluralWord, roleAllowed };
     },
 
     data() {
       return {
         experiments: [],
         loaded: false,
-        filter: 'all',
         searchName: '',
         opened: [],
         showAll: {},
         // the last failed start or stop, by experiment name
         failures: {},
-        filters: FILTERS,
         healthyReachability: HEALTHY_REACHABILITY,
         trendRuns: 12,
         spark: { width: 110, height: 26 },
@@ -544,22 +547,15 @@
     },
 
     computed: {
-      counts() {
-        return filterCounts(this.experiments);
-      },
-
       totals() {
         return overview(this.experiments);
       },
 
-      // rows matching the filter and the search (a plain substring match)
+      // rows matching the search (a plain substring match)
       rows() {
         const search = this.searchName.toLowerCase();
-        const shown = FILTERS.find((f) => f.key === this.filter)?.verdicts;
-        return this.experiments.filter(
-          (exp) =>
-            exp.name.toLowerCase().includes(search) &&
-            (!shown || shown.includes(verdict(exp))),
+        return this.experiments.filter((exp) =>
+          exp.name.toLowerCase().includes(search),
         );
       },
 
@@ -572,11 +568,7 @@
           return loadingText('state of health');
         }
         if (this.experiments.length === 0) return 'No experiments found';
-        if (this.searchName) {
-          return 'No experiments match your search';
-        }
-        const label = FILTERS.find((f) => f.key === this.filter)?.label;
-        return `No experiments in ${label}`;
+        return 'No experiments match your search';
       },
     },
 
@@ -922,12 +914,6 @@
         }
       },
     },
-
-    watch: {
-      filter() {
-        this.table.currentPage = 1;
-      },
-    },
   };
 </script>
 
@@ -939,36 +925,6 @@
     align-items: center;
     justify-content: space-between;
     margin-bottom: 0.9rem;
-  }
-
-  .filters .button {
-    font-size: 0.9rem;
-  }
-
-  .filters .button.is-selected {
-    background: whitesmoke;
-    color: #333;
-    border-color: whitesmoke;
-  }
-
-  .filters .count {
-    display: inline-block;
-    min-width: 1.4em;
-    margin-left: 0.45em;
-    padding: 0 0.35em;
-    border-radius: 9px;
-    background: rgba(0, 0, 0, 0.25);
-    font-size: 0.78rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .filters .button.is-selected .count {
-    background: #d0d0d0;
-  }
-
-  .filters .count.attn {
-    background: #ff9900;
-    color: #1d1d1d;
   }
 
   .summary {
@@ -1212,14 +1168,14 @@
     justify-content: center;
     gap: 0.4rem 1.4rem;
     margin-top: 1rem;
-    font-size: 0.85rem;
+    font-size: 1rem;
     color: whitesmoke;
   }
 
   .legend i {
     display: inline-block;
-    width: 0.8em;
-    height: 0.8em;
+    width: 0.9em;
+    height: 0.9em;
     margin-right: 0.45em;
     border-radius: 50%;
     border: 1px solid #777;
