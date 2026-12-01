@@ -131,16 +131,24 @@ describe('Mermaid export', () => {
 
     expect(defs.sohErrors.stroke).toBe(SOH_ERROR_COLOR);
     expect(classes.get(idOf.get(dmz0.id))).toContain('sohErrors');
+    // the fixture's historian fails a check too
+    const failing = soh.nodes.filter((n) => n.soh?.errors);
+    expect(failing.map((n) => n.label)).toContain('historian');
     expect(
       [...classes].filter(([, c]) => c.includes('sohErrors')).map(([id]) => id),
-    ).toEqual([idOf.get(dmz0.id)]);
+    ).toEqual(failing.map((n) => idOf.get(n.id)));
   });
 
   it('keeps a custom fill as a style line for that node', () => {
     expect(text).toContain(
       `  style ${idOf.get(custom.id)} fill:#ff0000,color:#000000\n`,
     );
-    expect(text.match(/^ {2}style /gm)).toHaveLength(1);
+    // and the fixture's corp-5 has a style of its own
+    const styled = soh.nodes.find((n) => n.label === 'corp-5');
+    expect(text).toContain(
+      `  style ${idOf.get(styled.id)} fill:#123456,color:#ffffff\n`,
+    );
+    expect(text.match(/^ {2}style /gm)).toHaveLength(2);
   });
 
   it('shows no status colors while the experiment is stopped', () => {

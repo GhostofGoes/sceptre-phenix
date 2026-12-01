@@ -32,6 +32,7 @@ const readOnly = [
   'performance.spec.js',
   'health.spec.js',
   'vlans.spec.js',
+  'soh-graph-mocked.spec.js',
 ];
 const authSpecs = /auth-.*\.spec\.js/;
 // The Builder specs run in parallel, beside the store specs.
