@@ -29,6 +29,7 @@ type AppFactory func() App
 // requests to. Only phenix ui subscribes to it.
 const CreateTunnelTopic = "create-tunnel"
 
+// CreateTunnel asks phenix ui, on CreateTunnelTopic, to keep a port forward to a VM while its experiment runs.
 type CreateTunnel struct {
 	Experiment string
 	VM         string
@@ -36,6 +37,8 @@ type CreateTunnel struct {
 	Dhost      string
 	Dport      string
 	User       string
+	// the forward is one of the VM's phenix/startup-autotunnel annotation
+	Auto bool
 }
 
 // TriggerStateCanceled is the state published when a triggered app run is canceled.

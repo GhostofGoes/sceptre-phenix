@@ -204,11 +204,13 @@ func Start(ctx context.Context, opts ...ServerOption) error {
 
 	_ = ConfigureUsers(o.users)
 
-	// only phenix ui creates the autotunnels that the startup app asks for.
-	// A recovered start can ask for one, so subscribe first.
-	go forward.Start(background)
-
 	recoverExperiments()
+
+	plog.Info(plog.TypeSystem, "starting port forward reconciler")
+
+	// Only phenix ui keeps port forwards open. After the recovery, so it reads each experiment's state as repaired; it
+	// reads the forwards that a recovered start asked for before this from the store.
+	forward.Start(background)
 
 	plog.Info(plog.TypeSystem, "starting websockets broker")
 

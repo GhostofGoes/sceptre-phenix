@@ -10,10 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
 	"phenix/store"
 	"phenix/types"
 	v1 "phenix/types/version/v1"
 	v2 "phenix/types/version/v2"
+	"phenix/util/pubsub"
 )
 
 func TestStartupPreStartC2TriggerMatrix(t *testing.T) {
@@ -747,5 +751,73 @@ func TestStartupPreStartWindowsDomainControllerIncomplete(t *testing.T) {
 
 	if err := (Startup{}).PreStart(context.Background(), exp); !errors.Is(err, ErrDomainControllerIncomplete) {
 		t.Errorf("PreStart() with domain_controller without ip error = %v, want %v", err, ErrDomainControllerIncomplete)
+	}
+}
+
+// PostStart publishes the forwards of the autotunnel annotation on the
+// create-tunnel topic; a dry run, by its option or its start time, publishes
+// none.
+func TestStartupPostStartAutotunnel(t *testing.T) { //nolint:paralleltest // subscribes to a shared topic
+	const started = "2026-10-19T00:00:00Z"
+
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+		start  string
+		want   []any
+	}{
+		{name: "launched", start: started, want: []any{CreateTunnel{
+			Experiment: "exp", VM: "vm", Sport: "8080", Dhost: "127.0.0.1", Dport: "8080", User: "bot", Auto: true,
+		}}},
+		{name: "dry-run option", dryRun: true, start: started},
+		{name: "dry-run start time", start: started + "-DRYRUN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tunnels := pubsub.Subscribe(CreateTunnelTopic)
+			t.Cleanup(func() { pubsub.Unsubscribe(CreateTunnelTopic, tunnels) })
+
+			var got []any
+
+			stop := make(chan struct{})
+			done := make(chan struct{})
+
+			go func() {
+				defer close(done)
+
+				for {
+					select {
+					case msg := <-tunnels:
+						got = append(got, msg)
+					case <-stop:
+						return
+					}
+				}
+			}()
+
+			node := &v1.Node{
+				GeneralF:     &v1.General{HostnameF: "vm"},
+				AnnotationsF: map[string]any{"phenix/startup-autotunnel": []any{"8080"}},
+			}
+			exp := &types.Experiment{
+				Metadata: store.ConfigMetadata{Name: "exp"},
+				Spec:     &v1.ExperimentSpec{ExperimentNameF: "exp", TopologyF: &v1.TopologySpec{NodesF: []*v1.Node{node}}},
+				Status:   &v1.ExperimentStatus{StartTimeF: tc.start},
+			}
+
+			s := new(Startup)
+			_ = s.Init(Name(appNameStartup), DryRun(tc.dryRun))
+
+			if err := s.PostStart(t.Context(), exp); err != nil {
+				t.Fatalf("PostStart() error = %v", err)
+			}
+
+			// Publish returns once the subscriber has read the message, so got is final
+			close(stop)
+			<-done
+
+			if diff := cmp.Diff(tc.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("PostStart() create-tunnel messages mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
