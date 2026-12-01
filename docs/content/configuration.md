@@ -124,6 +124,33 @@ phenix config apply ./configs/*
 experiment. `diff` exits with `0` when nothing differs, `1` when something
 does, and `2` when it can't compare a config.
 
+## Validating Files
+
+[phenix config validate](cli/config.md#phenix-config-validate) checks each
+config in the given files as `phenix config create` does, and stores nothing.
+It runs the schema check and the checks of the kind, such as the reserved
+experiment names and the default bridge. It also checks the topology nodes as
+`phenix workflow apply` does. A create does not run this check, so `validate`
+can refuse a topology that `create` stores. It does not run the configure stage
+of the experiment apps. A config that is stored already
+gets the note `would update <kind>/<name>`, not an error. The command checks
+every file, and then exits with an error if one or more failed.
+
+```bash
+phenix config validate ./configs/*
+```
+
+```text
+topology/lab valid
+  note: would update topology/lab
+experiment/lab valid
+  warning: host plc-1 in app scorch not in topology
+```
+
+The REST API does the same checks with `POST /configs?dryRun=true`. It answers
+`200` with the kind, the name, the action (`create` or `update`), the notes and
+the warnings.
+
 ## Topology
 
 The `Topology` configuration is one of the core configuration types for
@@ -974,6 +1001,12 @@ editor.
 Selecting the `Create` button will post the new config server-side for
 validation and addition to the store. Choosing the `Exit` button will leave the
 editor window; nothing will be saved.
+
+The `Validate` button checks the config as `phenix config validate` does and
+stores nothing.
+A notification shows the result with its notes and warnings. A config that
+fails opens the `Validation Error` dialog. `Validate` is also in the editor of
+an existing config.
 
 #### Existing Config
 
