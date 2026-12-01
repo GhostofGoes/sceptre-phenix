@@ -174,6 +174,30 @@ export function problemCount(summary) {
   return (summary.checks?.failing ?? 0) + vmsDown(summary);
 }
 
+// Whether an experiment's row opens: it has problems or running VMs to list.
+// A stopped experiment has only a VM total and no VM states.
+export function expandable(summary) {
+  return (
+    problemCount(summary) > 0 ||
+    (!!summary?.running && (summary.vms?.total ?? 0) > 0)
+  );
+}
+
+// the VM states of GET /experiments/{name}/soh/vms that count as down
+const DOWN_STATES = new Set(['notrunning', 'notdeploy']);
+
+// Whether a row of GET /experiments/{name}/soh/vms has a problem: a failing
+// check, or a VM that should run and does not.
+export function vmRowHasProblem(row) {
+  return (row?.checks?.failing ?? 0) > 0 || DOWN_STATES.has(row?.state);
+}
+
+// The VM rows to list, in their order: all of them, or the ones with problems.
+export function filterVmRows(rows, failingOnly) {
+  const list = Array.isArray(rows) ? rows : [];
+  return failingOnly ? list.filter(vmRowHasProblem) : list;
+}
+
 // The failing-check counts of the last `count` runs, oldest first.
 export function trend(summary, count) {
   const history = summary?.history ?? [];
