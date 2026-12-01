@@ -127,8 +127,8 @@ does, and `2` when it can't compare a config.
 ### Setting Fields
 
 `phenix config create`, `phenix config apply`, `phenix config diff`,
-`phenix workflow apply` and `phenix workflow render` take
-`--set [Kind/name:]spec.path=value`. It sets a field of one config after the
+`phenix config validate`, `phenix workflow apply` and `phenix workflow render`
+take `--set [Kind/name:]spec.path=value`. It sets a field of one config after the
 [variables](#environment-variables) are filled in and before the config is
 checked. The files are not changed. Repeat the flag for more fields.
 
