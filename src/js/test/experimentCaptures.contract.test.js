@@ -14,13 +14,18 @@ import {
   defaultCaptureName,
   filterProblem,
   hostFilters,
+  kindText,
   msText,
   runningCount,
+  runningVmCount,
   shortReason,
   snaplenProblem,
   statusText,
   statusType,
   unsupportedNotice,
+  vmCaptureRows,
+  vmCaptureStateText,
+  vmCaptureStateType,
 } from '@/components/experiment/experimentCaptures.js';
 
 const OLD = 'requires minimega 3.4.0 or later; the head node runs 3.3.0';
@@ -715,5 +720,103 @@ describe('hostFilters', () => {
     expect(
       hostFilters({ format: 'pcapng', streams: [stream('c"1', 'a')] }),
     ).toEqual([]);
+  });
+});
+
+describe('the VM and VLAN capture rows', () => {
+  const cap = (vm, iface, fields = {}) => ({
+    vm,
+    interface: iface,
+    filepath: `/phenix/images/exp1/files/${vm}_${iface}.pcap`,
+    file: `${vm}_${iface}.pcap`,
+    ...fields,
+  });
+
+  it('keys each row by VM, interface and file, as minimega 3.3 gives no ID', () => {
+    const rows = vmCaptureRows(
+      [cap('a', 0, { id: '' }), cap('a', 1, { id: '' })],
+      [cap('a', 0, { file: 'old.pcap' })],
+    );
+    expect(rows.map((r) => [r.key, r.running])).toEqual([
+      ['a:0:a_0.pcap', true],
+      ['a:1:a_1.pcap', true],
+      ['a:0:old.pcap', false],
+    ]);
+  });
+
+  it('takes the VLAN the server recorded, else the alias of the VM network', () => {
+    const vms = [{ name: 'a', networks: ['EXP_1 (101)', 'disconnected'] }];
+    const rows = vmCaptureRows(
+      [
+        cap('a', 0),
+        cap('a', 1),
+        cap('b', 0),
+        cap('a', 0, { vlan: 'EXP_9', file: 'x' }),
+      ],
+      [],
+      vms,
+    );
+    expect(rows.map((r) => r.vlan)).toEqual(['EXP_1', '', '', 'EXP_9']);
+  });
+
+  it('lists each key once, running rows first, whatever the lists hold', () => {
+    const capArb = fc.record({
+      vm: fc.constantFrom('a', 'b'),
+      interface: fc.integer({ min: 0, max: 2 }),
+      file: fc.constantFrom('', 'x.pcap', 'y.pcapng'),
+      filepath: fc.constantFrom('', '/p/x.pcap'),
+    });
+    fc.assert(
+      fc.property(
+        fc.array(capArb, { maxLength: 8 }),
+        fc.array(capArb, { maxLength: 8 }),
+        (running, completed) => {
+          const rows = vmCaptureRows(running, completed);
+          const keys = rows.map((r) => r.key);
+          expect(new Set(keys).size).toBe(keys.length);
+          const firstDone = rows.findIndex((r) => !r.running);
+          if (firstDone >= 0) {
+            expect(rows.slice(firstDone).every((r) => !r.running)).toBe(true);
+          }
+          expect(rows.filter((r) => r.running)).toHaveLength(
+            new Set(vmCaptureRows(running, []).map((r) => r.key)).size,
+          );
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+
+  it.each([
+    ['vm', 'VM'],
+    ['vlan', 'VLAN'],
+    ['subnet', 'Subnet'],
+    ['', 'Unknown'],
+    [undefined, 'Unknown'],
+  ])('names the kind %j as %s', (kind, text) => {
+    expect(kindText(kind)).toBe(text);
+  });
+
+  it.each([
+    [{ running: true, state: 'running' }, 'Running', 'is-success'],
+    [{ running: true, state: '' }, 'Running', 'is-success'],
+    [{ running: true, state: 'full' }, 'Full', 'is-warning'],
+    [{ running: true, state: 'failed' }, 'Failed', 'is-danger'],
+    [{ running: false, state: 'stopped' }, 'Completed', null],
+  ])('gives %j the state %s', (row, text, type) => {
+    expect(vmCaptureStateText(row)).toBe(text);
+    expect(vmCaptureStateType(row)).toBe(type);
+  });
+
+  it('counts the running captures that still write: no state, or running', () => {
+    expect(
+      runningVmCount([
+        cap('a', 0, { state: '' }),
+        cap('a', 1, { state: 'running' }),
+        cap('b', 0, { state: 'full' }),
+        cap('b', 1, { state: 'failed' }),
+      ]),
+    ).toBe(2);
+    expect(runningVmCount(undefined)).toBe(0);
   });
 });

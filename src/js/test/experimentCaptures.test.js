@@ -472,7 +472,8 @@ describe('the Captures tab', () => {
   it('lists each capture with its status, scope, size and counts', async () => {
     const wrapper = await mountTab();
     expect(textOf(wrapper.find('.captures-intro'))).toBe(
-      'Experiment captures merge the traffic of all hosts into one file on the head node.',
+      'Experiment captures merge the traffic of all hosts into one file on the head node. ' +
+        'VM and VLAN captures each record one VM interface.',
     );
     expect(cells(wrapper)).toEqual([
       {
@@ -975,6 +976,230 @@ describe('the Captures tab', () => {
   });
 });
 
+// a VM interface capture as the list gives it
+const vmCapture = (vmName, iface, fields = {}) => ({
+  vm: vmName,
+  interface: iface,
+  filepath: `/phenix/images/demo/files/${vmName}_${iface}.pcapng`,
+  id: '',
+  state: 'running',
+  format: 'pcapng',
+  packets: '0',
+  kdrops: '0',
+  size: '0',
+  error: '',
+  kind: '',
+  vlan: '',
+  start: '',
+  stop: '',
+  file: `${vmName}_${iface}.pcapng`,
+  ...fields,
+});
+
+const VLAN_RUNNING = vmCapture('web', 1, {
+  kind: 'vlan',
+  vlan: 'MGMT',
+  start: '2026-11-30T14:00:00Z',
+  packets: '1284',
+  size: String(2 * 1024 ** 2),
+});
+// started where the server did not record it, as by the CLI
+const UNRECORDED = vmCapture('db', 0);
+const COMPLETED = vmCapture('web', 0, {
+  kind: 'subnet',
+  vlan: 'DMZ',
+  state: 'stopped',
+  start: '2026-11-30T13:00:00Z',
+  stop: '2026-11-30T13:30:00Z',
+  packets: '98',
+  size: '4096',
+});
+
+describe('the VM and VLAN captures table', () => {
+  const mountTab = (props = {}) =>
+    mountComponent(ExperimentCapturesTab, {
+      route: '/experiment/demo',
+      props: {
+        experiment: 'demo',
+        active: false,
+        captures: [],
+        vmCaptures: [VLAN_RUNNING, UNRECORDED],
+        completedVmCaptures: [COMPLETED],
+        vms: [vm({ name: 'db', networks: ['DATA (160)'] })],
+        support: SUPPORTED,
+        loaded: true,
+        ...props,
+      },
+    });
+
+  const vmTable = (wrapper) => wrapper.find('.vm-captures-table');
+  const COLUMNS = [
+    'VM',
+    'Interface',
+    'VLAN',
+    'Kind',
+    'State',
+    'File',
+    'Size',
+    'Packets',
+    'Stopped',
+  ];
+  const cells = (wrapper) =>
+    tableRows(vmTable(wrapper)).map((row) =>
+      Object.fromEntries(COLUMNS.map((k) => [k, textOf(row[k])])),
+    );
+  const actions = (wrapper, vmName, iface) => {
+    const row = tableRows(vmTable(wrapper)).find(
+      (r) => textOf(r.VM) === vmName && textOf(r.Interface) === String(iface),
+    );
+    return [...row.Actions.findAll('a, button')].map(textOf);
+  };
+
+  beforeEach(() => {
+    store.features = ['webshark'];
+  });
+
+  it('lists the running captures, then the completed ones, with their kind and state as text', async () => {
+    const wrapper = await mountTab();
+    expect(cells(wrapper)).toEqual([
+      {
+        VM: 'web',
+        Interface: '1',
+        VLAN: 'MGMT',
+        Kind: 'VLAN',
+        State: 'Running',
+        File: 'web_1.pcapng',
+        Size: '2.0 MiB',
+        Packets: '1,284',
+        Stopped: '',
+      },
+      // the VLAN of a capture the server did not record is the VM's network
+      {
+        VM: 'db',
+        Interface: '0',
+        VLAN: 'DATA',
+        Kind: 'Unknown',
+        State: 'Running',
+        File: 'db_0.pcapng',
+        Size: '0 B',
+        Packets: '0',
+        Stopped: '',
+      },
+      {
+        VM: 'web',
+        Interface: '0',
+        VLAN: 'DMZ',
+        Kind: 'Subnet',
+        State: 'Completed',
+        File: 'web_0.pcapng',
+        Size: '4.0 KiB',
+        Packets: '98',
+        Stopped: expect.stringMatching(/^2026-11-30T13:30:00Z \(.+\)$/),
+      },
+    ]);
+    const started = tableRows(vmTable(wrapper)).map((r) => textOf(r.Started));
+    expect(started[1]).toBe('Unknown');
+  });
+
+  it('shows the table when minimega lacks experiment capture support', async () => {
+    const wrapper = await mountTab({ support: UNSUPPORTED });
+    expect(wrapper.find('.captures-unsupported').exists()).toBe(true);
+    expect(tableRows(vmTable(wrapper))).toHaveLength(3);
+  });
+
+  it('says when there are none', async () => {
+    const wrapper = await mountTab({ vmCaptures: [], completedVmCaptures: [] });
+    expect(textOf(vmTable(wrapper).find('tbody'))).toBe(
+      'This experiment has no running or completed VM or VLAN captures',
+    );
+    const loading = await mountTab({
+      vmCaptures: [],
+      completedVmCaptures: [],
+      loaded: false,
+    });
+    expect(textOf(vmTable(loading).find('tbody'))).toBe('Loading captures…');
+  });
+
+  it('offers Stop on a running capture and Download on a completed one, each with WebShark', async () => {
+    const wrapper = await mountTab();
+    expect(actions(wrapper, 'web', 1)).toEqual(['Open in WebShark', 'Stop']);
+    expect(actions(wrapper, 'web', 0)).toEqual([
+      'Open in WebShark',
+      'Download',
+    ]);
+    const links = wrapper
+      .findAll('.vm-capture-webshark')
+      .map((a) => a.attributes('href'));
+    expect(links).toEqual([
+      '/packets?exp=demo&vm=web&iface=1',
+      '/packets?exp=demo&vm=db&iface=0',
+      '/packets?exp=demo&file=web_0.pcapng',
+    ]);
+  });
+
+  it.each([
+    ['Stop', 'web', 1, ['vms/captures', 'delete']],
+    ['Open in WebShark', 'web', 1, ['vms/captures', 'list']],
+    ['Download', 'web', 0, ['experiments/files', 'get']],
+    ['Open in WebShark', 'web', 0, ['experiments/files', 'get']],
+  ])('offers %s (%s, %s) only with %j', async (action, vmName, iface, perm) => {
+    expect(actions(await mountTab(), vmName, iface)).toContain(action);
+    rbac.allowed = denyOnly(perm);
+    expect(actions(await mountTab(), vmName, iface)).not.toContain(action);
+  });
+
+  it('offers no Open in WebShark without WebShark', async () => {
+    store.features = [];
+    const wrapper = await mountTab();
+    expect(actions(wrapper, 'web', 1)).toEqual(['Stop']);
+    expect(actions(wrapper, 'web', 0)).toEqual(['Download']);
+  });
+
+  it("stops the capture on the row's interface, spinning until it stops, then lists again", async () => {
+    const stop = Promise.withResolvers();
+    axios.delete.mockReturnValue(stop.promise);
+    const wrapper = await mountTab();
+    const button = () => vmTable(wrapper).find('.vm-capture-stop');
+    expect(button().attributes('aria-label')).toBe(
+      'Stop the capture on interface 1 of web',
+    );
+    await button().trigger('click');
+    await flushPromises();
+    expect(axios.delete).toHaveBeenCalledWith(
+      'experiments/demo/vms/web/captures',
+      { params: { iface: 1 } },
+    );
+    expect(button().classes()).toContain('is-loading');
+
+    stop.resolve({});
+    await flushPromises();
+    expect(button().classes()).not.toContain('is-loading');
+    expect(wrapper.emitted('reload')).toEqual([[]]);
+  });
+
+  it('says why a stop failed', async () => {
+    const err = httpError(404, { message: 'no capture runs' });
+    axios.delete.mockRejectedValue(err);
+    const wrapper = await mountTab();
+    await vmTable(wrapper).find('.vm-capture-stop').trigger('click');
+    await flushPromises();
+    expect(notify.error).toHaveBeenCalledWith(err);
+  });
+
+  it("downloads a completed capture's file", async () => {
+    const blob = new Blob(['x']);
+    axios.get.mockResolvedValue({ data: blob });
+    const wrapper = await mountTab();
+    await vmTable(wrapper).find('.vm-capture-download').trigger('click');
+    await flushPromises();
+    expect(axios.get).toHaveBeenCalledWith(
+      'experiments/demo/files/web_0.pcapng',
+      { params: { path: 'web_0.pcapng' }, responseType: 'blob' },
+    );
+    expect(saver.saveAs).toHaveBeenCalledWith(blob, 'web_0.pcapng');
+  });
+});
+
 describe('the running experiment page', () => {
   const web = vm({ networks: ['DMZ (149)', 'MGMT (151)'] });
   const LIST_URL = 'experiments/demo/captures';
@@ -1143,6 +1368,64 @@ describe('the running experiment page', () => {
     expect(tab.find('.captures-count [aria-hidden="true"]').text()).toBe('2');
     expect(tab.find('.captures-count .is-sr-only').text()).toBe(', 2 running');
     expect(tab.find('.captures-count').classes()).toContain('is-success');
+  });
+
+  it('counts the running VM and VLAN captures too, not a full or completed one', async () => {
+    const page = await openPage(
+      listOf({
+        experimentCaptures: [RUNNING],
+        captures: [VLAN_RUNNING, vmCapture('db', 0, { state: '' })].concat([
+          vmCapture('db', 1, { state: 'full' }),
+        ]),
+        completedCaptures: [COMPLETED],
+      }),
+    );
+    const tab = page
+      .findAll('.tabs li')
+      .find((li) => textOf(li).startsWith('Captures'));
+    expect(textOf(tab)).toBe('Captures3, 3 running');
+  });
+
+  it('passes the VM and VLAN captures to the tab', async () => {
+    const page = await openPage(
+      listOf({ captures: [VLAN_RUNNING], completedCaptures: [COMPLETED] }),
+      { tab: 'captures' },
+    );
+    expect(page.findComponent(ExperimentCapturesTab).props()).toMatchObject({
+      vmCaptures: [VLAN_RUNNING],
+      completedVmCaptures: [COMPLETED],
+    });
+  });
+
+  it('lists the captures again once for a burst of VM capture events', async () => {
+    const page = await openPage();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const before = listReads();
+    // VMs the page does not list, so their rows do not change
+    for (const vmName of ['app', 'db']) {
+      for (const h of ws.handlers) {
+        h(
+          wsMsg('experiment/vm/capture', `demo/${vmName}`, 'start', {
+            interface: 0,
+            filename: `${vmName}_0.pcap`,
+          }),
+        );
+      }
+    }
+    expect(listReads()).toBe(before);
+    vi.advanceTimersByTime(250);
+    await flushPromises();
+    expect(listReads()).toBe(before + 1);
+    // another experiment's events list nothing
+    for (const h of ws.handlers) {
+      h(wsMsg('experiment/vm/capture', 'other/db', 'stop', { interface: 0 }));
+    }
+    vi.advanceTimersByTime(250);
+    await flushPromises();
+    expect(listReads()).toBe(before + 1);
+    // the events' toasts close
+    vi.runAllTimers();
+    page.unmount();
   });
 
   describe('while another tab shows', () => {
