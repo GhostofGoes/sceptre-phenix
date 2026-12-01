@@ -1,7 +1,9 @@
 // Experiment captures: one packet capture of an experiment's traffic on all
 // its hosts, which minimega merges into one file on the head node. These
 // pure helpers give what the capture dialog, the Captures tab and the
-// WebShark page show for the GET /experiments/{exp}/captures answer.
+// WebShark page show for the GET /experiments/{exp}/captures answer. The
+// helpers at the end give the tab's rows of VM interface captures.
+import { vlanAlias } from './vmActions.js';
 
 // Open vSwitch applies at most this many mirrors on one bridge
 const MIRROR_LIMIT = 32;
@@ -273,4 +275,71 @@ export function hostFilters(capture) {
       },
     ];
   });
+}
+
+// VM interface captures: one capture of one VM interface, which phēnix starts
+// for that interface, for each interface on a VLAN, or for each interface in
+// a subnet. The list gives the running ones in `captures` and the completed
+// ones that the server recorded in `completedCaptures`.
+
+const KIND_TEXT = { vm: 'VM', vlan: 'VLAN', subnet: 'Subnet' };
+
+// How a VM interface capture started: VM, VLAN or Subnet, or Unknown when
+// the server did not record its start.
+export const kindText = (kind) => KIND_TEXT[kind] ?? 'Unknown';
+
+// Whether a running VM interface capture still writes its file: an older
+// minimega gives no state, and minimega 3.4.0 closes a failed or full one.
+const vmCaptureWrites = (capture) => !capture?.state || isRunning(capture);
+
+// how many of the list's running VM interface captures still write
+export const runningVmCount = (captures) =>
+  (captures ?? []).filter(vmCaptureWrites).length;
+
+// The rows of the VM and VLAN captures table: the running captures, then
+// the completed ones, each once by `key` (VM, interface and file; minimega
+// gives no ID before 3.4.0). The VLAN is the one the server recorded, else
+// the alias of the interface's network in `vms`.
+export function vmCaptureRows(running, completed, vms = []) {
+  const networks = new Map((vms ?? []).map((v) => [v.name, v.networks ?? []]));
+  const row = (c, done) => {
+    const iface = Number(c.interface ?? 0);
+    const file = c.file ?? '';
+    return {
+      key: `${c.vm}:${iface}:${file || c.filepath || ''}`,
+      vm: c.vm,
+      iface,
+      vlan: c.vlan || vlanAlias(networks.get(c.vm)?.[iface]) || '',
+      kind: c.kind ?? '',
+      running: !done,
+      state: c.state ?? '',
+      error: c.error ?? '',
+      file,
+      size: Number(c.size ?? 0),
+      packets: c.packets ?? 0,
+      start: c.start ?? '',
+      stop: c.stop ?? '',
+    };
+  };
+  const seen = new Set();
+  return [
+    ...(running ?? []).map((c) => row(c, false)),
+    ...(completed ?? []).map((c) => row(c, true)),
+  ].filter((r) => !seen.has(r.key) && seen.add(r.key));
+}
+
+// The state of a VM interface capture row, as text: Running or Completed,
+// or Failed or Full for one that minimega stopped writing.
+export function vmCaptureStateText(row) {
+  if (row?.state === 'failed') return 'Failed';
+  if (row?.state === 'full') return 'Full';
+  return row?.running ? 'Running' : 'Completed';
+}
+
+// The Bulma color of a VM interface capture row's state tag, as
+// statusType gives it for an experiment capture.
+export function vmCaptureStateType(row) {
+  if (row?.state === 'failed') return 'is-danger';
+  if (row?.state === 'full') return 'is-warning';
+  return row?.running ? 'is-success' : null;
 }
