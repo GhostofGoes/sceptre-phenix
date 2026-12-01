@@ -1825,7 +1825,8 @@
           );
       },
 
-      // Downloads the graph as drawn: PNG, SVG or GEXF.
+      // Downloads the graph as drawn: PNG, JPEG, SVG, GEXF, draw.io or
+      // Mermaid.
       async download(format) {
         const graph = this.graph;
         const svgEl = graph?.svg.node();
@@ -1838,46 +1839,100 @@
         try {
           // loaded on first use, so the page (and the idle prefetch of it)
           // doesn't carry the exporters
-          const [{ exportFileName, exportSvg, svgToPng }, { buildGexf }] =
-            await Promise.all([
-              import('@/utils/soh/exportImage.js'),
-              import('@/utils/soh/gexf.js'),
-            ]);
+          const [
+            { exportFileName, exportSvg, svgToJpeg, svgToPng },
+            { buildGexf },
+            { DRAWIO_MIME, buildDrawio },
+            { MERMAID_MIME, buildMermaid },
+          ] = await Promise.all([
+            import('@/utils/soh/exportImage.js'),
+            import('@/utils/soh/gexf.js'),
+            import('@/utils/soh/drawio.js'),
+            import('@/utils/soh/mermaid.js'),
+          ]);
           const name = exportFileName(exp, graph.layoutId, format, now);
-          if (format === 'gexf') {
-            const xml = buildGexf({
-              experiment: exp,
-              nodes: this.nodes ?? [],
-              edges: this.edges ?? [],
-              positions: this.currentPositions(),
-              running: this.running,
-              vms: await this.fetchVms(),
-              hosts: this.flows ? this.volume.names : null,
-              flows: this.flows ? this.volume : null,
-              layout: layout?.label,
-              filter,
-              now,
+          const save = (data, type) =>
+            FileSaver.saveAs(new Blob([data], { type }), name);
+          const image = async () => {
+            const t = d3.zoomTransform(svgEl);
+            return exportSvg(svgEl, {
+              transform: { k: t.k, x: t.x, y: t.y },
+              title: `State of Health: ${exp}`,
+              subtitle:
+                `${plural(this.vmCount, 'VM')} · ${plural(this.vlanCount, 'VLAN')} · ` +
+                `filter: ${filter} · ` +
+                `layout: ${layout?.label ?? graph.layoutId} · ${now.toLocaleString()}`,
             });
-            FileSaver.saveAs(
-              new Blob([xml], { type: 'application/xml;charset=utf-8' }),
-              name,
-            );
-            return;
+          };
+          const nodes = this.nodes ?? [];
+          const edges = this.edges ?? [];
+          switch (format) {
+            case 'gexf':
+              save(
+                buildGexf({
+                  experiment: exp,
+                  nodes,
+                  edges,
+                  positions: this.currentPositions(),
+                  running: this.running,
+                  vms: await this.fetchVms(),
+                  hosts: this.flows ? this.volume.names : null,
+                  flows: this.flows ? this.volume : null,
+                  layout: layout?.label,
+                  filter,
+                  now,
+                }),
+                'application/xml;charset=utf-8',
+              );
+              break;
+            case 'drawio':
+              save(
+                buildDrawio({
+                  experiment: exp,
+                  nodes,
+                  edges,
+                  positions: this.currentPositions(),
+                  running: this.running,
+                }),
+                DRAWIO_MIME,
+              );
+              break;
+            case 'mermaid':
+              save(
+                buildMermaid({
+                  experiment: exp,
+                  nodes,
+                  edges,
+                  running: this.running,
+                  layout: layout?.label,
+                  filter,
+                  now,
+                }),
+                MERMAID_MIME,
+              );
+              break;
+            case 'svg':
+              save((await image()).svg, 'image/svg+xml;charset=utf-8');
+              break;
+            case 'png': {
+              const out = await image();
+              FileSaver.saveAs(
+                await svgToPng(out.svg, out.width, out.height, 2),
+                name,
+              );
+              break;
+            }
+            case 'jpeg': {
+              const out = await image();
+              FileSaver.saveAs(
+                await svgToJpeg(out.svg, out.width, out.height, 2),
+                name,
+              );
+              break;
+            }
+            default:
+              throw new Error(`unknown download format ${format}`);
           }
-          const t = d3.zoomTransform(svgEl);
-          const out = await exportSvg(svgEl, {
-            transform: { k: t.k, x: t.x, y: t.y },
-            title: `State of Health: ${exp}`,
-            subtitle:
-              `${plural(this.vmCount, 'VM')} · ${plural(this.vlanCount, 'VLAN')} · ` +
-              `filter: ${filter} · ` +
-              `layout: ${layout?.label ?? graph.layoutId} · ${now.toLocaleString()}`,
-          });
-          const blob =
-            format === 'svg'
-              ? new Blob([out.svg], { type: 'image/svg+xml;charset=utf-8' })
-              : await svgToPng(out.svg, out.width, out.height, 2);
-          FileSaver.saveAs(blob, name);
         } catch (err) {
           useErrorNotification(err);
         } finally {

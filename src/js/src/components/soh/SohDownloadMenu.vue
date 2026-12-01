@@ -1,4 +1,5 @@
-<!-- Download menu for the State of Health graph: PNG, SVG or GEXF. -->
+<!-- Download menu for the State of Health graph: PNG, JPEG, SVG, GEXF,
+     draw.io or Mermaid. -->
 <template>
   <b-dropdown
     class="soh-download"
@@ -39,6 +40,12 @@
       hint: 'Image of the graph, 2× size',
     },
     {
+      id: 'jpeg',
+      label: 'JPEG',
+      icon: 'camera',
+      hint: 'Smaller image of the graph, 2× size',
+    },
+    {
       id: 'svg',
       label: 'SVG',
       icon: 'file-code',
@@ -49,6 +56,18 @@
       label: 'GEXF',
       icon: 'share-nodes',
       hint: 'Graph with VM and SOH data for Gephi',
+    },
+    {
+      id: 'drawio',
+      label: 'draw.io',
+      icon: 'diagram-project',
+      hint: 'Diagram to edit, with SOH tooltips',
+    },
+    {
+      id: 'mermaid',
+      label: 'Mermaid',
+      icon: 'file-lines',
+      hint: 'Flowchart text for Markdown',
     },
   ];
 

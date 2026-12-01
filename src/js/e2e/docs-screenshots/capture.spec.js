@@ -391,6 +391,27 @@ test('soh_graph', async ({ page }) => {
   );
 });
 
+// The Download menu of bennu's State of Health graph, open.
+test('soh_download_menu', async ({ page }) => {
+  await open(page, '/soh/bennu');
+  const graph = page.locator('#graph');
+  await expect(graph.getByText('site-1-hmi')).toBeVisible();
+  const download = page.locator('.soh-download');
+  const trigger = download.getByRole('button', { name: 'Download' });
+  await trigger.click();
+  const menu = download.locator('.dropdown-menu');
+  await expect(menu.locator('.soh-download-item')).toHaveText([
+    /^PNG/,
+    /^JPEG/,
+    /^SVG/,
+    /^GEXF/,
+    /^draw\.io/,
+    /^Mermaid/,
+  ]);
+  await settled(page);
+  await shootRegion(page, [trigger, menu], 'soh_download_menu', 16);
+});
+
 // A desktop for the VNC images: a top panel and a terminal window with lines
 // of text, in a different place and color for each VM.
 function desktop(vm, x, y) {

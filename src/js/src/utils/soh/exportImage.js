@@ -1,4 +1,4 @@
-// SVG and PNG exports of the State of Health graph as it is drawn: the
+// SVG, PNG and JPEG exports of the State of Health graph as it is drawn: the
 // current zoom level, the whole graph in view, plus a title and a legend.
 import {
   SOH_ERROR_COLOR,
@@ -26,8 +26,21 @@ function safeFilePart(text) {
   return s || 'experiment';
 }
 
-export function exportFileName(experiment, layout, ext, date) {
-  return `${safeFilePart(experiment)}-soh-${safeFilePart(layout)}-${exportTimestamp(date)}.${ext}`;
+// The file extension of each download format.
+const EXTENSIONS = {
+  png: 'png',
+  jpeg: 'jpg',
+  svg: 'svg',
+  gexf: 'gexf',
+  drawio: 'drawio',
+  mermaid: 'mmd',
+};
+
+export function exportFileName(experiment, layout, format, date) {
+  if (!Object.hasOwn(EXTENSIONS, format)) {
+    throw new Error(`unknown download format ${format}`);
+  }
+  return `${safeFilePart(experiment)}-soh-${safeFilePart(layout)}-${exportTimestamp(date)}.${EXTENSIONS[format]}`;
 }
 
 // The legend drawn under an exported graph.
@@ -232,7 +245,7 @@ export async function exportSvg(svgEl, { transform, title, subtitle }) {
   });
 }
 
-// Browsers cap canvas size; keep the PNG within it.
+// Browsers cap canvas size; keep the PNG or JPEG within it.
 const MAX_SIDE = 16384;
 const MAX_AREA = 16384 * 16384 * 0.25;
 
@@ -243,8 +256,9 @@ export function pngScale(width, height, wanted) {
   return Math.max(0.1, s);
 }
 
-// Renders an SVG string to a PNG blob at `scale` times its size.
-export async function svgToPng(svg, width, height, scale) {
+// Renders an SVG string at `scale` times its size on an opaque background,
+// since a JPEG has no transparency, and encodes it as type.
+async function svgToBlob(svg, width, height, scale, type, quality) {
   const s = pngScale(width, height, scale);
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -253,11 +267,27 @@ export async function svgToPng(svg, width, height, scale) {
   canvas.width = Math.round(width * s);
   canvas.height = Math.round(height * s);
   const ctx = canvas.getContext('2d');
+  ctx.fillStyle = BACKGROUND;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) =>
     canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('could not encode the PNG'))),
-      'image/png',
+      (b) =>
+        b
+          ? resolve(b)
+          : reject(
+              new Error(`could not encode the ${type.slice(6).toUpperCase()}`),
+            ),
+      type,
+      quality,
     ),
   );
+}
+
+export function svgToPng(svg, width, height, scale) {
+  return svgToBlob(svg, width, height, scale, 'image/png');
+}
+
+export function svgToJpeg(svg, width, height, scale) {
+  return svgToBlob(svg, width, height, scale, 'image/jpeg', 0.92);
 }
