@@ -38,8 +38,6 @@ extra:
       link: 'https://github.com/sandialabs/sceptre-phenix'
     - icon: 'fontawesome/solid/gear'
       link: '/swagger.html'
-  version:
-    provider: mike
 
 extra_css:
   - stylesheets/style.css
