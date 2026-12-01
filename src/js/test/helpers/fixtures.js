@@ -126,6 +126,18 @@ export const sohVmRow = (fields = {}) => ({
   ...fields,
 });
 
+// `count` rows of GET experiments/{name}/soh/vms, vm-01 to vm-<count>, every
+// check passing
+export const sohVmRows = (count, fields = {}) =>
+  Array.from({ length: count }, (_, i) =>
+    sohVmRow({
+      name: `vm-${String(i + 1).padStart(2, '0')}`,
+      checks: { total: 5, passing: 5, failing: 0 },
+      failing_kinds: [],
+      ...fields,
+    }),
+  );
+
 // What GET experiments/{name}/soh/vms/web gives for web of a running, checked
 // experiment: sshd is down, /etc/motd is there, port 22 has no result yet,
 // and db answers ping and tcp/5432.

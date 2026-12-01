@@ -16,6 +16,8 @@ vi.mock('@/utils/pageLoader.js', capturing);
 
 import {
   VERDICTS,
+  expandable,
+  filterVmRows,
   overview,
   problemCount,
   problems,
@@ -23,6 +25,7 @@ import {
   trend,
   verdict,
   verdictLabel,
+  vmRowHasProblem,
   vmSegments,
   vmsDown,
 } from '@/utils/sohOverview.js';
@@ -33,7 +36,12 @@ import SohOverview, {
   RELOAD_DELAY_MS,
 } from '@/views/SohOverview.vue';
 import { componentDeclarations } from './helpers/css.js';
-import { wsMsg } from './helpers/fixtures.js';
+import {
+  sohProgress,
+  sohVmDetail,
+  sohVmRow,
+  wsMsg,
+} from './helpers/fixtures.js';
 import {
   mountComponent,
   tableRows,
@@ -637,14 +645,17 @@ describe('SohOverview view', () => {
   it('marks a row running and reloads when its soh run finishes', async () => {
     vi.useFakeTimers();
     const wrapper = await page([summary()]);
-    const lastCheck = () => textOf(tableRows(wrapper)[0]['Last Check']);
+    const cell = () => tableRows(wrapper)[0]['Last Check'];
 
     await publish(wsMsg('apps/soh', 'ot-substation', 'start'));
-    expect(lastCheck()).toContain('running now…');
+    expect(cell().find('progress').element.value).toBe(0);
 
     await publish(
       wsMsg('apps/soh', 'ot-substation', 'error', { error: 'boom' }),
     );
+    // the run is still listed running until the reload
+    expect(cell().find('progress').exists()).toBe(false);
+    expect(textOf(cell())).toContain('running now…');
     expect(notify.show).toHaveBeenCalledWith(
       'State of Health run failed for ot-substation',
       'boom',
@@ -905,6 +916,8 @@ describe('SohOverview view', () => {
         ];
       }),
     );
+    // stopped b sorts first; the verdict of a, which opens, is a button
+    // drawn as a tag
     expect(drawn).toEqual([
       [
         ['span', true, false],
@@ -912,7 +925,7 @@ describe('SohOverview view', () => {
       ],
       [
         ['span', true, false],
-        ['span', false, false],
+        ['button', false, true],
       ],
     ]);
     const style = (selector) =>
@@ -962,16 +975,21 @@ describe('SohOverview view', () => {
     expect(hint(1)).toContain('this list stops at the newest 8 failing checks');
   });
 
-  it("opens and closes a row's problems from its named toggle", async () => {
+  it('opens and closes a row from its named toggle', async () => {
     const failing = summary({
       name: 'a',
       checks: { total: 2, passing: 1, failing: 1 },
       failing_checks: [{ vm: 'web', check: 'ping', error: 'down' }],
     });
-    const wrapper = await page([failing, summary({ name: 'b' })]);
+    const wrapper = await page([
+      failing,
+      summary({ name: 'b' }),
+      summary({ name: 'c', running: false, status: 'stopped' }),
+    ]);
     const toggles = wrapper.findAll('button.problems-toggle');
     expect(toggles.map((t) => t.attributes('aria-label'))).toEqual([
       'Problems of a',
+      'VMs of b',
     ]);
     await toggles[0].trigger('click');
     expect(toggles[0].attributes('aria-expanded')).toBe('true');
@@ -980,7 +998,7 @@ describe('SohOverview view', () => {
     expect(wrapper.findAll('tr.detail')).toHaveLength(0);
   });
 
-  it("opens and closes a row's problems from its verdict, for rows with problems", async () => {
+  it('opens and closes a row from its verdict, for rows that open', async () => {
     const vms = summary().vms;
     const wrapper = await page([
       summary({
@@ -990,6 +1008,7 @@ describe('SohOverview view', () => {
       }),
       summary({ name: 'b', vms: { ...vms, running: 23, notrunning: 1 } }),
       summary({ name: 'c' }),
+      summary({ name: 'd', running: false, status: 'stopped' }),
     ]);
     const verdicts = () => tableRows(wrapper).map((cells) => cells.SoH);
     const toggle = (name) =>
@@ -1011,6 +1030,7 @@ describe('SohOverview view', () => {
       ['button', 'button', 'false', 'degraded: problems of b'],
       ['button', 'button', 'false', 'checks failing: problems of a'],
       ['span', undefined, undefined, undefined],
+      ['button', 'button', 'false', 'healthy: VMs of c'],
     ]);
 
     const [degraded, failing] = verdicts().map((cell) => cell.find('.tag'));
@@ -1139,7 +1159,11 @@ describe('rendering', () => {
     await publish(wsMsg('apps/soh', 'ot-substation', 'start', undefined, 5));
     loaderSpy.options.apply(experiments(), { seq: 3 });
     await flushPromises();
-    expect(lastCheck()[1]).toContain('running now…');
+    const bars = () =>
+      tableRows(wrapper).map((cells) =>
+        cells['Last Check'].find('progress').exists(),
+      );
+    expect(bars()).toEqual([false, true, false]);
     expect(lastCheck()[0]).not.toContain('running now…');
   });
 
@@ -1206,4 +1230,702 @@ describe('rendering', () => {
       },
     ]);
   });
+});
+
+describe('which rows open and which VMs have problems', () => {
+  it.each([
+    [
+      'with problems',
+      summary({ checks: { total: 2, passing: 1, failing: 1 } }),
+      true,
+    ],
+    ['running VMs without problems', summary(), true],
+    [
+      'running with no VMs',
+      summary({ vms: { ...summary().vms, total: 0, running: 0 } }),
+      false,
+    ],
+    [
+      'stopped without problems',
+      summary({ running: false, status: 'stopped' }),
+      false,
+    ],
+    [
+      'stopped with VMs counted',
+      summary({ running: false, status: 'stopped', vms: { total: 6 } }),
+      false,
+    ],
+    ['with no summary', undefined, false],
+  ])('tells whether a row %s opens', (_, row, opens) => {
+    expect(expandable(row)).toBe(opens);
+  });
+
+  it.each([
+    ['a failing check', sohVmRow(), true],
+    [
+      'every check passing',
+      sohVmRow({ checks: { total: 5, passing: 5, failing: 0 } }),
+      false,
+    ],
+    [
+      'not running',
+      sohVmRow({
+        state: 'notrunning',
+        checks: { total: 0, passing: 0, failing: 0 },
+      }),
+      true,
+    ],
+    [
+      'not deployed',
+      sohVmRow({
+        state: 'notdeploy',
+        checks: { total: 0, passing: 0, failing: 0 },
+      }),
+      true,
+    ],
+    [
+      'not booted on purpose',
+      sohVmRow({
+        state: 'notboot',
+        checks: { total: 0, passing: 0, failing: 0 },
+      }),
+      false,
+    ],
+    [
+      'external',
+      sohVmRow({
+        state: 'external',
+        checked: false,
+        checks: { total: 0, passing: 0, failing: 0 },
+      }),
+      false,
+    ],
+  ])('tells whether a VM with %s has a problem', (_, row, problem) => {
+    expect(vmRowHasProblem(row)).toBe(problem);
+  });
+
+  it('keeps every VM, or the ones with problems in their order', () => {
+    const rowArb = fc.record({
+      name: fc.string(),
+      state: fc.constantFrom(
+        'running',
+        'notrunning',
+        'notboot',
+        'notdeploy',
+        'external',
+        'delayed',
+        'unknown',
+      ),
+      checks: fc.record({
+        total: fc.nat(5),
+        passing: fc.nat(5),
+        failing: often(0, fc.nat(5)),
+      }),
+    });
+    fc.assert(
+      fc.property(fc.array(rowArb, { maxLength: 30 }), (rows) => {
+        expect(filterVmRows(rows, false)).toEqual(rows);
+        const shown = filterVmRows(rows, true);
+        expect(shown.every(vmRowHasProblem)).toBe(true);
+        // a subsequence of rows: each one found after the one before it
+        let at = -1;
+        for (const row of shown) {
+          at = rows.indexOf(row, at + 1);
+          expect(at).toBeGreaterThanOrEqual(0);
+        }
+        expect(shown).toHaveLength(rows.filter(vmRowHasProblem).length);
+      }),
+      { numRuns: 100 },
+    );
+    expect(filterVmRows(undefined, true)).toEqual([]);
+  });
+});
+
+describe('the rows that open', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // the VMs GET experiments/<name>/soh/vms lists: web fails a check, db
+  // passes, plc is down
+  const vmRows = () => [
+    sohVmRow(),
+    sohVmRow({
+      name: 'db',
+      checks: { total: 3, passing: 3, failing: 0 },
+      failing_kinds: [],
+    }),
+    sohVmRow({
+      name: 'plc',
+      state: 'notrunning',
+      checks: { total: 0, passing: 0, failing: 0 },
+      failing_kinds: [],
+    }),
+  ];
+
+  // answers the VM list and each VM's detail
+  const serve = (rows = vmRows()) =>
+    axios.get.mockImplementation(async (url) => {
+      if (url.endsWith('/soh/vms')) return { data: { vms: rows } };
+      const vm = decodeURIComponent(url.split('/').at(-1));
+      return { data: sohVmDetail({ name: vm }) };
+    });
+  const listRequests = (name) =>
+    axios.get.mock.calls.filter(
+      ([url]) => url === `experiments/${name}/soh/vms`,
+    );
+  const toggle = (wrapper, label) =>
+    wrapper
+      .findAll('button.problems-toggle')
+      .find((b) => b.attributes('aria-label') === label);
+  const detail = (wrapper) => wrapper.find('tr.detail');
+  const tabs = (wrapper) => detail(wrapper).findAll('.tabs li').map(textOf);
+  const activeTab = (wrapper) =>
+    textOf(detail(wrapper).find('.tabs li.is-active'));
+  // the VM names the All VMs tab lists
+  const vmNames = (wrapper) =>
+    detail(wrapper).findAll('.soh-vm-open').map(textOf);
+  const tab = async (wrapper, label) => {
+    const link = detail(wrapper)
+      .findAll('.tabs li a')
+      .find((a) => textOf(a) === label);
+    await link.trigger('click');
+  };
+
+  it('opens a running row with no problems on its VMs, read once', async () => {
+    serve();
+    const wrapper = await page([
+      summary({ name: 'a' }),
+      summary({ name: 'b', running: false, status: 'stopped' }),
+    ]);
+    // a stopped row without problems has nothing to open
+    expect(toggle(wrapper, 'VMs of b')).toBeUndefined();
+
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+    expect(textOf(detail(wrapper).find('h4'))).toBe('No problems in a');
+    expect(tabs(wrapper)).toEqual(['All VMs (24)']);
+    expect(vmNames(wrapper)).toEqual(['db', 'plc', 'web']);
+    expect(listRequests('a')).toHaveLength(1);
+  });
+
+  it('opens a row with problems on them, its VMs a tab away', async () => {
+    serve();
+    const wrapper = await page([
+      summary({
+        name: 'a',
+        checks: { total: 2, passing: 1, failing: 1 },
+        failing_checks: [{ host: 'web', check: 'service', error: 'down' }],
+      }),
+    ]);
+    await toggle(wrapper, 'Problems of a').trigger('click');
+    await flushPromises();
+    expect(tabs(wrapper)).toEqual(['Problems (1)', 'All VMs (24)']);
+    expect(activeTab(wrapper)).toBe('Problems (1)');
+    expect(listRequests('a')).toHaveLength(1);
+
+    await tab(wrapper, 'All VMs (24)');
+    expect(activeTab(wrapper)).toBe('All VMs (24)');
+    expect(vmNames(wrapper)).toEqual(['db', 'plc', 'web']);
+  });
+
+  it('drops the VMs of a row that closes and reads them again when it opens', async () => {
+    serve();
+    const wrapper = await page([summary({ name: 'a' })]);
+    const button = toggle(wrapper, 'VMs of a');
+
+    await button.trigger('click');
+    await flushPromises();
+    await button.trigger('click');
+    await flushPromises();
+    expect(detail(wrapper).exists()).toBe(false);
+    expect(wrapper.vm.vmLists).toEqual({});
+
+    await button.trigger('click');
+    await flushPromises();
+    expect(listRequests('a')).toHaveLength(2);
+  });
+
+  it('says when the VMs could not be read', async () => {
+    axios.get.mockRejectedValue(new Error('boom'));
+    const wrapper = await page([summary({ name: 'a' })]);
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+    expect(textOf(detail(wrapper).find('.soh-vm-table-error'))).toMatch(
+      /^Could not load the VMs: /,
+    );
+  });
+
+  it('shows only the VMs with problems from its switch, for that row only', async () => {
+    serve();
+    const wrapper = await page([summary({ name: 'a' })]);
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+
+    await detail(wrapper).find('.soh-vm-table-filter input').setValue(true);
+    expect(vmNames(wrapper)).toEqual(['plc', 'web']);
+    await detail(wrapper).find('.soh-vm-table-filter input').setValue(false);
+    expect(vmNames(wrapper)).toEqual(['db', 'plc', 'web']);
+  });
+
+  describe('the VM card', () => {
+    // a page on the document, so focus can move
+    const attached = async (rows) => {
+      serve();
+      const wrapper = await mountComponent(SohOverview, {
+        route: '/soh',
+        data: { experiments: rows, loaded: true },
+        attachTo: document.body,
+      });
+      await flushPromises();
+      return wrapper;
+    };
+    const card = (wrapper) => wrapper.find('.soh-vm-card');
+    // clicks an opener; the card loads as its own chunk
+    const open = async (opener) => {
+      await opener.trigger('click');
+      await vi.dynamicImportSettled();
+      await flushPromises();
+    };
+    const escape = () =>
+      document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape' }));
+
+    it.each([
+      [
+        'Close',
+        (wrapper) => card(wrapper).find('.soh-vm-close').trigger('click'),
+      ],
+      ['Escape', () => escape()],
+    ])(
+      'opens from a VM name and gives focus back to it on %s',
+      async (_, close) => {
+        const wrapper = await attached([summary({ name: 'a' })]);
+        await toggle(wrapper, 'VMs of a').trigger('click');
+        await flushPromises();
+        const opener = detail(wrapper).findAll('.soh-vm-open').at(2);
+
+        await open(opener);
+        expect(textOf(card(wrapper).find('h2'))).toBe('web');
+        expect(axios.get).toHaveBeenCalledWith(
+          'experiments/a/soh/vms/web',
+          expect.anything(),
+        );
+        expect(document.activeElement).not.toBe(opener.element);
+
+        await close(wrapper);
+        await flushPromises();
+        expect(card(wrapper).exists()).toBe(false);
+        expect(document.activeElement).toBe(opener.element);
+      },
+    );
+
+    it('opens from a problem, and gives focus to the row toggle when its opener is gone', async () => {
+      const wrapper = await attached([
+        summary({
+          name: 'a',
+          checks: { total: 2, passing: 1, failing: 1 },
+          failing_checks: [{ host: 'db', check: 'service', error: 'down' }],
+        }),
+      ]);
+      await toggle(wrapper, 'Problems of a').trigger('click');
+      await flushPromises();
+      const opener = detail(wrapper).find('.problems .problem-node');
+      expect(opener.attributes('aria-label')).toBe(
+        'Open State of Health of db',
+      );
+
+      await open(opener);
+      expect(textOf(card(wrapper).find('h2'))).toBe('db');
+      opener.element.remove();
+
+      await card(wrapper).find('.soh-vm-close').trigger('click');
+      await flushPromises();
+      expect(document.activeElement).toBe(
+        toggle(wrapper, 'Problems of a').element,
+      );
+    });
+  });
+
+  it('falls back to the tab left when the picked one goes', async () => {
+    serve();
+    const failing = summary({
+      name: 'a',
+      checks: { total: 2, passing: 1, failing: 1 },
+      failing_checks: [{ host: 'web', check: 'service', error: 'down' }],
+    });
+    const wrapper = await page([failing]);
+    await toggle(wrapper, 'Problems of a').trigger('click');
+    await flushPromises();
+    await tab(wrapper, 'All VMs (24)');
+    await tab(wrapper, 'Problems (1)');
+    expect(activeTab(wrapper)).toBe('Problems (1)');
+
+    loaderSpy.options.apply([summary({ name: 'a' })], { seq: 1 });
+    await flushPromises();
+    expect(tabs(wrapper)).toEqual(['All VMs (24)']);
+    expect(activeTab(wrapper)).toBe('All VMs (24)');
+    expect(detail(wrapper).find('.soh-vm-table').isVisible()).toBe(true);
+    expect(detail(wrapper).find('.tabs li a').attributes('tabindex')).toBe('0');
+  });
+
+  it('closes a row that has nothing left to list, and drops its VMs', async () => {
+    const answers = [];
+    axios.get.mockImplementation(
+      (url, { signal }) =>
+        new Promise((resolve) => answers.push({ url, signal, resolve })),
+    );
+    const wrapper = await page([summary({ name: 'a' })]);
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+    expect(answers).toHaveLength(1);
+
+    loaderSpy.options.apply(
+      [summary({ name: 'a', running: false, status: 'stopped' })],
+      { seq: 1 },
+    );
+    await flushPromises();
+    expect(detail(wrapper).exists()).toBe(false);
+    expect(wrapper.vm.opened).toEqual([]);
+    expect(wrapper.vm.vmLists).toEqual({});
+    expect(answers[0].signal.aborted).toBe(true);
+  });
+
+  describe('a VM list that answers late', () => {
+    // each request for a VM list waits until the test answers it
+    let answers;
+    beforeEach(() => {
+      answers = [];
+      axios.get.mockImplementation(
+        (url, { signal }) =>
+          new Promise((resolve, reject) =>
+            answers.push({ url, signal, resolve, reject }),
+          ),
+      );
+    });
+    const late = {
+      answers: (answer) => answer.resolve({ data: { vms: vmRows() } }),
+      'is canceled': (answer) =>
+        answer.reject(
+          Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }),
+        ),
+    };
+
+    it.each(Object.keys(late))(
+      'is dropped when its row closes and %s',
+      async (how) => {
+        const wrapper = await page([summary({ name: 'a' })]);
+        const button = toggle(wrapper, 'VMs of a');
+        await button.trigger('click');
+        await flushPromises();
+        await button.trigger('click');
+        await flushPromises();
+        expect(answers[0].signal.aborted).toBe(true);
+
+        late[how](answers[0]);
+        await flushPromises();
+        expect(wrapper.vm.vmLists).toEqual({});
+        expect(textOf(wrapper)).not.toContain('Could not load the VMs');
+      },
+    );
+
+    it.each(Object.keys(late))(
+      'gives way to a newer reload when it %s',
+      async (how) => {
+        vi.useFakeTimers();
+        const wrapper = await page([summary({ name: 'a' })]);
+        await toggle(wrapper, 'VMs of a').trigger('click');
+        await flushPromises();
+
+        await publish(wsMsg('experiment/vm', 'a/web', 'stop'));
+        vi.advanceTimersByTime(RELOAD_DELAY_MS);
+        await flushPromises();
+        expect(answers).toHaveLength(2);
+        expect(answers[0].signal.aborted).toBe(true);
+        answers[1].resolve({ data: { vms: [sohVmRow({ name: 'new' })] } });
+        await flushPromises();
+
+        late[how](answers[0]);
+        await flushPromises();
+        expect(vmNames(wrapper)).toEqual(['new']);
+        expect(detail(wrapper).find('.soh-vm-table-error').exists()).toBe(
+          false,
+        );
+        expect(textOf(detail(wrapper))).not.toContain('Loading VMs…');
+      },
+    );
+  });
+
+  it('reads the VMs of an open row once the reload finds it running', async () => {
+    vi.useFakeTimers();
+    serve();
+    const stopped = summary({ name: 'a', running: false, status: 'stopped' });
+    const wrapper = await page([stopped], { opened: ['a'] });
+    loaderSpy.load = vi.fn(async () => {
+      await Promise.resolve();
+      loaderSpy.options.apply([summary({ name: 'a' })], { seq: 1 });
+    });
+
+    await publish(wsMsg('experiment', 'a', 'start'));
+    vi.advanceTimersByTime(RELOAD_DELAY_MS);
+    await flushPromises();
+    expect(listRequests('a')).toHaveLength(1);
+    expect(vmNames(wrapper)).toEqual(['db', 'plc', 'web']);
+  });
+
+  it('reads no VMs once the page is gone', async () => {
+    vi.useFakeTimers();
+    serve();
+    const wrapper = await page([summary({ name: 'a' })]);
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+    let loaded;
+    loaderSpy.load = vi.fn(() => new Promise((resolve) => (loaded = resolve)));
+
+    await publish(wsMsg('experiment/vm', 'a/web', 'stop'));
+    vi.advanceTimersByTime(RELOAD_DELAY_MS);
+    wrapper.unmount();
+    loaded(true);
+    await flushPromises();
+    expect(listRequests('a')).toHaveLength(1);
+  });
+
+  it('reloads the VMs of open rows with the summary', async () => {
+    vi.useFakeTimers();
+    serve();
+    const wrapper = await page([
+      summary({ name: 'a' }),
+      summary({ name: 'b' }),
+    ]);
+    await toggle(wrapper, 'VMs of a').trigger('click');
+    await flushPromises();
+
+    await publish(wsMsg('experiment/vm', 'a/web', 'stop'));
+    vi.advanceTimersByTime(RELOAD_DELAY_MS);
+    await flushPromises();
+    expect(loaderSpy.load).toHaveBeenCalledTimes(1);
+    expect(listRequests('a')).toHaveLength(2);
+    expect(listRequests('b')).toHaveLength(0);
+  });
+});
+
+describe('the bar of a soh run', () => {
+  let seq = 0;
+  const soh = (action, result) =>
+    wsMsg('apps/soh', 'ot-substation', action, result, ++seq);
+  // the Last Check cell: its bar and label, and its text without them
+  const lastCheck = (wrapper) => {
+    const cell = tableRows(wrapper)[0]['Last Check'];
+    const part = (selector) =>
+      cell.find(selector).exists() ? textOf(cell.find(selector)) : null;
+    return {
+      bar: part('.progress-value'),
+      label: part('.exp-progress-label'),
+      sub: part('.sub'),
+    };
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('shows the phase and counts of each progress message', async () => {
+    const wrapper = await page([summary()]);
+    await publish(soh('progress', sohProgress()));
+    expect(lastCheck(wrapper)).toEqual({
+      bar: '42%',
+      label: 'Files 3/12',
+      sub: null,
+    });
+    expect(
+      tableRows(wrapper)[0]
+        ['Last Check'].find('progress')
+        .attributes('aria-label'),
+    ).toBe(
+      'Progress of the State of Health checks of experiment ot-substation',
+    );
+  });
+
+  it('keeps the bar through a second start', async () => {
+    const wrapper = await page([summary()]);
+    await publish(soh('start'));
+    await publish(soh('progress', sohProgress()));
+    await publish(soh('start'));
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '42%',
+      label: 'Files 3/12',
+    });
+  });
+
+  it('ends the bar on success, reloads, and shows it again from a run still going', async () => {
+    serveLists();
+    const wrapper = await page([summary()], { opened: ['ot-substation'] });
+    await publish(soh('progress', sohProgress()));
+
+    await publish(soh('success'));
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: null,
+      sub: 'running now…',
+    });
+    vi.advanceTimersByTime(RELOAD_DELAY_MS);
+    await flushPromises();
+    expect(loaderSpy.load).toHaveBeenCalledTimes(1);
+    expect(
+      axios.get.mock.calls.filter(
+        ([url]) => url === 'experiments/ot-substation/soh/vms',
+      ),
+    ).toHaveLength(2);
+
+    // a second run, started at once, has its progress stored
+    loaderSpy.options.apply(
+      [
+        summary({
+          soh_running: true,
+          soh_progress: sohProgress({
+            percent: 0.1,
+            phase: 'reachability',
+            done: 1,
+            total: 4,
+          }),
+        }),
+      ],
+      { seq: ++seq },
+    );
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '10%',
+      label: 'Reachability 1/4',
+    });
+  });
+
+  it('never moves the bar back on a reload', async () => {
+    const wrapper = await page([summary()]);
+    await publish(soh('progress', sohProgress()));
+    loaderSpy.options.apply(
+      [
+        summary({
+          soh_running: true,
+          soh_progress: sohProgress({
+            percent: 0.2,
+            phase: 'reachability',
+            done: 0,
+            total: 0,
+          }),
+        }),
+      ],
+      { seq: ++seq },
+    );
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '42%',
+      label: 'Reachability',
+    });
+  });
+
+  it('says a run is going when the reload has no progress for it', async () => {
+    const wrapper = await page([summary()]);
+    await publish(soh('progress', sohProgress()));
+    loaderSpy.options.apply([summary({ soh_running: true })], { seq: ++seq });
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: null,
+      sub: 'running now…',
+    });
+  });
+
+  it('shows the request until the run starts', async () => {
+    axios.post.mockResolvedValue({});
+    const wrapper = await page([summary()]);
+    await runButtons(wrapper)[0].control.trigger('click');
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '0%',
+      label: 'Sending run request',
+    });
+
+    await publish(soh('start'));
+    expect(lastCheck(wrapper)).toMatchObject({ bar: '0%', label: null });
+  });
+
+  it('takes the results of a list read during the run, keeping the bar', async () => {
+    const wrapper = await page([summary()]);
+    const checks = () => textOf(tableRows(wrapper)[0].Checks);
+    await publish(wsMsg('apps/soh', 'ot-substation', 'start', undefined, 5));
+    await publish(
+      wsMsg('apps/soh', 'ot-substation', 'progress', sohProgress(), 7),
+    );
+
+    // read before the start: the run is not in it
+    loaderSpy.options.apply([summary({ checks: { total: 1, passing: 1 } })], {
+      seq: 4,
+    });
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({ bar: '42%' });
+    expect(checks()).toContain('212 / 212');
+
+    // read between the start and the progress: its results are newer
+    loaderSpy.options.apply(
+      [
+        summary({
+          soh_running: true,
+          soh_progress: sohProgress({ percent: 0.3, done: 2 }),
+          checks: { total: 220, passing: 218, failing: 2 },
+        }),
+      ],
+      { seq: 6 },
+    );
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '42%',
+      label: 'Files 2/12',
+    });
+    expect(checks()).toContain('218 / 220');
+  });
+
+  it('shows the bar of a first run in place of its note', async () => {
+    const wrapper = await page([
+      summary({
+        last_run: undefined,
+        soh_initialized: false,
+        checks: { total: 0, passing: 0, failing: 0 },
+        soh_running: true,
+        soh_progress: sohProgress(),
+      }),
+    ]);
+    expect(lastCheck(wrapper)).toMatchObject({
+      bar: '42%',
+      label: 'Files 3/12',
+    });
+    expect(textOf(tableRows(wrapper)[0]['Last Check'])).not.toContain(
+      'first run in progress…',
+    );
+  });
+
+  it('drops the request bar when no run is reported in time', async () => {
+    axios.post.mockReturnValue(new Promise(() => {}));
+    const wrapper = await page([summary()]);
+    await runButtons(wrapper)[0].control.trigger('click');
+    expect(lastCheck(wrapper)).toMatchObject({ label: 'Sending run request' });
+
+    await publish(wsMsg('apps/soh', 'ot-substation', 'bogus'));
+    expect(lastCheck(wrapper)).toMatchObject({ label: 'Sending run request' });
+    expect(runButtons(wrapper)[0].spinning).toBe(true);
+
+    vi.advanceTimersByTime(15000);
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({ bar: null });
+    expect(runButtons(wrapper)[0].spinning).toBe(false);
+  });
+
+  it('drops the request bar when the request fails', async () => {
+    axios.post.mockRejectedValue(new Error('refused'));
+    const wrapper = await page([summary()]);
+    await runButtons(wrapper)[0].control.trigger('click');
+    await flushPromises();
+    expect(lastCheck(wrapper)).toMatchObject({ bar: null });
+    expect(notify.error).toHaveBeenCalled();
+  });
+
+  // answers the VM list of an open row
+  function serveLists() {
+    axios.get.mockResolvedValue({ data: { vms: [sohVmRow()] } });
+  }
 });
