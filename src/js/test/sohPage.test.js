@@ -1,5 +1,5 @@
 // The State of Health page: what surrounds the graph, its layout, the SOH runs
-// it follows from `apps/soh` messages, and its SVG and GEXF downloads.
+// it follows from `apps/soh` messages, and its downloads.
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +23,7 @@ vi.mock('@/utils/pageLoader.js', fetching);
 vi.mock('@/utils/errorNotif.js', modules.errorNotif);
 vi.mock('file-saver', modules.fileSaver);
 
+import { DRAWIO_SCALE } from '@/utils/soh/drawio.js';
 import { layoutInput } from '@/utils/soh/graph.js';
 import {
   GROUPS_MAX_NODES,
@@ -139,8 +140,11 @@ describe('rendering', () => {
     ]);
     expect(page.findAll('.soh-download-item b').map((b) => b.text())).toEqual([
       'PNG',
+      'JPEG',
       'SVG',
       'GEXF',
+      'draw.io',
+      'Mermaid',
     ]);
   });
 
@@ -464,6 +468,122 @@ describe('downloading the graph', () => {
       `>6 VMs · 4 VLANs · filter: Running · layout: Layered · ${now.toLocaleString()}<`,
     );
     expect(svg).not.toContain('/src/assets/imgs/');
+  });
+
+  it('saves no file and shows the error for a format it does not know', async () => {
+    const download = await drawn();
+    await download.page.vm.download('gif');
+
+    expect(notify.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'unknown download format gif' }),
+    );
+    expect(saver.saveAs).not.toHaveBeenCalled();
+    expect(download.page.vm.exporting).toBe(false);
+  });
+
+  it('saves a JPEG of the same titled image, on a canvas with no transparent area', async () => {
+    vi.useFakeTimers({
+      now: new Date(2026, 8, 30, 12, 0, 0),
+      toFake: ['Date'],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(new Blob(['icon']))),
+    );
+    // happy-dom has no canvas: one that records the drawing and the encoding
+    const steps = [];
+    const canvas = {
+      getContext: () => ({
+        set fillStyle(v) {
+          steps.push(['fill', v]);
+        },
+        fillRect: (...a) => steps.push(['fillRect', ...a]),
+        drawImage: (img) => steps.push(['image', img.src]),
+      }),
+      toBlob: (done, type, quality) => {
+        steps.push(['encode', type, quality]);
+        done(new Blob(['jpeg'], { type }));
+      },
+    };
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) =>
+      tag === 'canvas' ? canvas : create(tag, ...rest),
+    );
+    vi.stubGlobal(
+      'Image',
+      class {
+        decode() {
+          return Promise.resolve();
+        }
+      },
+    );
+
+    const [blob, name] = await (await drawn())('JPEG');
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(name).toBe('demo-soh-layered-20260930-120000.jpg');
+    expect(blob.type).toBe('image/jpeg');
+    const [fill, rect, image, encode] = steps;
+    document.createElement.mockRestore();
+    expect(fill).toEqual(['fill', '#333']);
+    expect(rect).toEqual(['fillRect', 0, 0, canvas.width, canvas.height]);
+    // the image is the composed SVG with its title, at twice its size
+    const svg = decodeURIComponent(image[1].split(',').slice(1).join(','));
+    expect(svg).toContain('>State of Health: demo<');
+    const width = Number(/<svg [^>]*width="(\d+)"/.exec(svg)[1]);
+    expect(canvas.width).toBe(2 * width);
+    expect(encode).toEqual(['encode', 'image/jpeg', 0.92]);
+  });
+
+  it('saves a draw.io file with the positions shown', async () => {
+    vi.useFakeTimers({
+      now: new Date(2026, 8, 30, 12, 0, 0),
+      toFake: ['Date'],
+    });
+
+    const [blob, name] = await (await drawn())('draw.io');
+    expect(name).toBe('demo-soh-layered-20260930-120000.drawio');
+    expect(blob.type).toBe('application/vnd.jgraph.mxfile');
+    const doc = new DOMParser().parseFromString(
+      await blob.text(),
+      'application/xml',
+    );
+    expect(doc.querySelector('diagram').getAttribute('name')).toBe(
+      'State of Health: demo',
+    );
+    // where the layered layout put each node, at draw.io's scale
+    const { nodes, edges } = sohFixture();
+    const { result } = await runLayout('layered', layoutInput(nodes, edges));
+    const cells = [...doc.querySelectorAll('UserObject')];
+    expect(cells).toHaveLength(nodes.length);
+    for (const n of nodes) {
+      const geo = cells
+        .find((c) => c.getAttribute('label') === n.label)
+        .querySelector('mxGeometry');
+      const { x, y } = result.positions.get(n.id);
+      const center = (at, size) =>
+        Number(geo.getAttribute(at)) + Number(geo.getAttribute(size)) / 2;
+      expect(center('x', 'width')).toBeCloseTo(x * DRAWIO_SCALE, 1);
+      expect(center('y', 'height')).toBeCloseTo(y * DRAWIO_SCALE, 1);
+    }
+    expect(doc.querySelectorAll('mxCell[edge="1"]')).toHaveLength(edges.length);
+  });
+
+  it('saves a Mermaid flowchart of the nodes and edges shown', async () => {
+    vi.useFakeTimers({
+      now: new Date(2026, 8, 30, 12, 0, 0),
+      toFake: ['Date'],
+    });
+
+    const [blob, name] = await (await drawn())('Mermaid');
+    expect(name).toBe('demo-soh-layered-20260930-120000.mmd');
+    expect(blob.type).toBe('text/plain;charset=utf-8');
+    const text = await blob.text();
+    const { nodes, edges } = sohFixture();
+    expect(text.split('\n')[1]).toBe('flowchart TB');
+    expect(text).toContain('experiment demo: 19 VMs and 4 VLANs');
+    expect(text).toContain('layout: Layered');
+    expect(text.match(/^ {2}n\d+\W+"/gm)).toHaveLength(nodes.length);
+    expect(text.match(/ --- /g)).toHaveLength(edges.length);
   });
 });
 
