@@ -322,7 +322,8 @@ lack it). Points that are easy to miss:
 - `GET /experiments/{name}/scorch/pipelines` answers `200` with no pipelines
   for an experiment without a scorch app, and its `executing` lists the runs
   that this server executes and can cancel (not a run the CLI executes in
-  its own process).
+  its own process). Each pipeline has the `name` and the plain-text
+  `description` of its run, when the run's metadata sets them.
 - An experiment that Builder published has `builder` (`draft`, `document`) from
   its `builder-experiment` annotation; other experiments send `null`.
 - `GET /experiments/{name}/apps/input` answers the JSON a user app gets on

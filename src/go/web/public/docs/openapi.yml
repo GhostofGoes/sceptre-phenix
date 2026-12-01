@@ -17226,6 +17226,13 @@ components:
           example: baseline
           type: string
           description: the run's name, when the run's metadata names it
+        description:
+          title: Description
+          example: Starts the attack after the baseline capture.
+          type: string
+          description: >-
+            the run's description as plain text, when the run's metadata
+            describes it
         hasCleanup:
           title: Has Cleanup
           example: true
