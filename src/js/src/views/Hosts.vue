@@ -76,8 +76,9 @@ and host uptime. A host's row opens to list its running VMs.
         :pagination-simple="table.isPaginationSimple"
         :pagination-size="table.paginationSize"
         :default-sort-direction="table.defaultSortDirection"
-        default-sort="name"
-        scrollable>
+        :default-sort="[table.sortColumn, table.sortOrder]"
+        scrollable
+        @sort="saveSort">
         <template #empty>
           <section class="section">
             <div class="content has-text-white has-text-centered">
@@ -400,7 +401,7 @@ and host uptime. A host's row opens to list its running VMs.
 </template>
 
 <script>
-  import { useId } from 'vue';
+  import { toRefs, useId } from 'vue';
 
   import StatStrip from '@/components/StatStrip.vue';
   import { vmDetailsRoute } from '@/components/experiment/experimentTabs.js';
@@ -421,6 +422,8 @@ and host uptime. A host's row opens to list its running VMs.
     vmGroupsByHost,
   } from '@/utils/hostTotals.js';
   import { useTable } from '@/utils/useTable.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
+  import { usePhenixStore } from '@/store';
   import {
     createPageLoader,
     loadingText,
@@ -437,12 +440,38 @@ and host uptime. A host's row opens to list its running VMs.
     'with the deploy mode all or only-headnode still runs VMs here.';
   const NET_INTERFACES_TIP = 'Network interfaces of the VMs on this host';
 
+  // the columns a user can sort the table on
+  const SORT_FIELDS = [
+    'name',
+    'cpus',
+    'cpucommit',
+    'load',
+    'memused',
+    'memcommit',
+    'disk_used',
+    'network',
+    'netcommit',
+    'vms',
+    'uptime',
+  ];
+
   export default {
     components: { StatStrip },
     mixins: [formattingMixin],
     setup() {
+      const user = usePhenixStore().username;
+      const { prefs } = useViewPrefs('hosts', user, {
+        search: '',
+        problemsOnly: false, // the Problems tile is pressed
+      });
       return {
-        ...useTable({ name: 'hosts' }),
+        ...useTable({
+          name: 'hosts',
+          user,
+          sort: 'name',
+          sortFields: SORT_FIELDS,
+        }),
+        ...toRefs(prefs),
         uid: useId(),
         sorts: HOST_SORTS,
         NOT_SCHEDULABLE_TIP,
@@ -674,8 +703,6 @@ and host uptime. A host's row opens to list its running VMs.
         loaded: false,
         // what each of a host's three load averages covers
         loadSpans: ['1m', '5m', '15m'],
-        search: '',
-        problemsOnly: false, // the Problems tile is pressed
         opened: [], // the names of the hosts whose VMs show
         // the running VMs: 'idle' until a row opens, then 'loading',
         // 'loaded' or 'failed'

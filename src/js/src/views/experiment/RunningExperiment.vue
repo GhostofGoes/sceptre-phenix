@@ -446,7 +446,7 @@
 </template>
 
 <script>
-  import { getCurrentInstance } from 'vue';
+  import { getCurrentInstance, toRef } from 'vue';
   import CaptureFormatModal from '@/components/experiment/CaptureFormatModal.vue';
   import ExperimentCaptureModal from '@/components/experiment/ExperimentCaptureModal.vue';
   import ExperimentCapturesTab from '@/components/experiment/ExperimentCapturesTab.vue';
@@ -538,7 +538,8 @@
   import { usePhenixStore } from '@/store';
   import VMMountBrowserModal from '@/components/VMMountBrowserModal.vue';
   import { debounce } from 'lodash-es';
-  import { readPref, writePref } from '@/utils/prefs.js';
+  import { useColumnVisibility } from '@/components/experiment/useColumnVisibility.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
   import { roleAllowed } from '@/utils/rbac.js';
   import * as disksApi from '@/api/disks.js';
   import * as experimentsApi from '@/api/experiments.js';
@@ -621,6 +622,22 @@
     kill: 'killVm',
   };
 
+  // the VM table's columns the user can hide, each remembered for the user
+  const COLUMN_TOGGLES = [
+    {
+      key: 'screenshot',
+      label: 'Screenshots',
+      storageKey: 'showScreenshotsColumn',
+    },
+    { key: 'host', label: 'Host', storageKey: 'showHostColumn' },
+    { key: 'ipv4', label: 'IP', storageKey: 'showIPv4Column' },
+    { key: 'network', label: 'Network', storageKey: 'showNetworkColumn' },
+    { key: 'taps', label: 'Taps', storageKey: 'showTapsColumn' },
+    { key: 'uptime', label: 'Uptime', storageKey: 'showUptimeColumn' },
+    { key: 'labels', label: 'Labels', storageKey: 'showLabelsColumn' },
+    { key: 'actions', label: 'Actions', storageKey: 'showActionsColumn' },
+  ];
+
   export default {
     emits: ['running'],
     // the header's stop progress (see headerProgress.js)
@@ -652,8 +669,30 @@
         name: 'running-vms',
         fields: { total: 0, sortColumn: 'name', sortOrder: 'asc' },
       });
+      const user = usePhenixStore().username;
+      // the tab the user last opened on an experiment page
+      const tab = useViewPrefs(
+        'experiment',
+        user,
+        { tab: TAB.VMS },
+        { rules: { tab: Object.values(TAB) } },
+      ).prefs;
+      // the zoom slider of the VNC tab
+      const tiles = useViewPrefs(
+        'vnc-tiles',
+        user,
+        { zoom: 4 },
+        {
+          rules: {
+            zoom: (zoom) => Number.isInteger(zoom) && zoom >= 2 && zoom <= 16,
+          },
+        },
+      ).prefs;
       return {
         table,
+        tabPrefs: tab,
+        vncZoom: toRef(tiles, 'zoom'),
+        ...useColumnVisibility(COLUMN_TOGGLES, () => usePhenixStore().username),
         // the seq of each VM's last change, so a VM list read before it
         // does not undo it
         vmSeqs: useVmRows(),
@@ -731,7 +770,10 @@
         },
         { spread: true },
       );
-      this.loadColumnVisibility();
+      // a kept zoom can open the VNC tab at another screenshot size
+      if (this.vncWidth != DEFAULT_SCREENSHOT_WIDTH) {
+        this.setVncScreenshotRes(this.vncWidth);
+      }
       // cached so the page opens at once; the header shows how old the copy
       // is while a fresh one loads
       this.loader = createPageLoader({
@@ -983,27 +1025,6 @@
     },
 
     methods: {
-      getUserStorageKey(storageKey) {
-        var user = usePhenixStore().username;
-        return user + '.' + storageKey;
-      },
-
-      loadColumnVisibility() {
-        for (const toggle of this.columnToggles) {
-          const value = readPref(this.getUserStorageKey(toggle.storageKey));
-          if (value !== null) {
-            this.columnVisibility[toggle.key] = value == 'true';
-          }
-        }
-      },
-
-      persistColumnVisibility(toggle) {
-        writePref(
-          this.getUserStorageKey(toggle.storageKey),
-          this.columnVisibility[toggle.key],
-        );
-      },
-
       setVncScreenshotRes(width) {
         let msg = {
           resource: {
@@ -2549,6 +2570,7 @@
           this.searchHistory = kept?.history ?? [];
         }
         this.syncQuery();
+        this.tabPrefs.tab = newVal;
 
         if (newVal == TAB.VMS || newVal == TAB.VNC) {
           if (this.experiment.name) this.updateTable();
@@ -2713,60 +2735,13 @@
         searchHistory: [],
         // the search and its history of each tab not open, by searchKey
         tabSearches: {},
-        columnToggles: [
-          {
-            key: 'screenshot',
-            label: 'Screenshots',
-            storageKey: 'showScreenshotsColumn',
-          },
-          {
-            key: 'host',
-            label: 'Host',
-            storageKey: 'showHostColumn',
-          },
-          {
-            key: 'ipv4',
-            label: 'IP',
-            storageKey: 'showIPv4Column',
-          },
-          {
-            key: 'network',
-            label: 'Network',
-            storageKey: 'showNetworkColumn',
-          },
-          {
-            key: 'taps',
-            label: 'Taps',
-            storageKey: 'showTapsColumn',
-          },
-          {
-            key: 'uptime',
-            label: 'Uptime',
-            storageKey: 'showUptimeColumn',
-          },
-          {
-            key: 'labels',
-            label: 'Labels',
-            storageKey: 'showLabelsColumn',
-          },
-          {
-            key: 'actions',
-            label: 'Actions',
-            storageKey: 'showActionsColumn',
-          },
-        ],
-        columnVisibility: {
-          screenshot: true,
-          host: true,
-          ipv4: true,
-          network: true,
-          taps: true,
-          uptime: true,
-          labels: true,
-          actions: true,
-        },
-        activeTab: tabFromQuery(this.$route.query, this.offeredTabs()),
-        vncZoom: 4,
+        // a link's tab, search or VM wins over the tab the user left
+        activeTab: tabFromQuery(
+          ['tab', 'q', 'vm'].some((key) => key in this.$route.query)
+            ? this.$route.query
+            : this.tabPrefs,
+          this.offeredTabs(),
+        ),
       };
     },
   };

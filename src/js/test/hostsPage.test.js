@@ -632,3 +632,56 @@ describe('the VM list while rows are open', () => {
     expect(vmRequests()).toHaveLength(1);
   });
 });
+
+describe('the view state kept for each user', () => {
+  const wrapperSearch = (wrapper) =>
+    wrapper.find('input[aria-label="Find a Host"]').element.value;
+  const hosts = () => [
+    host('a', { cpus: 4, vms: 1 }),
+    host('b', { cpus: 16, memused: 7900, memtotal: 8192 }),
+    host('c', { cpus: 8, memused: 7900, memtotal: 8192 }),
+  ];
+
+  // searches, presses Problems and sorts by CPUs, most first, then leaves
+  async function leaveFiltered() {
+    const first = await page(hosts());
+    await searchFor(first, 'b');
+    await problemsButton(first).trigger('click');
+    await header(first, 'CPUs').trigger('click');
+    await header(first, 'CPUs').trigger('click');
+    await nextTick();
+    expect(names(first)).toEqual(['b']);
+    first.unmount();
+  }
+
+  it('opens with the search, the Problems filter and the sort the user left', async () => {
+    await leaveFiltered();
+    const again = await page(hosts());
+    expect(wrapperSearch(again)).toBe('b');
+    expect(problemsButton(again).attributes('aria-pressed')).toBe('true');
+    expect(names(again)).toEqual(['b']);
+    expect(
+      byLabel(again, 'Clear the host search and the problems filter').exists(),
+    ).toBe(true);
+
+    // cleared, the next visit shows every host again, by CPUs, most first
+    await byLabel(
+      again,
+      'Clear the host search and the problems filter',
+    ).trigger('click');
+    again.unmount();
+    const cleared = await page(hosts());
+    expect(wrapperSearch(cleared)).toBe('');
+    expect(problemsButton(cleared).attributes('aria-pressed')).toBe('false');
+    expect(names(cleared)).toEqual(['b', 'c', 'a']);
+  });
+
+  it('shows another user the defaults', async () => {
+    await leaveFiltered();
+    resetMocks({ store: { token: 't', features: [], username: 'bob' } });
+    const other = await page(hosts());
+    expect(wrapperSearch(other)).toBe('');
+    expect(problemsButton(other).attributes('aria-pressed')).toBe('false');
+    expect(names(other)).toEqual(['a', 'b', 'c']);
+  });
+});
