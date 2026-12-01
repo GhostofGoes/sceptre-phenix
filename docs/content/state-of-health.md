@@ -157,14 +157,22 @@ arranged by the ELK engine). The `Fit` button fits the whole graph in view.
 
 ## Downloading the Graph
 
-The `Download` menu saves the graph as drawn, as a PNG, an SVG, or a GEXF 1.3
-file for [Gephi](https://gephi.org/) and Gephi Lite. The PNG and SVG include
+The `Download` menu saves the graph as drawn. It saves a PNG, a JPEG, an SVG,
+a GEXF 1.3 file for [Gephi](https://gephi.org/) and Gephi Lite, a
+[draw.io](https://www.drawio.com/) file, or a
+[Mermaid](https://mermaid.js.org/) flowchart. The PNG, JPEG and SVG include
 a title and the legend. The GEXF file holds each VM and VLAN node with its
 status and SoH check results, an edge for each interface and, when
 [network volume](#network-volume) data is available, the traffic flows as
 weighted edges.
 
-![Graph Download menu offering PNG, SVG and GEXF (for Gephi) files.](images/soh_download_menu.png){: width=800 .center}
+The draw.io file keeps the node positions and the status colors. VMs,
+routers, firewalls and VLANs each have their own shape. Hover over a node in
+draw.io to see its status and failed SoH checks. The Mermaid file (`.mmd`)
+holds the nodes, the interface edges and the status colors. Mermaid arranges
+the nodes itself, so it does not keep the positions shown.
+
+![Graph Download menu offering PNG, JPEG, SVG, GEXF (for Gephi), draw.io and Mermaid files.](images/soh_download_menu.png){: width=800 .center}
 
 ## External Devices
 

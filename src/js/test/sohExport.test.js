@@ -1,6 +1,6 @@
-// SVG and PNG export helpers of the State of Health graph.
+// SVG, PNG and JPEG export helpers of the State of Health graph.
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   LEGEND,
@@ -8,6 +8,8 @@ import {
   exportFileName,
   localUrls,
   pngScale,
+  svgToJpeg,
+  svgToPng,
 } from '@/utils/soh/exportImage.js';
 
 // What XML 1.0 never allows: C0 controls but tab, LF and CR, U+FFFE,
@@ -40,9 +42,33 @@ describe('file names', () => {
       ['', 'radial', 'png'],
       'experiment-soh-radial-20260928-070509.png',
     ],
-  ])('%s', (_, [experiment, layout, ext], want) => {
-    expect(exportFileName(experiment, layout, ext, when)).toBe(want);
+    [
+      'gives a JPEG the .jpg extension',
+      ['demo', 'force', 'jpeg'],
+      'demo-soh-force-20260928-070509.jpg',
+    ],
+    [
+      'gives a draw.io file the .drawio extension',
+      ['demo', 'force', 'drawio'],
+      'demo-soh-force-20260928-070509.drawio',
+    ],
+    [
+      'gives a Mermaid file the .mmd extension',
+      ['demo', 'force', 'mermaid'],
+      'demo-soh-force-20260928-070509.mmd',
+    ],
+  ])('%s', (_, [experiment, layout, format], want) => {
+    expect(exportFileName(experiment, layout, format, when)).toBe(want);
   });
+
+  it.each(['gif', 'toString', ''])(
+    'names no file for the unknown format %j',
+    (format) => {
+      expect(() => exportFileName('demo', 'force', format, when)).toThrow(
+        'unknown download format',
+      );
+    },
+  );
 
   it('makes a safe name, stable under renaming, that reads back as the local time', () => {
     const date = fc
@@ -52,7 +78,7 @@ describe('file names', () => {
     fc.assert(
       fc.property(
         text,
-        fc.constantFrom('png', 'svg', 'gexf'),
+        fc.constantFrom('png', 'jpeg', 'svg', 'gexf', 'drawio', 'mermaid'),
         date,
         (exp, ext, d) => {
           const name = exportFileName(exp, 'force', ext, d);
@@ -267,5 +293,74 @@ describe('PNG size', () => {
         },
       ),
     );
+  });
+});
+
+describe('PNG and JPEG encoding', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  // A canvas that records what is drawn on it and encodes to a blob of the
+  // type asked, with a stand-in for the SVG image it loads.
+  function fakeCanvas() {
+    const calls = [];
+    const ctx = {
+      set fillStyle(v) {
+        calls.push(['fillStyle', v]);
+      },
+      fillRect: (...a) => calls.push(['fillRect', ...a]),
+      drawImage: (_, ...a) => calls.push(['drawImage', ...a]),
+    };
+    const canvas = {
+      getContext: () => ctx,
+      toBlob: (done, type, quality) => {
+        calls.push(['toBlob', type, quality]);
+        done(new Blob(['x'], { type }));
+      },
+    };
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) =>
+      tag === 'canvas' ? canvas : create(tag, ...rest),
+    );
+    vi.stubGlobal(
+      'Image',
+      class {
+        decode() {
+          return Promise.resolve();
+        }
+      },
+    );
+    return { canvas, calls };
+  }
+
+  it('encodes a JPEG at quality 0.92 on a canvas with no transparent area', async () => {
+    const { canvas, calls } = fakeCanvas();
+    const blob = await svgToJpeg('<svg/>', 600, 400, 2);
+    expect(blob.type).toBe('image/jpeg');
+    expect([canvas.width, canvas.height]).toEqual([1200, 800]);
+    // the whole canvas is painted before the image is drawn over it
+    expect(calls).toEqual([
+      ['fillStyle', '#333'],
+      ['fillRect', 0, 0, 1200, 800],
+      ['drawImage', 0, 0, 1200, 800],
+      ['toBlob', 'image/jpeg', 0.92],
+    ]);
+  });
+
+  it('keeps a JPEG within the size a canvas holds, as a PNG', async () => {
+    const { canvas } = fakeCanvas();
+    await svgToJpeg('<svg/>', 12000, 1000, 2);
+    const jpeg = [canvas.width, canvas.height];
+    await svgToPng('<svg/>', 12000, 1000, 2);
+    expect(jpeg).toEqual([canvas.width, canvas.height]);
+    expect(canvas.width).toBe(16384);
+  });
+
+  it('encodes a PNG as a PNG', async () => {
+    const { calls } = fakeCanvas();
+    expect((await svgToPng('<svg/>', 600, 400, 2)).type).toBe('image/png');
+    expect(calls.at(-1)).toEqual(['toBlob', 'image/png', undefined]);
   });
 });
