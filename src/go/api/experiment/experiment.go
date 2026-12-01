@@ -73,6 +73,8 @@ func experimentConfigHook(ctx context.Context, stage string, c *store.Config) er
 		return hookStartup(exp, c)
 	case "create":
 		return hookCreate(ctx, exp, c)
+	case config.StageValidate:
+		return hookValidate(ctx, exp, c)
 	case "update":
 		return hookUpdate(exp, c)
 	case "delete":
@@ -126,6 +128,36 @@ func bridgeCheckExperiments() ([]*types.Experiment, error) {
 // hookCreate checks and initializes a new experiment, and runs the configure
 // stage of its apps, which stops when ctx is done.
 func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
+	if err := checkCreate(ctx, exp, c); err != nil {
+		return err
+	}
+
+	err := app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
+	if err != nil {
+		return fmt.Errorf("applying apps to experiment: %w", err)
+	}
+
+	recordVMDefaults(c, exp.Spec)
+
+	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
+	return nil
+}
+
+// hookValidate runs the checks of hookCreate without the apps, and gives c
+// the initialized spec, as config.Check needs.
+func hookValidate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
+	if err := checkCreate(ctx, exp, c); err != nil {
+		return err
+	}
+
+	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
+	return nil
+}
+
+// checkCreate checks and initializes exp, a new experiment of config c. It
+// reads the stored experiments, and adds the scenario warnings to the notes of
+// ctx. It changes nothing outside exp.
+func checkCreate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
 	if err := CheckReservedName(c.Metadata.Name); err != nil {
 		return err
 	}
@@ -185,19 +217,10 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 		}
 	}
 
-	err = exp.Spec.VerifyScenario(ctx)
-	if err != nil {
+	if err := exp.Spec.VerifyScenario(ctx); err != nil {
 		return fmt.Errorf("verifying experiment scenario: %w", err)
 	}
 
-	err = app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
-	if err != nil {
-		return fmt.Errorf("applying apps to experiment: %w", err)
-	}
-
-	recordVMDefaults(c, exp.Spec)
-
-	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
 	return nil
 }
 
