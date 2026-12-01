@@ -162,7 +162,7 @@ We welcome suggestions for improvements! Please open an issue to discuss your id
 
 ## Documentation
 
-The phēnix documentation site, [phenix.sceptre.dev](https://phenix.sceptre.dev), is built from the [`docs/`](../docs/) directory of this repository with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) and versioned with [mike](https://github.com/jimporter/mike). Pages live in `docs/content/`, and the navigation and site settings live in `docs/mkdocs.yml`.
+The phēnix documentation site, [phenix.sceptre.dev](https://phenix.sceptre.dev), is built from the [`docs/`](../docs/) directory of this repository with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/). Pages live in `docs/content/`, and the navigation and site settings live in `docs/mkdocs.yml`.
 
 Update the documentation in the same pull request as the change it describes. New user-facing features need documentation before they merge.
 
@@ -180,7 +180,7 @@ make docs-serve
 
 Both targets create a virtual environment in `docs/.venv` from `docs/requirements.txt`. Set `SYSTEM_PYTHON` to use a specific Python 3.12+ interpreter, and `DOCS_PORT` to serve on another port. The API reference page (`/swagger.html`) is generated from `src/go/web/public/docs/openapi.yml` by the docs workflow, so it is not available in a local preview.
 
-The [docs workflow](workflows/docs.yml) builds the site for every pull request that changes the documentation, and publishes the `latest` version to phenix.sceptre.dev when those changes merge to `main`.
+The [docs workflow](workflows/docs.yml) builds the site for every pull request that changes the documentation, and publishes it to phenix.sceptre.dev when those changes merge to `main`.
 
 ## GitHub Actions Workflows
 
