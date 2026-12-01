@@ -52,7 +52,16 @@ is `sport[:dhost]:dport`:
 | `sport:dport` | `127.0.0.1:dport` |
 | `sport:dhost:dport` | an arbitrary destination host/port |
 
-Malformed entries are logged and skipped.
+`VNC` (any case) as `dport` forwards the VM's VNC console. Malformed entries
+are logged at error level with the experiment and VM, and skipped.
+
+The startup app hands the forwards to `phenix ui` without waiting for the VM.
+`phenix ui` keeps them open while the experiment runs: it waits for the VM and
+its miniccc client, opens a closed tunnel again on the same cluster port, and
+retries a failure after 5 s, doubling up to 2 min. A restarted `phenix ui`
+reads the annotation again and takes over the tunnels still open. These
+forwards are owned by `bot` and have `"auto": true` in the forward JSON (see
+[`web-api.md`](web-api.md#port-forwards)).
 
 Setting it through the web API (`node_annotations` on `POST /experiments`, or
 `PATCH /experiments/{exp}/vms/{name}`) needs `vms/forwards` `create` on the

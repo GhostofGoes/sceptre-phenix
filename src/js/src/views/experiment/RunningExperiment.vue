@@ -1335,6 +1335,8 @@
           this.handleVmList(msg);
         } else if (type === 'experiment/capture') {
           this.handleCaptureEvent(msg);
+        } else if (type === 'experiment/vm/forward') {
+          this.handleForwardEvent(msg);
         } else if (VM_EVENT_TYPES.includes(type)) {
           this.handleVmEvent(msg);
         }
@@ -2457,6 +2459,29 @@
           let resp = await vmsApi.listVmForwards(exp, vm);
 
           this.showForwards(resp.data.listeners);
+        } catch (err) {
+          useErrorNotification(err);
+        }
+      },
+
+      // a port forward of the open VM was added, changed its status, or was
+      // removed: lists its forwards again
+      async handleForwardEvent(msg) {
+        const name = eventVmName(msg, this.$route.params.id, this.experiment);
+        const fullName = this.expModal.fullName;
+        if (
+          !this.expModal.active ||
+          name === null ||
+          name !== this.expModal.vm?.name ||
+          !roleAllowed('vms/forwards', 'list', fullName)
+        ) {
+          return;
+        }
+        try {
+          const forwards = await this.fetchVMForwards({ name });
+          if (this.expModal.active && this.expModal.fullName === fullName) {
+            this.showForwards(forwards.listeners);
+          }
         } catch (err) {
           useErrorNotification(err);
         }
