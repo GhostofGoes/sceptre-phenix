@@ -354,7 +354,7 @@ phenix vm exec <exp> <vm> [--timeout D] [--] <command> [args...]  # run a comman
 phenix vm cp <exp> <src> <dst> [--timeout D]         # copy one file in or out; the VM side is <vm>:<absolute path>
 phenix vm net connect <exp> <vm> <iface index> <vlan id>
 phenix vm net disconnect <exp> <vm> <iface index>
-phenix vm capture list <exp> [vm]                    # running captures (also phenix experiment captures <exp>)
+phenix vm capture list <exp> [vm]                    # running captures only (also phenix experiment captures <exp>); the UI Captures tab and GET .../captures also list completed ones
 phenix vm capture start <exp> <vm> <iface index> <output file> [--format pcapng|pcap]  # extension follows the format
 phenix vm capture start-subnet <exp> <subnet> [-f filter] [--format pcapng|pcap]
 phenix vm capture start-vlan <exp> <vlan alias> [-f filter] [--format pcapng|pcap]   # every running VM's interfaces on the VLAN, e.g. EXP_1
