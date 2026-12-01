@@ -592,7 +592,7 @@ in `openapi.yml`:
 
 | Method and path | Verb | Answer |
 |---|---|---|
-| `GET /experiments/{exp}/captures` | `list` | VM interface `captures`, plus `experimentCaptures`, `support`, `budget`, `budgetError` and `experimentCapturesError` |
+| `GET /experiments/{exp}/captures` | `list` | running VM interface `captures`, completed ones in `completedCaptures`, plus `experimentCaptures`, `support`, `budget`, `budgetError` and `experimentCapturesError` |
 | `POST /experiments/{exp}/captures` | `create` | `201` `{capture, warnings}` |
 | `GET /experiments/{exp}/captures/{id}` | `get` | one capture with `streams`, `404` when it is not in the list |
 | `DELETE /experiments/{exp}/captures/{id}` | `delete` | `200` with the last counters, and the file stays; `404` when already stopped |
@@ -615,6 +615,16 @@ in `openapi.yml`:
 - minimega forgets a capture that it stops. The `phenix ui` process keeps
   each capture that it stopped in the list as `stopped`, while the head node
   has its file, until the experiment stops. A restart of phenix loses them.
+- VM interface captures in that list also have `kind` (`vm`, `vlan`,
+  `subnet`, or empty when `phenix ui` did not start it), `vlan`, `start`,
+  `stop` (RFC 3339, empty while running) and `file` (relative to the files
+  directory). `phenix ui` records, in memory, each VM, VLAN and subnet capture
+  that it starts, and completes it when it stops it or when minimega no longer
+  lists it. `completedCaptures` keeps them until the experiment stops or is
+  deleted, or the head node loses the file (a VM on another host keeps it). A
+  restart loses them, and the CLI (`phenix vm capture list`) lists only
+  running captures. Rows of both lists need `experiments/captures` `list` on
+  `<exp>/<vm>`.
 - Mirror budget: Open vSwitch applies 32 mirrors per bridge and ignores a 33rd.
   `budget` rows are `{host, bridge, total, experiment, limit, level}` for each
   host and bridge the experiment's VMs use. `level` is `full` (total >= 32),
