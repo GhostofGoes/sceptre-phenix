@@ -17,7 +17,7 @@ import {
   runLayout,
   saveLayoutPref,
 } from '@/utils/soh/layouts.js';
-import { layoutInput } from '@/utils/soh/graph.js';
+import { NODE_BOX, layoutInput } from '@/utils/soh/graph.js';
 import { blockedStorage, memoryStorage } from './helpers/storage.js';
 import { sohFixture } from './helpers/sohFixture.js';
 
@@ -28,6 +28,30 @@ afterEach(() => {
 
 const soh = sohFixture();
 const input = layoutInput(soh.nodes, soh.edges);
+
+// The pairs of nodes of the graph whose boxes, centered on their positions,
+// overlap: [] when every card and VLAN pill is clear of the others.
+function noOverlaps(graph, positions) {
+  const boxes = graph.nodes.map((n) => ({
+    n: { ...n, ...(n.image === 'switch' ? NODE_BOX.vlan : NODE_BOX.vm) },
+    p: positions.get(n.id),
+  }));
+  const found = [];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const [a, b] = [boxes[i], boxes[j]];
+      const dx = Math.abs(a.p.x - b.p.x);
+      const dy = Math.abs(a.p.y - b.p.y);
+      if (
+        dx < (a.n.width + b.n.width) / 2 - 0.5 &&
+        dy < (a.n.height + b.n.height) / 2 - 0.5
+      ) {
+        found.push(`${a.n.label} and ${b.n.label}`);
+      }
+    }
+  }
+  return found;
+}
 
 // A registry none of whose layouts has loaded yet (the registry remembers
 // what it loaded), with each layout's load() spied on.
@@ -73,7 +97,7 @@ describe('layout registry', () => {
     const onError = vi.fn();
     const failed = await runLayout('layered', input, { onError });
     expect(failed.id).toBe('force');
-    expect(failed.result).toBeNull();
+    expect(failed.result.positions.size).toBe(input.nodes.length);
     expect(onError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'chunk failed' }),
       'layered',
@@ -395,17 +419,192 @@ describe('layouts', () => {
     ]);
   });
 
-  it('runs the force layout as a live simulation', async () => {
+  it('computes the force layout once, as the other layouts do', async () => {
     const { mod, result } = await runLayout('force', input);
-    expect(mod.kind).toBe('simulation');
-    expect(result).toBeNull();
-    const nodes = input.nodes.map((n) => ({ ...n }));
-    const links = input.edges.map((e) => ({ ...e }));
-    const sim = mod
-      .createSimulation(nodes, links, { width: 600, height: 400 })
-      .stop();
-    sim.tick(5);
-    expect(nodes.every((n) => Number.isFinite(n.x))).toBe(true);
+    expect(mod.kind).toBe('static');
+    expect(result.positions.size).toBe(input.nodes.length);
+    expect(noOverlaps(input, result.positions)).toEqual([]);
+    // the same graph gets the same picture
+    expect((await layout('force')).positions).toEqual(result.positions);
+  });
+
+  it('gives the page the event loop between batches of force ticks', async () => {
+    const { compute } = await import('@/utils/soh/layouts/force.js');
+    // a clock that moves 5 ms with each read: a batch is a few ticks
+    let ms = 0;
+    const now = () => (ms += 5);
+    const ran = [];
+    const timer = new Promise((resolve) =>
+      setTimeout(() => {
+        ran.push('timer');
+        resolve();
+      }, 0),
+    );
+    const done = compute(input, { now, batchMs: 12, budgetMs: 1e9 }).then(() =>
+      ran.push('layout'),
+    );
+    await Promise.all([timer, done]);
+    expect(ran).toEqual(['timer', 'layout']);
+  });
+
+  it('stops the force ticks at the time budget', async () => {
+    const { compute } = await import('@/utils/soh/layouts/force.js');
+    // how often a layout with this budget reads a clock that moves 10 ms
+    // with each read: about once per tick
+    const reads = async (budgetMs) => {
+      let ms = 0;
+      let count = 0;
+      const now = () => {
+        count += 1;
+        return (ms += 10);
+      };
+      const { positions } = await compute(input, {
+        now,
+        batchMs: 12,
+        budgetMs,
+      });
+      expect(positions.size).toBe(input.nodes.length);
+      return count;
+    };
+    // 300 ticks, then the ticks that part what still overlaps
+    expect(await reads(1e9)).toBeGreaterThan(300);
+    // about 10 ticks in 100 ms, then the same ticks that part boxes
+    expect(await reads(100)).toBeLessThan(150);
+  });
+
+  it.each(['layered', 'elk', 'groups', 'force'])(
+    '%s keeps the cards and VLAN pills of the fixture apart',
+    async (id) => {
+      const { positions } = await layout(id);
+      expect(noOverlaps(input, positions)).toEqual([]);
+    },
+  );
+
+  // a graph of up to about 60 nodes, as GET /soh gives it
+  const biggerGraph = fc
+    .integer({ min: 1, max: 6 })
+    .map((vlans) => Array.from({ length: vlans }, (_, i) => 100 + i))
+    .chain((vlanIds) =>
+      fc.tuple(
+        fc.constant(vlanIds),
+        fc.array(
+          fc.record({
+            image: fc.constantFrom('linux', 'windows', 'router', 'firewall'),
+            on: fc.subarray(vlanIds, { minLength: 1 }),
+          }),
+          { maxLength: 54 },
+        ),
+      ),
+    )
+    .map(([vlanIds, vms]) =>
+      layoutInput(
+        [
+          ...vlanIds.map((id) => ({ id, label: `vlan${id}`, image: 'switch' })),
+          ...vms.map(({ image }, id) => ({ id, label: `vm${id}`, image })),
+        ],
+        vms.flatMap((vm, i) =>
+          vm.on.map((v) => ({ id: `${i}-${v}`, source: i, target: v })),
+        ),
+      ),
+    );
+
+  it.each(['layered', 'elk', 'groups', 'force'])(
+    '%s keeps the boxes of any graph apart, the same each time',
+    async (id) => {
+      await fc.assert(
+        fc.asyncProperty(biggerGraph, async (graph) => {
+          const { positions } = await layout(id, graph);
+          expect(noOverlaps(graph, positions)).toEqual([]);
+          expect((await layout(id, graph)).positions).toEqual(positions);
+        }),
+        { numRuns: 8 },
+      );
+    },
+  );
+
+  // cola alone left the two firewalls of this graph on top of each other
+  it('groups parts the boxes that cola leaves overlapping', async () => {
+    const graph = layoutInput(
+      [
+        { id: 100, label: 'vlan100', image: 'switch' },
+        { id: 101, label: 'vlan101', image: 'switch' },
+        { id: 0, label: 'vm0', image: 'firewall' },
+        { id: 1, label: 'vm1', image: 'firewall' },
+        { id: 2, label: 'vm2', image: 'router' },
+      ],
+      [
+        { id: 'a', source: 0, target: 101 },
+        { id: 'b', source: 1, target: 100 },
+        { id: 'c', source: 2, target: 101 },
+      ],
+    );
+    const { positions } = await layout('groups', graph);
+    expect(noOverlaps(graph, positions)).toEqual([]);
+  });
+
+  // cola alone drew this graph, the docs' bennu, as one column of cards
+  it('groups spreads the cards in both directions', async () => {
+    const vlans = ['SCADA', 'CONTROL', 'CORPORATE', 'DMZ'];
+    const vms = [
+      ['site-1-hmi', 'SCADA'],
+      ['elasticsearch'],
+      ['fep', 'SCADA', 'CONTROL'],
+      ['historian', 'SCADA'],
+      ['kali', 'CORPORATE'],
+      ['ot-sim-1', 'CONTROL'],
+      ['ot-sim-2', 'CONTROL'],
+      ['power-provider', 'CONTROL'],
+      ['relay-1', 'CONTROL'],
+      ['router', ...vlans],
+      ['web', 'DMZ'],
+    ];
+    const graph = layoutInput(
+      [
+        ...vms.map(([label], id) => ({ id, label, image: 'linux' })),
+        ...vlans.map((label, i) => ({ id: 100 + i, label, image: 'switch' })),
+      ],
+      vms.flatMap(([label, ...on], id) =>
+        on.map((v) => ({
+          id: `${label}-${v}`,
+          source: id,
+          target: 100 + vlans.indexOf(v),
+        })),
+      ),
+    );
+    const { positions } = await layout('groups', graph);
+    const span = (axis) => {
+      const values = [...positions.values()].map((p) => p[axis]);
+      return Math.max(...values) - Math.min(...values);
+    };
+    expect(span('x')).toBeGreaterThan(span('y') / 2);
+    expect(noOverlaps(graph, positions)).toEqual([]);
+  });
+
+  it('spaces the outer ring of the radial tree for the cards', async () => {
+    // a router with a ring of VLANs and a ring of many hosts outside it
+    const nodes = [{ id: 0, label: 'core', image: 'router' }];
+    const edges = [];
+    for (let v = 0; v < 3; v++) {
+      nodes.push({ id: 100 + v, label: `vlan${v}`, image: 'switch' });
+      edges.push({ id: `c${v}`, source: 0, target: 100 + v });
+      for (let i = 0; i < 12; i++) {
+        const id = 1 + v * 12 + i;
+        nodes.push({ id, label: `h${id}`, image: 'linux' });
+        edges.push({ id: `h${id}`, source: id, target: 100 + v });
+      }
+    }
+    const graph = layoutInput(nodes, edges);
+    const { positions } = await layout('radial', graph);
+    const outer = nodes
+      .filter((n) => n.image === 'linux')
+      .map((n) => positions.get(n.id))
+      .sort((a, b) => Math.atan2(a.y, a.x) - Math.atan2(b.y, b.x));
+    for (let i = 0; i < outer.length; i++) {
+      const [a, b] = [outer[i], outer[(i + 1) % outer.length]];
+      expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(
+        NODE_BOX.vm.width,
+      );
+    }
   });
 });
 
