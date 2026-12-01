@@ -32,7 +32,7 @@ phenix exp soh my-exp --status notrunning
 The `SoH` tab in the navbar lists every experiment in one table, worst first,
 so you can see which ones need attention without opening each one.
 
-![State of Health overview with its filters, summary line and a table of five experiments with each one's status, SoH verdict, VM health bar, checks, reachability, a 12-run trend, last check time and actions.](images/soh_overview.png){: width=800 .center}
+![State of Health overview with its summary line and a table of five experiments with each one's status, SoH verdict, VM health bar, checks, reachability, a 12-run trend, last check time and actions.](images/soh_overview.png){: width=800 .center}
 
 The `SoH` column holds one of these verdicts:
 
@@ -47,16 +47,12 @@ The `SoH` column holds one of these verdicts:
 | `healthy` | every check the app ran passed |
 | `not configured` | the experiment's scenario does not include the `soh` app |
 
-The buttons above the table filter it: `All`, `Needs attention` (`degraded`
-and `checks failing`), `Healthy`, and `No SOH data` (the waiting verdicts and
-`not configured`).
-
 Expand a row to list the experiment's failing checks and the VMs that are
 down, or click `Run SOH` to start a new run. A VM marked Do Not Boot, an
 external device, or a VM still waiting for its delayed start doesn't count as
 down.
 
-![Expanded bennu row listing its 5 problems by host, check type, target, result and check time, with Open topology graph and Run SOH buttons.](images/soh_overview_detail.png){: width=800 .center}
+![Expanded bennu row listing its 5 problems by node, check type, target, result and check time, with Open topology graph and Run SOH buttons.](images/soh_overview_detail.png){: width=800 .center}
 
 ## Topology Graph
 
