@@ -132,7 +132,13 @@ spec:
   schedules: {server-00: compute-01}    # phenix experiment schedule <exp> <algorithm>
   deployMode: all                       # inherited from --deploy-mode / config.yaml
   useGREMesh: false                     # inherited from --use-gre-mesh
+  scriptPrepend: [cc auto-update true]  # config only; minimega commands after `ns queueing true` in mm_files/<exp>.mm
 ```
+
+`scriptPrepend` entries are one minimega command each: create, update, and
+start refuse an entry that is blank, holds a control character (a line break,
+for example) or a `$`, or starts a word with `file:`, `http:`, `https:` or
+`tar:`. The error names the index, for example `scriptPrepend[1]`.
 
 Lifecycle: `create` → `schedule` (assign VMs to cluster hosts) → `start`
 (deploy VMs via minimega) → `stop` → `restart`/`reconfigure` → `delete`.
