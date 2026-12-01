@@ -806,6 +806,11 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		)
 	)
 
+	// apps can change the spec after the config was validated
+	if err = v1.ValidateScriptPrepend(exp.Spec.ScriptPrepend()); err != nil {
+		return fmt.Errorf("generating minimega script: %w", err)
+	}
+
 	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", exp.Spec, mmScript)
 	if err != nil {
 		return fmt.Errorf("generating minimega script: %w", err)
