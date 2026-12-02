@@ -1360,3 +1360,76 @@ describe('the layout drawn', () => {
     expect(toasts()).toEqual([]);
   });
 });
+
+describe('the status filter kept for each user', () => {
+  const { nodes, edges } = sohFixture();
+  // a new user, whose page loads an empty network
+  const user = (username) => {
+    resetMocks({ store: { token: 't', features: [], role: null, username } });
+    axios.get.mockResolvedValue({ data: {} });
+  };
+
+  // the value of the filter shown as picked
+  const pickedFilter = (page) =>
+    page
+      .findAll('.soh-filter input[type="radio"]')
+      .filter((input) => input.element.checked)
+      .map((input) => input.attributes('value'));
+
+  // the URL of the page's next load of the network
+  async function nextLoad() {
+    axios.get.mockClear();
+    await loaderSpy.options.fetch(new AbortController().signal);
+    return axios.get.mock.calls.map(([url]) => url);
+  }
+
+  async function pick(page, filter) {
+    await page.find(`input[type="radio"][value="${filter}"]`).setValue(true);
+    await flushPromises();
+  }
+
+  beforeEach(() => user('alice'));
+
+  it('opens with the filter the user left, and All clears it', async () => {
+    const first = await open({ nodes, edges });
+    await pick(first, 'notboot');
+    first.unmount();
+
+    const again = await open({ nodes, edges });
+    expect(pickedFilter(again)).toEqual(['notboot']);
+    expect(await nextLoad()).toEqual([
+      'experiments/demo/soh?statusFilter=notboot',
+    ]);
+
+    await pick(again, 'all');
+    again.unmount();
+    const cleared = await open({ nodes, edges });
+    expect(pickedFilter(cleared)).toEqual(['all']);
+    expect(await nextLoad()).toEqual(['experiments/demo/soh']);
+  });
+
+  it('shows another user every VM, and keeps the filter of the first', async () => {
+    const first = await open({ nodes, edges });
+    await pick(first, 'running');
+    first.unmount();
+
+    user('bob');
+    const other = await open({ nodes, edges });
+    expect(pickedFilter(other)).toEqual(['all']);
+    expect(await nextLoad()).toEqual(['experiments/demo/soh']);
+    other.unmount();
+
+    user('alice');
+    expect(pickedFilter(await open({ nodes, edges }))).toEqual(['running']);
+  });
+
+  it('ignores a saved filter that the page does not have', async () => {
+    localStorage.setItem(
+      'phenix.view.soh-graph.alice',
+      JSON.stringify({ version: 1, state: { filter: 'bogus' } }),
+    );
+    const page = await open({ nodes, edges });
+    expect(pickedFilter(page)).toEqual(['all']);
+    expect(await nextLoad()).toEqual(['experiments/demo/soh']);
+  });
+});
