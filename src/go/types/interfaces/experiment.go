@@ -39,6 +39,7 @@ type ExperimentSpec interface { //nolint:interfacebloat // legacy interface
 	SetScenario(ScenarioSpec)
 	SetDeployMode(string)
 	SetUseGREMesh(bool)
+	SetScriptPrepend([]string)
 
 	VerifyScenario(context.Context) error
 	ScheduleNode(string, string) error
