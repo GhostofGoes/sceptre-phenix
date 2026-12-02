@@ -161,6 +161,7 @@ describe('the table', () => {
     await nextTick();
     expect(tip.vm.isActive).toBe(true);
     await th.trigger('keydown', { key: 'Escape' });
+    await th.trigger('keyup', { key: 'Escape' });
     expect(tip.vm.isActive).toBe(false);
     th.element.blur();
     th.element.focus();
@@ -236,6 +237,7 @@ describe('the table', () => {
     await nextTick();
     expect(component.vm.isActive).toBe(true);
     await tip.control.trigger('keydown', { key: 'Escape' });
+    await tip.control.trigger('keyup', { key: 'Escape' });
     expect(component.vm.isActive).toBe(false);
   });
 
