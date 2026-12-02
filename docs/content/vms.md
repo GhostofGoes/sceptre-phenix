@@ -57,8 +57,11 @@ The VM details card has the following:
 * Labels: lists the VM's labels, and `view/edit` opens the label editor.
 * Snapshots: lists the VM's snapshots, with buttons to restore or delete individual snapshots.
 * Port Forwards: lists [port forwards](tunneler.md#creating-a-port-forward-for-a-vm), with ability to delete forwards, and a `add` button to open the menu to create a new one.
+* `State of Health`: if the experiment runs and its scenario has the `soh` app, this section shows. It has the VM's [SoH](state-of-health.md#vm-details) status, check counts, configured checks and results, and a progress bar while a run checks the VM. `Run checks` runs the SoH checks of this VM only, and `Open State of Health graph` opens the experiment's SoH page.
 * `Annotations`: view and edit a VM's node annotations (see [Adding Annotations](experiments.md#adding-annotations)). Changes are saved to the experiment, not to the Topology config. Changes only take effect when the experiment is restarted or an app that reads that annotation is triggered.
 * `More actions`, under the screenshot, holds everything else (see [More Actions](#more-actions) below).
+
+<!-- ![State of Health section of the site-1-hmi details card, with its status line, check counts, Configuration list, check tables, and the Run checks and Open State of Health graph buttons.](images/vm_card_soh.png){: width=800 .center} -->
 
 #### More Actions
 
