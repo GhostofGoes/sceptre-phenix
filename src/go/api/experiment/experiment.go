@@ -817,6 +817,10 @@ func Start(ctx context.Context, opts ...StartOption) error {
 		return fmt.Errorf("generating minimega script: %w", err)
 	}
 
+	if err = v1.ValidateTopologyAdvanced(exp.Spec.Topology()); err != nil {
+		return fmt.Errorf("generating minimega script: %w", err)
+	}
+
 	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", exp.Spec, mmScript)
 	if err != nil {
 		return fmt.Errorf("generating minimega script: %w", err)

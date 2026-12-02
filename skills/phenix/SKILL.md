@@ -67,6 +67,11 @@ for a complete, copyable two-node topology):
   `status.interrupted` when it cannot
 - `annotations`: free-form hints for apps; the ones the default apps read are in
   [`references/annotations.md`](references/annotations.md)
+- `advanced`: each `key: value` becomes the script line `vm config <key> <value>`.
+  Topology create and update refuse a bad key or value. Experiment create, update,
+  and start also refuse it. A key must be one ASCII word (letters, digits, `.`, `_`,
+  `-`; a letter first). A value must not have a control character, a `$`, or a
+  `file:`, `http:`, `https:`, or `tar:` word. The error names the node and the key.
 - An `external` node represents a physical/non-minimega host in the topology (not scheduled/booted).
 - `includeTopologies`: a top-level (spec-level, not per-node) list of other topology
   configs to merge into this one — entries can be a stored config name or a file path
