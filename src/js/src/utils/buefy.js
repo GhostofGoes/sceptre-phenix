@@ -69,6 +69,16 @@ const buefyPlugins = [
   Upload,
 ];
 
+const buefyOpenTooltip = BTooltip.methods.open;
+
+// A click on a tooltip with a delay opens it on hover and on focus. Buefy
+// keeps only the last timer, and leaving clears only that one: the first
+// timer opened the tooltip after the pointer left, and it stayed open.
+function openTooltip() {
+  clearTimeout(this.timer);
+  return buefyOpenTooltip.call(this);
+}
+
 export function installBuefy(app) {
   setNotificationApp(app);
   ConfigProgrammatic.setOptions({
@@ -100,6 +110,7 @@ export function installBuefy(app) {
   BTableColumn.props.thAttrs = { type: Function, default: sortableHeading };
   // a tooltip shows on keyboard focus as on hover (WCAG 1.4.13)
   BTooltip.props.triggers = { type: Array, default: () => ['hover', 'focus'] };
+  BTooltip.methods.open = openTooltip;
   buefyPlugins.forEach((plugin) => app.use(plugin));
 }
 
