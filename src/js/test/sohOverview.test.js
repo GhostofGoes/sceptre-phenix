@@ -1,5 +1,5 @@
 // The State of Health overview: how it judges each experiment's health, the
-// line above its table, and the page itself.
+// totals above its table, and the page itself.
 import { flushPromises } from '@vue/test-utils';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,7 @@ import {
   vmsDown,
 } from '@/utils/sohOverview.js';
 import { pageStatus } from '@/utils/pageLoader.js';
+import { savePaginate } from '@/utils/paginatePref.js';
 import { BACK_SPREAD_MS, forgetServer, setWsDown } from '@/utils/freshness.js';
 import SohOverview, {
   PROBLEMS_SHOWN,
@@ -326,7 +327,7 @@ describe('any summary', () => {
     );
   });
 
-  it('sums the line over running experiments', () => {
+  it('sums the totals over the running experiments', () => {
     fc.assert(
       fc.property(fc.array(summaryArb, { maxLength: 8 }), (list) => {
         const line = overview(list);
@@ -1110,13 +1111,34 @@ describe('rendering', () => {
     { name: 'dns-lab', configured: false, running: false, vms: { total: 6 } },
   ];
 
-  it('shows the summary line, the search and the legend', async () => {
-    const wrapper = await page(experiments());
-    const text = textOf(wrapper);
+  // each total's label, number and tone
+  const totals = (wrapper) =>
+    wrapper
+      .findAll('.stat-strip .stat')
+      .map((t) => [
+        textOf(t.find('dt')),
+        textOf(t.find('dd')),
+        t.classes().includes('is-success') ? 'success' : '',
+      ]);
 
-    expect(text).toContain(
-      'SOH active on 2 of 3 experiments · 1 host failing checks · 1 VM down',
+  it('shows the totals, the search and the legend', async () => {
+    const wrapper = await page(experiments());
+
+    expect(totals(wrapper)).toEqual([
+      ['Experiments', '3', ''],
+      ['SOH active', '2', 'success'],
+      ['Nodes failing', '1', ''],
+      ['VMs down', '1', ''],
+    ]);
+    expect(byLabel(wrapper, 'State of Health totals').attributes('role')).toBe(
+      'group',
     );
+    // the totals are counts, not filters
+    expect(wrapper.find('.stat-strip button').exists()).toBe(false);
+    expect(wrapper.find('.soh-toolbar .level-left .stat-strip').exists()).toBe(
+      true,
+    );
+    expect(textOf(wrapper)).not.toContain('SOH active on');
     expect(
       wrapper.find('input[placeholder="Find an Experiment"]').exists(),
     ).toBe(true);
@@ -1150,9 +1172,12 @@ describe('rendering', () => {
 
     loaderSpy.options.apply(experiments(), { seq: 1 });
     await flushPromises();
-    expect(textOf(wrapper)).toContain(
-      'SOH active on 2 of 3 experiments · 1 host failing checks · 1 VM down',
-    );
+    expect(totals(wrapper).map(([label, n]) => [label, n])).toEqual([
+      ['Experiments', '3'],
+      ['SOH active', '2'],
+      ['Nodes failing', '1'],
+      ['VMs down', '1'],
+    ]);
     expect(names(wrapper)).toEqual([
       'ics-water-plant',
       'ot-substation',
@@ -1170,10 +1195,39 @@ describe('rendering', () => {
     expect(lastCheck()[0]).not.toContain('running now…');
   });
 
-  it('shows no summary line before the first load', async () => {
+  it('shows the totals as loading before the first load', async () => {
     const wrapper = await page([], { loaded: false });
-    expect(textOf(wrapper)).not.toContain('SOH active on');
+    expect(totals(wrapper)).toEqual([
+      ['Experiments', '…', ''],
+      ['SOH active', '…', 'success'],
+      ['Nodes failing', '…', ''],
+      ['VMs down', '…', ''],
+    ]);
     expect(wrapper.find('.legend').exists()).toBe(false);
+  });
+
+  it('counts every experiment while a search hides some', async () => {
+    const wrapper = await page(experiments());
+    await wrapper
+      .find('input[placeholder="Find an Experiment"]')
+      .setValue('dns');
+    expect(names(wrapper)).toEqual(['dns-lab']);
+    expect(totals(wrapper).map(([label, n]) => [label, n])).toEqual([
+      ['Experiments', '3'],
+      ['SOH active', '2'],
+      ['Nodes failing', '1'],
+      ['VMs down', '1'],
+    ]);
+  });
+
+  it('marks a total of no failing nodes or down VMs as good, and no other', async () => {
+    const wrapper = await page([summary(), summary({ name: 'b' })]);
+    expect(totals(wrapper)).toEqual([
+      ['Experiments', '2', ''],
+      ['SOH active', '2', 'success'],
+      ['Nodes failing', '0', 'success'],
+      ['VMs down', '0', 'success'],
+    ]);
   });
 
   it('draws a row per experiment with its health', async () => {
@@ -1709,6 +1763,284 @@ describe('the rows that open', () => {
     expect(loaderSpy.load).toHaveBeenCalledTimes(1);
     expect(listRequests('a')).toHaveLength(2);
     expect(listRequests('b')).toHaveLength(0);
+  });
+
+  describe('Expand all', () => {
+    // each VM list request waits until the test answers it; `inFlight`
+    // counts those not yet answered or stopped, `most` the highest count
+    let answers;
+    let inFlight;
+    let most;
+    beforeEach(() => {
+      answers = [];
+      inFlight = 0;
+      most = 0;
+      axios.get.mockImplementation(
+        (url, { signal }) =>
+          new Promise((resolve, reject) => {
+            inFlight += 1;
+            most = Math.max(most, inFlight);
+            let done = false;
+            const end = () => {
+              if (!done) inFlight -= 1;
+              done = true;
+            };
+            signal.addEventListener('abort', end);
+            answers.push({
+              url,
+              signal,
+              resolve: (value) => {
+                end();
+                resolve(value);
+              },
+              reject: (err) => {
+                end();
+                reject(err);
+              },
+            });
+          }),
+      );
+    });
+
+    const expandAll = (wrapper) => wrapper.find('button.soh-expand-all');
+    const state = (wrapper) => {
+      const button = expandAll(wrapper);
+      return {
+        text: textOf(button),
+        label: button.attributes('aria-label'),
+        expanded: button.attributes('aria-expanded'),
+        disabled: button.attributes('disabled') !== undefined,
+        title: button.attributes('title') ?? '',
+      };
+    };
+    // the experiment of each open row, from its heading
+    const openRows = (wrapper) =>
+      wrapper
+        .findAll('tr.detail h4')
+        .map((h) => textOf(h).split(' in ').at(-1));
+    const loadingRows = (wrapper) =>
+      wrapper
+        .findAll('tr.detail')
+        .filter((tr) => textOf(tr).includes('Loading VMs…'))
+        .map((tr) => textOf(tr.find('h4')).split(' in ').at(-1));
+    const six = () =>
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => summary({ name }));
+    const answer = async (i) => {
+      answers[i].resolve({ data: { vms: [sohVmRow({ name: `vm-${i}` })] } });
+      await flushPromises();
+    };
+
+    it('opens every row that can open, reading at most four VM lists at a time', async () => {
+      const wrapper = await mountComponent(SohOverview, {
+        route: '/soh',
+        data: {
+          experiments: [
+            ...six(),
+            summary({ name: 'g', running: false, status: 'stopped' }),
+          ],
+          loaded: true,
+        },
+        attachTo: document.body,
+      });
+      expect(state(wrapper)).toEqual({
+        text: 'Expand all',
+        label: 'Expand all experiment details',
+        expanded: 'false',
+        disabled: false,
+        title: '',
+      });
+
+      expandAll(wrapper).element.focus();
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+      expect(answers.map((a) => a.url)).toEqual(
+        ['a', 'b', 'c', 'd'].map((name) => `experiments/${name}/soh/vms`),
+      );
+      // the waiting rows read as loading, as the rows being read do
+      expect(loadingRows(wrapper)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+      expect(state(wrapper)).toMatchObject({
+        text: 'Collapse all',
+        label: 'Collapse all experiment details',
+        expanded: 'true',
+      });
+      expect(document.activeElement).toBe(expandAll(wrapper).element);
+
+      await answer(1);
+      expect(answers.map((a) => a.url.split('/')[1])).toEqual([
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      for (const i of [0, 2, 3, 4]) await answer(i);
+      expect(answers).toHaveLength(6);
+      await answer(5);
+      expect(most).toBe(4);
+      expect(loadingRows(wrapper)).toEqual([]);
+      expect(
+        wrapper.findAll('tr.detail .soh-vm-open').map((b) => textOf(b)),
+      ).toEqual(['vm-0', 'vm-1', 'vm-2', 'vm-3', 'vm-4', 'vm-5']);
+    });
+
+    it('closes every row with Collapse all, stopping the reads under way and those waiting', async () => {
+      const wrapper = await page(six());
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(answers).toHaveLength(4);
+
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual([]);
+      expect(answers.every((a) => a.signal.aborted)).toBe(true);
+      expect(wrapper.vm.vmLists).toEqual({});
+      for (const a of answers) {
+        a.reject(
+          Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }),
+        );
+      }
+      await flushPromises();
+      expect(answers).toHaveLength(4);
+      expect(state(wrapper)).toMatchObject({
+        text: 'Expand all',
+        expanded: 'false',
+      });
+    });
+
+    it('starts a waiting read when an open row closes', async () => {
+      const wrapper = await page(six());
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      await wrapper
+        .findAll('button.problems-toggle')
+        .find((b) => b.attributes('aria-label') === 'VMs of b')
+        .trigger('click');
+      await flushPromises();
+      expect(answers[1].signal.aborted).toBe(true);
+      expect(answers.map((a) => a.url.split('/')[1])).toEqual([
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(most).toBe(4);
+      // not every row is open now
+      expect(state(wrapper).text).toBe('Expand all');
+    });
+
+    it('opens only the rows the search shows', async () => {
+      const wrapper = await page([
+        summary({ name: 'alpha' }),
+        summary({ name: 'beta' }),
+        summary({ name: 'alps', running: false, status: 'stopped' }),
+      ]);
+      await wrapper
+        .find('input[placeholder="Find an Experiment"]')
+        .setValue('al');
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(['alpha']);
+      expect(state(wrapper).text).toBe('Collapse all');
+
+      await byLabel(wrapper, 'Clear search').trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(['alpha']);
+      expect(state(wrapper).text).toBe('Expand all');
+    });
+
+    it('closes with Collapse all the open rows that the search hides', async () => {
+      const wrapper = await page([
+        summary({ name: 'alpha' }),
+        summary({ name: 'beta' }),
+      ]);
+      await byLabel(wrapper, 'VMs of alpha').trigger('click');
+      await flushPromises();
+      await wrapper
+        .find('input[placeholder="Find an Experiment"]')
+        .setValue('beta');
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(['beta']);
+      expect(answers.map((a) => a.url.split('/')[1])).toEqual([
+        'alpha',
+        'beta',
+      ]);
+
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(answers.every((a) => a.signal.aborted)).toBe(true);
+      expect(wrapper.vm.vmLists).toEqual({});
+      await byLabel(wrapper, 'Clear search').trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual([]);
+    });
+
+    it('opens the other rows when one is open already, reading its VMs once', async () => {
+      const wrapper = await page(six());
+      await byLabel(wrapper, 'VMs of c').trigger('click');
+      await flushPromises();
+      expect(answers.map((a) => a.url.split('/')[1])).toEqual(['c']);
+
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+      expect(state(wrapper).text).toBe('Collapse all');
+      for (let i = 0; i < 6; i += 1) await answer(i);
+      expect(answers.map((a) => a.url.split('/')[1]).sort()).toEqual([
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+      ]);
+      expect(answers[0].signal.aborted).toBe(false);
+      expect(most).toBe(4);
+    });
+
+    it('opens the rows of every page of the table', async () => {
+      savePaginate('soh', true);
+      const names = Array.from(
+        { length: 12 },
+        (_, i) => `exp-${String(i + 1).padStart(2, '0')}`,
+      );
+      const wrapper = await page(names.map((name) => summary({ name })));
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(names.slice(0, 10));
+
+      await wrapper.find('.pagination-next').trigger('click');
+      await flushPromises();
+      expect(openRows(wrapper)).toEqual(names.slice(10));
+      expect(state(wrapper).text).toBe('Collapse all');
+    });
+
+    it.each([
+      [
+        'no row can open',
+        [summary({ name: 'a', running: false, status: 'stopped' })],
+        '',
+      ],
+      ['the search shows no row that can open', [summary({ name: 'a' })], 'x'],
+    ])('is disabled and says why when %s', async (_, rows, search) => {
+      const wrapper = await page(rows);
+      await wrapper
+        .find('input[placeholder="Find an Experiment"]')
+        .setValue(search);
+      expect(state(wrapper)).toEqual({
+        text: 'Expand all',
+        label: 'Expand all experiment details',
+        expanded: 'false',
+        disabled: true,
+        title:
+          'Nothing to expand: no experiment shown has problems or running VMs',
+      });
+      await expandAll(wrapper).trigger('click');
+      await flushPromises();
+      expect(answers).toEqual([]);
+    });
   });
 });
 

@@ -347,7 +347,7 @@ test('soh_overview', async ({ page }) => {
   await open(page, '/soh');
   await shootRegion(
     page,
-    [page.getByPlaceholder('Find an Experiment'), firstTable(page)],
+    [page.locator('.soh-toolbar'), firstTable(page)],
     'soh_overview',
     0,
   );

@@ -1,35 +1,50 @@
 <template>
   <div class="content soh-overview">
-    <div class="toolbar">
-      <div v-if="loaded" class="summary">
-        SOH active on
-        <b>{{ totals.active }} of {{ totals.total }}</b>
-        experiments ·
-        <b :class="{ 't-warn': totals.hostsFailing > 0 }">{{
-          totals.hostsFailing
-        }}</b>
-        {{ pluralWord(totals.hostsFailing, 'host') }} failing checks ·
-        <b :class="{ 't-bad': totals.vmsDown > 0 }">{{ totals.vmsDown }}</b>
-        {{ pluralWord(totals.vmsDown, 'VM') }} down
+    <div class="level soh-toolbar">
+      <div class="level-left">
+        <stat-strip label="State of Health totals" :stats="totalsShown" />
       </div>
-      <b-field :addons="false" class="has-addons mb-0">
-        <b-autocomplete
-          placeholder="Find an Experiment"
-          v-model="searchName"
-          icon="search"
-          :data="searchSuggestions"
-          @select="(option) => (searchName = option ?? searchName)">
-          <template #empty> No results found </template>
-        </b-autocomplete>
-        <p v-if="searchName" class="control">
-          <button
-            class="button input-button"
-            aria-label="Clear search"
-            @click="searchName = ''">
-            <b-icon icon="window-close"></b-icon>
-          </button>
-        </p>
-      </b-field>
+      <div class="level-right">
+        <div class="level-item">
+          <b-field grouped position="is-right">
+            <p class="control">
+              <button
+                type="button"
+                class="button is-light soh-expand-all"
+                :disabled="expandableShown.length === 0"
+                :title="expandAllTitle"
+                :aria-label="
+                  allExpanded
+                    ? 'Collapse all experiment details'
+                    : 'Expand all experiment details'
+                "
+                :aria-expanded="allExpanded ? 'true' : 'false'"
+                @click="toggleAll">
+                <b-icon :icon="allExpanded ? 'chevron-up' : 'chevron-down'" />
+                <span>{{ allExpanded ? 'Collapse all' : 'Expand all' }}</span>
+              </button>
+            </p>
+            <b-field :addons="false" class="has-addons">
+              <b-autocomplete
+                placeholder="Find an Experiment"
+                v-model="searchName"
+                icon="search"
+                :data="searchSuggestions"
+                @select="(option) => (searchName = option ?? searchName)">
+                <template #empty> No results found </template>
+              </b-autocomplete>
+              <p v-if="searchName" class="control">
+                <button
+                  class="button input-button"
+                  aria-label="Clear search"
+                  @click="searchName = ''">
+                  <b-icon icon="window-close"></b-icon>
+                </button>
+              </p>
+            </b-field>
+          </b-field>
+        </div>
+      </div>
     </div>
 
     <b-table
@@ -464,6 +479,7 @@
 
   import * as experimentsApi from '@/api/experiments.js';
   import ExperimentProgress from '@/components/ExperimentProgress.vue';
+  import StatStrip from '@/components/StatStrip.vue';
   import SohVmTable from '@/components/soh/SohVmTable.vue';
   import { debug } from '@/utils/debug.js';
   import {
@@ -525,6 +541,8 @@
   const PENDING_TIMEOUT_MS = 15000;
   // problems listed in an expanded row before "Show all"
   export const PROBLEMS_SHOWN = 6;
+  // VM lists read at the same time; the lists of other open rows wait their turn
+  export const VM_LOADS_AT_ONCE = 4;
   // the apps/soh actions of a run
   const SOH_ACTIONS = new Set([
     'start',
@@ -564,6 +582,7 @@
     components: {
       ExperimentProgress,
       SohVmTable,
+      StatStrip,
       // its own chunk, so the first visit to /soh stays small
       SohVmCard: defineAsyncComponent(
         () => import('@/components/soh/SohVmCard.vue'),
@@ -618,6 +637,8 @@
     created() {
       addWsHandler(this.handleWs);
       this.vmRequests = new Map();
+      // the open rows whose VM list waits for a free request, first come first
+      this.vmQueue = [];
       this.liveRows = createLiveRows();
       // a restarted server numbers its messages afresh
       this.offWsReconnect = onWsReconnect(() => this.liveRows.reset());
@@ -673,6 +694,7 @@
       clearTimeout(this.reloadTimer);
       this.stopPoll?.();
       this.experiments.forEach((exp) => this.settle(exp));
+      this.vmQueue = [];
       this.vmRequests.forEach((controller) => controller.abort());
       this.vmRequests.clear();
       this.loader.stop();
@@ -681,9 +703,6 @@
     watch: {
       // each row that opens loads its VMs once; each row that closes drops them
       opened(now, before) {
-        for (const name of now) {
-          if (!before.includes(name)) this.loadVms(name);
-        }
         for (const name of before) {
           if (now.includes(name)) continue;
           this.vmRequests.get(name)?.abort();
@@ -691,12 +710,65 @@
           delete this.vmLists[name];
           delete this.detailTab[name];
         }
+        this.vmQueue = this.vmQueue.filter((name) => now.includes(name));
+        this.nextVms();
+        for (const name of now) {
+          if (!before.includes(name)) this.loadVms(name);
+        }
       },
     },
 
     computed: {
-      totals() {
-        return overview(this.experiments);
+      // the counts above the table, of every experiment, not only those shown
+      totalsShown() {
+        const totals = overview(this.experiments);
+        const loading = stillLoading(this.loaded, this.experiments);
+        const value = (n) => (loading ? '…' : n);
+        // a count of problems reads as good news only when it is zero
+        const clear = (n) => (!loading && n === 0 ? 'success' : undefined);
+        return [
+          {
+            key: 'experiments',
+            label: 'Experiments',
+            value: value(totals.total),
+          },
+          {
+            key: 'active',
+            label: 'SOH active',
+            value: value(totals.active),
+            tone: 'success',
+          },
+          {
+            key: 'failing',
+            label: 'Nodes failing',
+            value: value(totals.hostsFailing),
+            tone: clear(totals.hostsFailing),
+          },
+          {
+            key: 'down',
+            label: 'VMs down',
+            value: value(totals.vmsDown),
+            tone: clear(totals.vmsDown),
+          },
+        ];
+      },
+
+      // the rows the search shows that can open, on every page of the table
+      expandableShown() {
+        return this.rows.filter(expandable).map((exp) => exp.name);
+      },
+
+      allExpanded() {
+        return (
+          this.expandableShown.length > 0 &&
+          this.expandableShown.every((name) => this.opened.includes(name))
+        );
+      },
+
+      expandAllTitle() {
+        return this.expandableShown.length
+          ? null
+          : 'Nothing to expand: no experiment shown has problems or running VMs';
       },
 
       // rows matching the search (a plain substring match)
@@ -725,6 +797,19 @@
         this.opened = this.opened.includes(name)
           ? this.opened.filter((n) => n !== name)
           : [...this.opened, name];
+      },
+
+      // opens every row shown that can open, or closes every open row once
+      // they all are
+      toggleAll() {
+        if (this.allExpanded) {
+          this.opened = [];
+          return;
+        }
+        const closed = this.expandableShown.filter(
+          (name) => !this.opened.includes(name),
+        );
+        this.opened = [...this.opened, ...closed];
       },
 
       // what an open row lists first: its problems, else its VMs
@@ -763,9 +848,37 @@
       },
 
       // Loads the VMs of an open row of a running experiment, keeping the
-      // rows it shows until the new ones come.
-      async loadVms(name) {
+      // rows it shows until the new ones come. With VM_LOADS_AT_ONCE reads
+      // under way, the row waits in the queue and shows that it is loading.
+      loadVms(name) {
         if (this.leaving || !this.find(name)?.running) return;
+        this.vmLists[name] ??= noVmList();
+        if (
+          this.vmRequests.has(name) ||
+          this.vmRequests.size < VM_LOADS_AT_ONCE
+        ) {
+          this.fetchVms(name);
+          return;
+        }
+        this.vmLists[name].loading = true;
+        if (!this.vmQueue.includes(name)) this.vmQueue.push(name);
+      },
+
+      // starts the queued reads that the free requests allow
+      nextVms() {
+        while (
+          this.vmQueue.length &&
+          this.vmRequests.size < VM_LOADS_AT_ONCE &&
+          !this.leaving
+        ) {
+          const name = this.vmQueue.shift();
+          if (!this.opened.includes(name)) continue;
+          if (this.find(name)?.running) this.fetchVms(name);
+          else if (this.vmLists[name]) this.vmLists[name].loading = false;
+        }
+      },
+
+      async fetchVms(name) {
         this.vmRequests.get(name)?.abort();
         const controller = new AbortController();
         this.vmRequests.set(name, controller);
@@ -786,6 +899,7 @@
           if (this.vmRequests.get(name) === controller) {
             this.vmRequests.delete(name);
             list.loading = false;
+            this.nextVms();
           }
         }
       },
@@ -1170,32 +1284,24 @@
 </script>
 
 <style scoped>
-  .toolbar {
-    display: flex;
+  /* as on the Disks and Hosts pages: the controls drop below the counts
+     together when both do not fit on one row */
+  .level.soh-toolbar {
     flex-wrap: wrap;
-    gap: 0.75rem 1rem;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 0.9rem;
+    gap: 0.75rem;
+    margin: 12px 0;
   }
 
-  .summary {
-    color: #dcdcdc;
-    font-size: 0.9rem;
-  }
-
-  .summary b {
-    color: #fff;
+  .soh-toolbar .level-right {
+    margin-left: auto;
   }
 
   /* the text-on-dark red and yellow: 7:1 or more on the page and the rows */
-  .t-bad,
-  .summary b.t-bad {
+  .t-bad {
     color: #fde0e5;
   }
 
-  .t-warn,
-  .summary b.t-warn {
+  .t-warn {
     color: #ffe59c;
   }
 

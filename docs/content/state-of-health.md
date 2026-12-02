@@ -34,7 +34,12 @@ phenix exp soh my-exp --vm web
 The `SoH` tab in the navbar lists every experiment in one table, worst first,
 so you can see which ones need attention without opening each one.
 
-![State of Health overview with its summary line and a table of five experiments with each one's status, SoH verdict, VM health bar, checks, reachability, a 12-run trend, last check time or the progress bar of a run, and actions.](images/soh_overview.png){: width=800 .center}
+The totals above the table are `Experiments`, `SOH active`, `Nodes failing`
+and `VMs down`. They count every experiment, also the experiments that the
+search hides. `Nodes failing` counts the nodes of running experiments that
+have a failing check.
+
+![State of Health overview with its totals, the Expand all button, the search box and a table of five experiments with each one's status, SoH verdict, VM health bar, checks, reachability, a 12-run trend, last check time or the progress bar of a run, and actions.](images/soh_overview.png){: width=800 .center}
 
 The `SoH` column holds one of these verdicts:
 
@@ -65,6 +70,10 @@ running experiment that has VMs. The expanded row has two tabs:
   not running, or are not deployed.
 
 Click the name of a VM in either tab to open its [VM details](#vm-details).
+
+Click `Expand all` to expand each row that the search shows, on all pages of
+the table. When all of these rows are expanded, the button changes to
+`Collapse all`. Click `Collapse all` to collapse all rows.
 
 ![Expanded bennu row on its Problems (5) tab, which lists the problems by node, check type, target, result and check time, with the All VMs (11) tab and the Open topology graph and Run SOH buttons.](images/soh_overview_detail.png){: width=800 .center}
 
