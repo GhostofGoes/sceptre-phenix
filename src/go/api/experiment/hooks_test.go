@@ -371,6 +371,114 @@ func TestStartupHookKeepsAStoredUnsafeAdvancedSetting(t *testing.T) { //nolint:p
 	}
 }
 
+// A config create, check and update of an experiment with no deploy mode stores the deploy mode of the server, as
+// Create does, keeps a mode the config gives, and refuses a mode the schema does not know.
+func TestConfigCreateSetsAMissingDeployMode(t *testing.T) { //nolint:paralleltest // replaces package globals
+	type modeCase struct {
+		mode    any // the deployMode of the config; absent when it is the string "absent"
+		want    string
+		wantErr bool
+	}
+
+	cases := map[string]modeCase{
+		"absent":    {mode: "absent", want: string(common.DeployModeAll)},
+		"null":      {mode: nil, want: string(common.DeployModeAll)},
+		"empty":     {mode: "", want: string(common.DeployModeAll)},
+		"a mode":    {mode: "only-headnode", want: "only-headnode"},
+		"not known": {mode: "some", wantErr: true},
+	}
+
+	spec := func(t *testing.T, tc modeCase) map[string]any {
+		t.Helper()
+
+		s := map[string]any{
+			"experimentName": "exp", "baseDir": t.TempDir(),
+			"topology": map[string]any{"nodes": []any{launchNode("vm1", "a.qc2", nil)}},
+		}
+
+		if tc.mode != "absent" {
+			s["deployMode"] = tc.mode
+		}
+
+		return s
+	}
+
+	// Check stores nothing, so only its error shows that it accepts the config.
+	actions := map[string]struct {
+		run    func(t *testing.T, c *store.Config) error
+		stores bool
+	}{
+		"create": {stores: true, run: func(_ *testing.T, c *store.Config) error {
+			_, err := config.Create(config.CreateFromConfig(c), config.CreateWithValidation())
+
+			return err
+		}},
+		"check": {run: func(t *testing.T, c *store.Config) error {
+			t.Helper()
+
+			_, err := config.Check(config.CreateFromConfig(c), config.CreateWithContext(t.Context()))
+
+			return err
+		}},
+		"update": {stores: true, run: func(t *testing.T, c *store.Config) error {
+			t.Helper()
+
+			stored := hookConfig("exp", spec(t, modeCase{mode: "no-headnode"}), map[string]any{})
+			if err := store.Create(stored); err != nil {
+				t.Fatalf("store.Create(experiment exp) error = %v", err)
+			}
+
+			return config.Update("experiment/exp", c)
+		}},
+	}
+
+	for action, a := range actions {
+		for name, tc := range cases {
+			t.Run(action+"/"+name, func(t *testing.T) {
+				storetest.Use(t)
+				useBridgeSettings(t, common.BridgeModeManual, false)
+
+				mode := common.DeployMode
+				common.DeployMode = common.DeployModeAll //nolint:reassign // a server mode that is not the default
+
+				t.Cleanup(func() { common.DeployMode = mode }) //nolint:reassign // restore
+
+				err := a.run(t, hookConfig("exp", spec(t, tc), map[string]any{}))
+
+				if tc.wantErr {
+					if !errors.Is(err, types.ErrValidationFailed) {
+						t.Errorf("%s(deployMode %v) error = %v, want %v", action, tc.mode, err, types.ErrValidationFailed)
+					}
+
+					return
+				}
+
+				if err != nil {
+					t.Fatalf("%s(deployMode %v) error = %v, want nil", action, tc.mode, err)
+				}
+
+				if !a.stores {
+					return
+				}
+
+				got, err := config.Get("experiment/exp")
+				if err != nil {
+					t.Fatalf("config.Get(experiment/exp) error = %v", err)
+				}
+
+				exp, err := types.DecodeExperimentFromConfig(*got)
+				if err != nil {
+					t.Fatalf("DecodeExperimentFromConfig() error = %v", err)
+				}
+
+				if mode := exp.Spec.DeployMode(); mode != tc.want {
+					t.Errorf("%s(deployMode %v) stored deploy mode = %q, want %q", action, tc.mode, mode, tc.want)
+				}
+			})
+		}
+	}
+}
+
 // A stored experiment config that does not decode does not stop the create and update hooks from checking the default
 // bridge of the other stored experiments, and does not refuse the experiment alone.
 func TestBridgeCheckSkipsAConfigThatDoesNotDecode(t *testing.T) { //nolint:paralleltest // replaces package globals
