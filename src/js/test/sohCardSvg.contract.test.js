@@ -7,7 +7,17 @@ import { describe, expect, it } from 'vitest';
 
 import { fitText, graphSvg } from '@/utils/soh/cardSvg.js';
 import { composeSvg } from '@/utils/soh/exportImage.js';
-import { NODE_BOX, SOH_ERROR_COLOR } from '@/utils/soh/graph.js';
+import {
+  CARD_ACCENTS,
+  CARD_BACKGROUND,
+  NODE_BOX,
+  NODE_BOXES,
+  SIMPLE_CIRCLE,
+  SIMPLE_FONT,
+  SIMPLE_GAP,
+  SOH_ERROR_COLOR,
+  STATUS_LABELS,
+} from '@/utils/soh/graph.js';
 import { sohFixture } from './helpers/sohFixture.js';
 
 // The composed SVG document, or a failure when it is not well formed: no
@@ -236,6 +246,192 @@ describe('graph SVG', () => {
         },
       ),
       { numRuns: 100 },
+    );
+  });
+});
+
+describe('graph SVG of Simple nodes', () => {
+  const { nodes, edges } = sohFixture();
+  const vms = nodes.filter((n) => n.image !== 'switch');
+  const simple = (more = {}) =>
+    drawn(nodes, edges, { mode: 'simple', ...more });
+
+  // the Simple group of the node with this label
+  const nodeOf = (doc, label) =>
+    [...doc.querySelectorAll('g.soh-simple, g.soh-simple-vlan')].find(
+      (g) => g.querySelector('text').textContent === label,
+    );
+
+  it('draws a circle with its name for each VM and VLAN, and no card, under the title and over the legend', () => {
+    const { svg } = simple();
+    const doc = parse(svg);
+    expect(doc.querySelector('title').textContent).toBe(
+      'State of Health: demo',
+    );
+    expect(
+      [...doc.querySelectorAll('g.legend text')].map((t) => t.textContent),
+    ).toEqual([
+      'VLAN segment',
+      ...Object.values(STATUS_LABELS),
+      'Checks failing',
+    ]);
+    expect(doc.querySelectorAll('g.soh-card, g.soh-vlan')).toHaveLength(0);
+    expect(doc.querySelectorAll('g.soh-simple')).toHaveLength(vms.length);
+    expect(doc.querySelectorAll('g.soh-simple-vlan')).toHaveLength(
+      nodes.length - vms.length,
+    );
+    for (const n of nodes) {
+      const g = nodeOf(doc, n.label);
+      const circle = g.querySelector('circle');
+      // the stroke is inside the circle, as the page's border
+      const r = Number(circle.getAttribute('r'));
+      const width = Number(circle.getAttribute('stroke-width'));
+      expect(r + width / 2).toBeCloseTo(SIMPLE_CIRCLE / 2, 6);
+      // the name is centered under the circle in the page's font size, its
+      // baseline one gap and one font size below the circle, as on the page
+      const label = g.querySelector('text');
+      expect(label.getAttribute('text-anchor')).toBe('middle');
+      expect(label.getAttribute('x')).toBe(circle.getAttribute('cx'));
+      expect(Number(label.getAttribute('font-size'))).toBe(SIMPLE_FONT);
+      expect(Number(label.getAttribute('y'))).toBeCloseTo(
+        Number(circle.getAttribute('cy')) +
+          SIMPLE_CIRCLE / 2 +
+          SIMPLE_GAP +
+          SIMPLE_FONT,
+        6,
+      );
+    }
+  });
+
+  it('cuts a long name to the width of a Simple box, with an ellipsis', () => {
+    const name = 'substation-gateway-north-07';
+    const list = [{ id: 0, label: name, image: 'linux', status: 'running' }];
+    const doc = parse(drawn(list, [], { mode: 'simple' }).svg);
+    const text = doc.querySelector('g.soh-simple text').textContent;
+    expect(text).toBe(`${name.slice(0, text.length - 1)}…`);
+    // about half an em for each character
+    expect(text.length * (SIMPLE_FONT / 2)).toBeLessThanOrEqual(
+      NODE_BOXES.simple.vm.width,
+    );
+    // a name of the sample, as power-provider, is not cut
+    const short = [
+      { id: 0, label: 'power-provider', image: 'linux', status: 'running' },
+    ];
+    expect(
+      parse(drawn(short, [], { mode: 'simple' }).svg).querySelector(
+        'g.soh-simple text',
+      ).textContent,
+    ).toBe('power-provider');
+  });
+
+  it('fills a circle with the status color, marks failing checks, and draws custom styles', () => {
+    const doc = parse(simple().svg);
+    const circle = (label) =>
+      nodeOf(doc, label).querySelector('circle').attributes;
+    const attr = (label, name) => circle(label).getNamedItem(name)?.value;
+    expect(attr('corp-0', 'fill')).toBe(CARD_ACCENTS.running);
+    expect(attr('historian', 'stroke')).toBe(SOH_ERROR_COLOR);
+    expect(attr('historian', 'stroke-width')).toBe('3');
+    expect(attr('corp-5', 'fill')).toBe('#123456');
+    expect(attr('corp-5', 'stroke')).toBe('#abcdef');
+    expect(attr('corp-5', 'stroke-dasharray')).toBe('6 4');
+    // a running VM shows its status color, not its image; a VLAN its icon
+    expect(nodeOf(doc, 'corp-0').querySelector('use')).toBeNull();
+    expect(nodeOf(doc, 'corp').querySelector('use').getAttribute('href')).toBe(
+      '#soh-icon-vlan',
+    );
+  });
+
+  it('shows the image of each VM of a stopped experiment, each icon embedded once', () => {
+    const { svg, defs } = simple({ running: false });
+    const doc = parse(svg);
+    const linux = nodeOf(doc, 'corp-0');
+    expect(linux.querySelector('circle').getAttribute('fill')).toBe(
+      CARD_BACKGROUND,
+    );
+    expect(linux.querySelector('use').getAttribute('href')).toBe(
+      '#soh-icon-linux',
+    );
+    // the image is 20px wide, as on the page, in the middle of the circle
+    const [, tx, ty, s] = linux
+      .querySelector('use')
+      .getAttribute('transform')
+      .match(/^translate\(([-\d.]+),([-\d.]+)\) scale\(([\d.]+)\)$/)
+      .map(Number);
+    const side =
+      Number(doc.querySelector('[id="soh-icon-linux"]').getAttribute('width')) *
+      s;
+    const circle = linux.querySelector('circle');
+    expect(side).toBeCloseTo(20, 0);
+    expect(tx + side / 2).toBeCloseTo(Number(circle.getAttribute('cx')), 0);
+    expect(ty + side / 2).toBeCloseTo(Number(circle.getAttribute('cy')), 0);
+    // the external VMs keep their status color
+    const external = nodes.find((n) => n.status === 'external');
+    expect(
+      nodeOf(doc, external.label).querySelector('circle').getAttribute('fill'),
+    ).toBe(CARD_ACCENTS.external);
+    for (const url of Object.values(ICONS)) {
+      expect(svg.split(url).length - 1).toBeLessThanOrEqual(1);
+    }
+    expect(defs).toContain('id="soh-icon-linux"');
+  });
+
+  it('holds every Simple box and group box, in less room than the cards', () => {
+    const corp = nodes
+      .filter((n) => /^corp-\d+$/.test(n.label))
+      .map((n) => n.id);
+    const groups = [{ id: 'vlan-corp', label: 'CORP', members: corp }];
+    const { bbox, centers, svg } = simple({ groups });
+    const doc = parse(svg);
+    expect(
+      [...doc.querySelectorAll('text')].map((t) => t.textContent),
+    ).toContain('CORP (202)');
+    for (const n of nodes) {
+      const c = centers.get(n.id);
+      const box =
+        n.image === 'switch' ? NODE_BOXES.simple.vlan : NODE_BOXES.simple.vm;
+      expect(bbox.x).toBeLessThanOrEqual(c.x - box.width / 2);
+      expect(bbox.y).toBeLessThanOrEqual(c.y - box.height / 2);
+      expect(bbox.x + bbox.width).toBeGreaterThanOrEqual(c.x + box.width / 2);
+      expect(bbox.y + bbox.height).toBeGreaterThanOrEqual(c.y + box.height / 2);
+    }
+    // at the same centers, the cards take more room
+    expect(bbox.width).toBeLessThan(drawn(nodes, edges, { groups }).bbox.width);
+  });
+
+  it('draws cards when the mode is Detailed, as without a mode', () => {
+    expect(drawn(nodes, edges, { mode: 'detailed' }).svg).toBe(
+      drawn(nodes, edges).svg,
+    );
+    expect(drawn(nodes, edges).svg).not.toContain('soh-simple');
+  });
+
+  it('escapes any name of a Simple node', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.tuple(
+            fc.string({ maxLength: 30 }),
+            fc.constantFrom('linux', 'switch', 'Router'),
+          ),
+          { minLength: 1, maxLength: 12 },
+        ),
+        (rows) => {
+          const list = rows.map(([label, image], id) => ({
+            id,
+            label,
+            image,
+            status: 'running',
+            tags: {},
+            soh: null,
+          }));
+          const doc = parse(drawn(list, [], { mode: 'simple' }).svg);
+          expect(
+            doc.querySelectorAll('g.soh-simple, g.soh-simple-vlan'),
+          ).toHaveLength(list.length);
+        },
+      ),
+      { numRuns: 50 },
     );
   });
 });

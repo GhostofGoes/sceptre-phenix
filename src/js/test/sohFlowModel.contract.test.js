@@ -8,8 +8,15 @@ import {
   CARD_BACKGROUND,
   CARD_BORDER,
   DOT_SCALE,
+  DOT_SCALES,
   NODE_BOX,
+  NODE_BOXES,
+  SIMPLE_CIRCLE,
+  SIMPLE_FONT,
+  SIMPLE_GAP,
+  SIMPLE_LINE,
   SOH_ERROR_COLOR,
+  VLAN_COLOR,
   cardAccent,
   dotCenters,
   layoutInput,
@@ -26,7 +33,9 @@ import {
   groupNodes,
   modelBounds,
   nodeKind,
+  nodeName,
   osIconKey,
+  simpleLook,
   toFlowEdges,
   toFlowNodes,
 } from '@/utils/soh/flowModel.js';
@@ -490,6 +499,236 @@ describe('card colors and styles', () => {
   });
 });
 
+describe('the Simple display', () => {
+  const MODES = ['simple', 'detailed'];
+  const boxFor = (n, mode) =>
+    String(n.image).toLowerCase() === 'switch'
+      ? NODE_BOXES[mode].vlan
+      : NODE_BOXES[mode].vm;
+
+  it('draws round nodes of the Simple box, each centered on its layout center', () => {
+    fc.assert(
+      fc.property(graphArb, fc.constantFrom(...MODES), (g, mode) => {
+        const flow = toFlowNodes(g.nodes, g.centers, { mode, running: true });
+        for (const [i, n] of flow.entries()) {
+          const vlan = n.data.kind === 'vlan';
+          const types = {
+            simple: vlan ? 'sohSimpleVlan' : 'sohSimpleVm',
+            detailed: vlan ? 'sohVlan' : 'sohVm',
+          };
+          expect(n.type).toBe(types[mode]);
+          expect(n.data.box).toEqual(boxFor(g.nodes[i], mode));
+          // only a Simple node carries the look of its circle
+          expect(n.data.look).toEqual(
+            mode === 'simple' ? simpleLook(g.nodes[i], true) : undefined,
+          );
+        }
+        const back = centersOf(flow);
+        for (const [id, c] of g.centers) {
+          expect(back.get(id).x).toBeCloseTo(c.x, 6);
+          expect(back.get(id).y).toBeCloseTo(c.y, 6);
+        }
+      }),
+      PROPERTY,
+    );
+  });
+
+  it('keeps a Simple box small, with the circle in its middle and room for the name', () => {
+    for (const box of Object.values(NODE_BOXES.simple)) {
+      expect(box.width).toBeLessThan(NODE_BOX.vm.width);
+      expect(box.height).toBeLessThan(NODE_BOX.vm.height);
+      expect(box.width).toBeGreaterThanOrEqual(SIMPLE_CIRCLE);
+      // room for the gap and one line of the name under the circle, and as
+      // much above
+      expect((box.height - SIMPLE_CIRCLE) / 2).toBe(SIMPLE_GAP + SIMPLE_LINE);
+      // a name of 14 characters, at about half an em each, fits the box
+      expect(box.width).toBeGreaterThanOrEqual(14 * (SIMPLE_FONT / 2));
+    }
+    expect(SIMPLE_LINE).toBeGreaterThan(SIMPLE_FONT);
+    // a target of at least 24 by 24 CSS pixels at zoom 1 (WCAG 2.5.8)
+    expect(SIMPLE_CIRCLE).toBeGreaterThanOrEqual(24);
+  });
+
+  it('bounds and boxes the Simple boxes of a mode, so Fit shows them all', () => {
+    fc.assert(
+      fc.property(graphArb, ({ nodes, centers }) => {
+        const all = [{ id: 'g', members: nodes.map((n) => n.id) }];
+        for (const mode of MODES) {
+          const b = modelBounds(centers, nodes, [], mode);
+          const [box] = groupNodes(all, centers, nodes, null, mode);
+          for (const n of nodes) {
+            const c = centers.get(n.id);
+            const { width, height } = boxFor(n, mode);
+            expect(b.x).toBeLessThanOrEqual(c.x - width / 2 + 1e-6);
+            expect(b.y).toBeLessThanOrEqual(c.y - height / 2 + 1e-6);
+            expect(b.x + b.width).toBeGreaterThanOrEqual(
+              c.x + width / 2 - 1e-6,
+            );
+            expect(b.y + b.height).toBeGreaterThanOrEqual(
+              c.y + height / 2 - 1e-6,
+            );
+            expect(box.position.x).toBeLessThanOrEqual(c.x - width / 2);
+            expect(box.position.y).toBeLessThanOrEqual(c.y - height / 2);
+          }
+        }
+        // Simple nodes are narrower than cards and pills; a VLAN is taller
+        // than its pill, for the alias under the circle
+        const simple = modelBounds(centers, nodes, [], 'simple');
+        const cards = modelBounds(centers, nodes, [], 'detailed');
+        expect(simple.width).toBeLessThan(cards.width);
+      }),
+      PROPERTY,
+    );
+  });
+
+  it.each([
+    [
+      'a running VM: its status color, a light edge',
+      { image: 'linux', status: 'running' },
+      true,
+      {
+        fill: CARD_ACCENTS.running,
+        stroke: CARD_BORDER,
+        strokeWidth: 2,
+        dash: 'solid',
+        failing: false,
+        icon: 'linux',
+        showIcon: false,
+      },
+    ],
+    [
+      'a VM not booted: the light gray that shows on the graph',
+      { image: 'Router', status: 'notboot' },
+      true,
+      {
+        fill: CARD_ACCENTS.notboot,
+        stroke: CARD_BORDER,
+        strokeWidth: 2,
+        dash: 'solid',
+        failing: false,
+        icon: 'router',
+        showIcon: false,
+      },
+    ],
+    [
+      'a VM of a stopped experiment: its image, as it has no status color',
+      { image: 'windows', status: 'running' },
+      false,
+      {
+        fill: CARD_BACKGROUND,
+        stroke: CARD_BORDER,
+        strokeWidth: 2,
+        dash: 'solid',
+        failing: false,
+        icon: 'windows',
+        showIcon: true,
+      },
+    ],
+    [
+      'an external VM of a stopped experiment: its status color',
+      { image: 'linux', status: 'external' },
+      false,
+      {
+        fill: CARD_ACCENTS.external,
+        stroke: CARD_BORDER,
+        strokeWidth: 2,
+        dash: 'solid',
+        failing: false,
+        icon: 'linux',
+        showIcon: false,
+      },
+    ],
+    [
+      'a VM with failing checks: an orange edge over its custom edge',
+      {
+        image: 'linux',
+        status: 'running',
+        soh: { errors: true },
+        tags: {
+          __sohStyle:
+            'fill: #123456; stroke: #abcdef; stroke-dasharray: 0 2.094; ',
+        },
+      },
+      true,
+      {
+        fill: '#123456',
+        stroke: SOH_ERROR_COLOR,
+        strokeWidth: 3,
+        dash: 'solid',
+        failing: true,
+        icon: 'linux',
+        showIcon: false,
+      },
+    ],
+    [
+      'a VM with a custom style',
+      {
+        image: 'solaris',
+        status: 'running',
+        tags: {
+          __sohStyle:
+            'fill: #123456; stroke: #abcdef; stroke-dasharray: 3 2.236; ',
+        },
+      },
+      false,
+      {
+        fill: '#123456',
+        stroke: '#abcdef',
+        strokeWidth: 2,
+        dash: 'dashed',
+        failing: false,
+        icon: null,
+        showIcon: false,
+      },
+    ],
+    [
+      'a VLAN: the VLAN icon, with no custom style',
+      {
+        image: 'switch',
+        status: 'ignore',
+        tags: { __sohStyle: 'fill: #123456; ' },
+      },
+      true,
+      {
+        fill: CARD_BACKGROUND,
+        stroke: VLAN_COLOR,
+        strokeWidth: 2,
+        dash: 'solid',
+        failing: false,
+        icon: 'vlan',
+        showIcon: true,
+      },
+    ],
+  ])('draws %s', (_, node, running, look) => {
+    expect(simpleLook(node, running)).toEqual(look);
+  });
+
+  it('names a VM by its label, state and health, as its card does', () => {
+    const { nodes } = sohFixture();
+    const historian = nodes.find((n) => n.label === 'historian');
+    expect(nodeName(historian, true)).toBe(
+      'historian, Running, 1 failing check. Open State of Health details',
+    );
+    expect(nodeName(historian, false)).toBe(
+      'historian, Experiment stopped, 1 failing check. Open State of Health details',
+    );
+  });
+
+  it('gives the layouts the boxes of the mode', () => {
+    const { nodes, edges } = sohFixture();
+    for (const mode of MODES) {
+      const input = layoutInput(nodes, edges, mode);
+      expect(input.boxes).toBe(NODE_BOXES[mode]);
+      for (const [i, n] of input.nodes.entries()) {
+        expect({ width: n.width, height: n.height }).toEqual(
+          boxFor(nodes[i], mode),
+        );
+      }
+    }
+    expect(layoutInput(nodes, edges).boxes).toBe(NODE_BOX);
+  });
+});
+
 describe('export positions', () => {
   it('scales card centers back to the old dot units', () => {
     fc.assert(
@@ -509,10 +748,34 @@ describe('export positions', () => {
             expect(dots.get(id).x * DOT_SCALE).toBeCloseTo(c.x, 6);
             expect(dots.get(id).y * DOT_SCALE).toBeCloseTo(c.y, 6);
           }
+          // Simple centers are on a smaller scale of their own
+          const small = dotCenters(centers, 'simple');
+          for (const [id, c] of centers) {
+            expect(small.get(id).x * DOT_SCALES.simple).toBeCloseTo(c.x, 6);
+            expect(small.get(id).y * DOT_SCALES.simple).toBeCloseTo(c.y, 6);
+          }
         },
       ),
       PROPERTY,
     );
+  });
+
+  it('gives a host block the same width in dot units in both modes', async () => {
+    const { nodes, edges } = sohFixture();
+    const block = async (mode) => {
+      const { positions, groups } = await layered(
+        layoutInput(nodes, edges, mode),
+      );
+      // corp's nine hosts, three to a row, in dot units
+      const corp = groups.find((g) => g.members[0] === 102).members.slice(1);
+      const dots = dotCenters(positions, mode);
+      const xs = corp.map((id) => dots.get(id).x);
+      return Math.max(...xs) - Math.min(...xs);
+    };
+    const [simple, detailed] = [await block('simple'), await block('detailed')];
+    expect(simple).toBeCloseTo(detailed, 6);
+    expect(detailed).toBeCloseTo(2 * 42, 6);
+    expect(DOT_SCALES.simple).toBeLessThan(DOT_SCALES.detailed);
   });
 });
 

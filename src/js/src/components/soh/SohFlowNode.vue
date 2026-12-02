@@ -89,6 +89,7 @@
     cardHealth,
     cardState,
     chipText,
+    nodeName,
     osIconKey,
   } from '@/utils/soh/flowModel.js';
   import { cardAccent } from '@/utils/soh/graph.js';
@@ -136,11 +137,7 @@
     const more = ips.value.length - 2;
     return more > 0 ? `${shown} +${more}` : shown;
   });
-  const nameLabel = computed(
-    () =>
-      `${node.value.label}, ${state.value.label}, ${health.value.spoken}. ` +
-      'Open State of Health details',
-  );
+  const nameLabel = computed(() => nodeName(node.value, props.data.running));
   const classes = computed(() => [
     `is-${String(node.value.status ?? '').toLowerCase()}`,
     {

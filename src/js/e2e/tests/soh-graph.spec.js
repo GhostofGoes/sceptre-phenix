@@ -183,3 +183,54 @@ test('downloads an SVG of the graph with every VM', async ({ page, seed }) => {
   expect(svg).toContain('<g class="soh-vlan">');
   expect(svg).not.toContain('foreignObject');
 });
+
+test('draws Simple round nodes in every layout with no node over another, and downloads them', async ({
+  page,
+  seed,
+}) => {
+  await openGraph(page, seed);
+  await page.locator('.soh-mode-seg [aria-label="Simple"]').click();
+  await expect(page.locator('.soh-simple-node')).toHaveCount(3, {
+    timeout: 20000,
+  });
+  await settled(page);
+  const nodes = () =>
+    page
+      .locator('.soh-simple-node')
+      .evaluateAll((els) =>
+        els.map((el) => el.getBoundingClientRect().toJSON()),
+      );
+  for (const layout of LAYOUTS) {
+    await page.locator(`.soh-layout-seg [aria-label="${layout}"]`).click();
+    await settled(page);
+    const boxes = await nodes();
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [a, b] = [boxes[i], boxes[j]];
+        const apart =
+          a.right <= b.left + 0.5 ||
+          b.right <= a.left + 0.5 ||
+          a.bottom <= b.top + 0.5 ||
+          b.bottom <= a.top + 0.5;
+        expect(apart, `${layout}: nodes ${i} and ${j}`).toBe(true);
+      }
+    }
+  }
+  // the experiment is stopped: each VM's circle shows its image
+  for (const vm of ['host-00', 'host-01']) {
+    await expect(nameButton(page, vm)).toBeVisible();
+    const image = nameButton(page, vm).locator('.soh-simple-node-circle img');
+    await expect(image).toBeVisible();
+    await expect(image).toHaveAttribute('src', /.+/);
+  }
+
+  await page.getByRole('button', { name: 'Download' }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: /SVG/ }).click(),
+  ]);
+  const svg = await fs.readFile(await download.path(), 'utf8');
+  expect(svg.match(/<g class="soh-simple">/g)).toHaveLength(2);
+  expect(svg).toContain('<g class="soh-simple-vlan">');
+  expect(svg).not.toContain('<g class="soh-card">');
+});

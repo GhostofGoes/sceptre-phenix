@@ -410,8 +410,9 @@ async function sohGraph(page) {
 }
 
 // The layout picker above bennu's State of Health graph, on the default
-// layout once it has drawn.
+// layout once it has drawn, in a window wide enough for the whole hint.
 test('soh_layout_picker', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
   await sohGraph(page);
   const picker = page.locator('.soh-layout-select');
   await expect(picker.locator('.soh-layout-hint')).toHaveText(
@@ -439,6 +440,38 @@ test('soh_graph', async ({ page }) => {
     'soh_graph',
     0,
   );
+});
+
+// bennu's State of Health graph on the default layout with the Simple node
+// display: a round node and a name for each VM and VLAN.
+test('soh_graph_simple', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await sohGraph(page);
+  await page.locator('.soh-mode-seg [aria-label="Simple"]').click();
+  await expect(
+    page.locator('.soh-simple-node').filter({ hasText: 'site-1-hmi' }),
+  ).toBeVisible();
+  await sohDrawn(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  // the left edge of soh_graph, the page header's, so the legend shows whole
+  const [header, legend, graph] = await Promise.all(
+    ['.soh-header', '.soh-legend', '.soh-graph-box'].map((s) =>
+      page.locator(s).boundingBox(),
+    ),
+  );
+  const top = Math.min(legend.y, graph.y);
+  const bottom = Math.max(legend.y + legend.height, graph.y + graph.height);
+  await page.screenshot({
+    path: image('soh_graph_simple'),
+    clip: {
+      x: header.x,
+      y: top,
+      width: graph.x + graph.width - header.x,
+      height: bottom - top,
+    },
+    animations: 'disabled',
+    caret: 'hide',
+  });
 });
 
 // bennu's State of Health graph in the Layered layout.

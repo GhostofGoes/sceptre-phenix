@@ -26,7 +26,13 @@ vi.mock('@/utils/pageLoader.js', fetching);
 vi.mock('@/utils/errorNotif.js', modules.errorNotif);
 vi.mock('file-saver', modules.fileSaver);
 
-import { CARD_ACCENTS, CARD_BORDER, DOT_SCALE } from '@/utils/soh/graph.js';
+import {
+  CARD_ACCENTS,
+  CARD_BORDER,
+  DOT_SCALE,
+  DOT_SCALES,
+  NODE_BOXES,
+} from '@/utils/soh/graph.js';
 import { DRAWIO_SCALE } from '@/utils/soh/drawio.js';
 import {
   GROUPS_MAX_NODES,
@@ -59,6 +65,7 @@ const FlowStub = {
     'vlanIds',
     'highlight',
     'label',
+    'mode',
   ],
   emits: ['open', 'moved'],
   methods: {
@@ -1431,5 +1438,278 @@ describe('the status filter kept for each user', () => {
     const page = await open({ nodes, edges });
     expect(pickedFilter(page)).toEqual(['all']);
     expect(await nextLoad()).toEqual(['experiments/demo/soh']);
+  });
+});
+
+describe('the node display kept for each user', () => {
+  const KEY = 'phenix.view.soh-graph.alice';
+
+  // the node display buttons: the label of each, and whether it is chosen
+  const modeButtons = (page) =>
+    page.findAll('.soh-mode-seg .control').map((c) => ({
+      label: c.attributes('aria-label'),
+      chosen: c.find('label').classes('is-selected'),
+    }));
+  const chosenMode = (page) => modeButtons(page).find((b) => b.chosen)?.label;
+
+  async function pickMode(page, label) {
+    await page
+      .find(`.soh-mode-seg [aria-label="${label}"] input`)
+      .setValue(true);
+    await flushPromises();
+  }
+
+  // the page drawn in the layered layout, once its graph has this mode
+  async function drawnIn(mode) {
+    const page = await drawnPage();
+    if (mode === 'simple') {
+      await pickMode(page, 'Simple');
+      await vi.waitFor(() => expect(graph(page).props('mode')).toBe('simple'));
+    }
+    return page;
+  }
+
+  beforeEach(() => {
+    resetMocks({
+      store: { token: 't', features: [], role: null, username: 'alice' },
+    });
+  });
+
+  it('offers Simple and Detailed beside the layouts, Detailed first chosen', async () => {
+    const page = await drawnPage();
+    expect(page.find('#soh-mode-caption').text()).toBe('Nodes');
+    expect(page.find('.soh-mode-seg').attributes('aria-labelledby')).toBe(
+      'soh-mode-caption',
+    );
+    expect(page.find('.soh-mode-seg').attributes('role')).toBe('radiogroup');
+    expect(modeButtons(page)).toEqual([
+      { label: 'Simple', chosen: false },
+      { label: 'Detailed', chosen: true },
+    ]);
+    expect(graph(page).props('mode')).toBe('detailed');
+    // each choice says what it draws
+    expect(
+      page
+        .findAll('.soh-mode-seg .b-tooltip')
+        .map((t) => t.find('.tooltip-content').text()),
+    ).toEqual([
+      'Round nodes with a label',
+      'Cards with state, health, and checks',
+    ]);
+  });
+
+  it('lays the graph out again for the Simple boxes, and back for the cards', async () => {
+    const page = await drawnPage();
+    const cards = graph(page).props('layout');
+    const { nodes, edges } = sohFixture();
+
+    await pickMode(page, 'Simple');
+    await vi.waitFor(() => expect(graph(page).props('mode')).toBe('simple'));
+    expect(chosenMode(page)).toBe('Simple');
+    const small = graph(page).props('layout');
+    expect(small).not.toBe(cards);
+    const { result } = await runLayout(
+      'layered',
+      layoutInput(nodes, edges, 'simple'),
+    );
+    expect(small.positions).toEqual(result.positions);
+    // the legend draws each state as a Simple node does
+    expect(page.find('.soh-legend').classes()).toContain('is-simple');
+
+    await pickMode(page, 'Detailed');
+    await vi.waitFor(() => expect(graph(page).props('mode')).toBe('detailed'));
+    const back = await runLayout('layered', layoutInput(nodes, edges));
+    expect(graph(page).props('layout').positions).toEqual(
+      back.result.positions,
+    );
+    expect(page.find('.soh-legend').classes()).not.toContain('is-simple');
+  });
+
+  it('keeps the Simple layout on a reload with the same nodes', async () => {
+    const page = await drawnIn('simple');
+    const layout = graph(page).props('layout');
+    loaderSpy.options.apply({ started: true, ...sohFixture() });
+    await flushPromises();
+    expect(graph(page).props('layout')).toBe(layout);
+    expect(graph(page).props('mode')).toBe('simple');
+  });
+
+  it('opens with the display the user left, for every experiment', async () => {
+    const first = await drawnPage();
+    await pickMode(first, 'Simple');
+    first.unmount();
+    expect(JSON.parse(localStorage.getItem(KEY)).state).toEqual({
+      nodes: 'simple',
+    });
+
+    const again = await drawnPage();
+    expect(chosenMode(again)).toBe('Simple');
+    expect(graph(again).props('mode')).toBe('simple');
+
+    // Detailed is the default, which the browser does not keep
+    await pickMode(again, 'Detailed');
+    again.unmount();
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('shows another user the cards, and keeps the display of the first', async () => {
+    const first = await drawnPage();
+    await pickMode(first, 'Simple');
+    first.unmount();
+
+    resetMocks({
+      store: { token: 't', features: [], role: null, username: 'bob' },
+    });
+    const other = await drawnPage();
+    expect(chosenMode(other)).toBe('Detailed');
+    expect(graph(other).props('mode')).toBe('detailed');
+    other.unmount();
+    expect(localStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it('ignores a saved display that the page does not have', async () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ version: 1, state: { nodes: 'round' } }),
+    );
+    const page = await drawnPage();
+    expect(chosenMode(page)).toBe('Detailed');
+    expect(graph(page).props('mode')).toBe('detailed');
+  });
+
+  it('previews a custom style as the round node that Simple draws', async () => {
+    axios.get.mockResolvedValue({ data: sohVmDetail({ name: 'corp-5' }) });
+    const page = await drawnIn('simple');
+    await page
+      .findAll('.flow-stub button')
+      .find((b) => b.text() === 'corp-5')
+      .trigger('click');
+    await vi.waitFor(() =>
+      expect(document.querySelector('.soh-style-button')).not.toBeNull(),
+    );
+    await page.find('.soh-style-button').trigger('click');
+    await flushPromises();
+    const modal = page
+      .findAll('.modal-card')
+      .find((m) => m.find('.soh-style-preview').exists());
+    const preview = () => modal.find('.soh-style-preview');
+    expect(preview().classes()).toContain('is-simple');
+    expect(preview().find('.soh-style-preview-circle').exists()).toBe(true);
+    expect(preview().attributes('style')).toContain(
+      '--soh-simple-fill: #123456',
+    );
+    expect(preview().attributes('style')).toContain(
+      '--soh-simple-stroke: #abcdef',
+    );
+    expect(preview().attributes('style')).toContain(
+      '--soh-simple-dash: dashed',
+    );
+    expect(preview().attributes('style')).not.toContain('--soh-accent');
+
+    // without the fill override, the status color fills the circle
+    await modal.findAll('input[type="checkbox"]')[0].setValue(false);
+    expect(preview().attributes('style')).toContain(
+      `--soh-simple-fill: ${CARD_ACCENTS.running}`,
+    );
+  });
+
+  it('holds the toggle until there is a graph', async () => {
+    const page = await open({ nodes: null });
+    expect(
+      page
+        .findAll('.soh-mode-seg .control label')
+        .map((l) => l.classes('is-disabled')),
+    ).toEqual([true, true]);
+  });
+
+  describe('downloads of the Simple display', () => {
+    async function download(page, format) {
+      const item = page
+        .findAll('.soh-download-item')
+        .find((i) => i.find('b').text() == format);
+      await item.trigger('click');
+      await vi.waitFor(() => expect(saver.saveAs).toHaveBeenCalled());
+      return saver.saveAs.mock.calls[0];
+    }
+
+    it('saves an SVG of a circle and a name for each node', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url) => new Response(new Blob([url]))),
+      );
+      const page = await drawnIn('simple');
+      const [blob] = await download(page, 'SVG');
+      expect(notify.error).not.toHaveBeenCalled();
+      const svg = await blob.text();
+      const { nodes } = sohFixture();
+      const vms = nodes.filter((n) => n.image !== 'switch');
+      expect(svg.match(/<g class="soh-simple">/g)).toHaveLength(vms.length);
+      expect(svg.match(/<g class="soh-simple-vlan">/g)).toHaveLength(
+        nodes.length - vms.length,
+      );
+      expect(svg).not.toContain('<g class="soh-card">');
+      expect(svg).toContain('>State of Health: demo<');
+    });
+
+    it('saves a GEXF file with the positions shown, in dot units', async () => {
+      axios.get.mockResolvedValue({ data: { vms: [] } });
+      const page = await drawnIn('simple');
+      const [blob] = await download(page, 'GEXF');
+      const xml = await blob.text();
+      const round = (v) => Math.round(v * 100) / 100;
+      const scale = DOT_SCALES.simple;
+      for (const [id, { x, y }] of graph(page).vm.centers()) {
+        expect(xml).toMatch(
+          new RegExp(
+            `<node id="${id}"(?:(?!</node>)[^])*<viz:position x="${round(x / scale)}" y="${round(-y / scale)}" z="0"/>`,
+          ),
+        );
+      }
+    });
+
+    it('saves a draw.io file with the positions shown, in dot units', async () => {
+      const page = await drawnIn('simple');
+      const [blob] = await download(page, 'draw.io');
+      const doc = new DOMParser().parseFromString(
+        await blob.text(),
+        'application/xml',
+      );
+      const centers = graph(page).vm.centers();
+      const cells = [...doc.querySelectorAll('UserObject')];
+      // the corp hosts are a box and a gap apart, as 42 old dot units
+      const { nodes } = sohFixture();
+      const xOf = (label) => {
+        const geo = cells
+          .find((c) => c.getAttribute('label') === label)
+          .querySelector('mxGeometry');
+        return (
+          Number(geo.getAttribute('x')) + Number(geo.getAttribute('width')) / 2
+        );
+      };
+      const [a, b] = ['corp-0', 'corp-1'].map((l) =>
+        nodes.find((n) => n.label === l),
+      );
+      expect(centers.get(b.id).x - centers.get(a.id).x).toBeCloseTo(
+        NODE_BOXES.simple.vm.width + 24,
+        6,
+      );
+      expect(xOf('corp-1') - xOf('corp-0')).toBeCloseTo(42 * DRAWIO_SCALE, 1);
+    });
+
+    it('saves the same Mermaid flowchart as the cards', async () => {
+      const page = await drawnIn('simple');
+      const [simple] = await download(page, 'Mermaid');
+      saver.saveAs.mockClear();
+      await pickMode(page, 'Detailed');
+      await vi.waitFor(() =>
+        expect(graph(page).props('mode')).toBe('detailed'),
+      );
+      const [cards] = await download(page, 'Mermaid');
+      // the same but for the time of the export
+      const untimed = async (blob) =>
+        (await blob.text()).replace(/Exported [^ ]+\.$/m, 'Exported');
+      expect(await untimed(simple)).toBe(await untimed(cards));
+      expect(await untimed(simple)).toContain('layout: Layered');
+    });
   });
 });

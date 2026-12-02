@@ -1,10 +1,15 @@
 // The State of Health graph as Vue Flow nodes and edges: a card for each VM, a
-// pill for each VLAN, and a box for each VLAN group, placed at the centers a
-// layout gives. Pure: SohFlowGraph.vue draws what these return.
+// pill for each VLAN, or a round node for each in the Simple display, and a
+// box for each VLAN group, placed at the centers a layout gives. Pure:
+// SohFlowGraph.vue draws what these return.
 import {
+  CARD_BACKGROUND,
   CARD_BORDER,
+  DEFAULT_NODE_MODE,
   GROUPS_MAX_NODES,
   NODE_BOX,
+  SOH_ERROR_COLOR,
+  VLAN_COLOR,
   boundsOf,
   cardAccent,
   isVlan,
@@ -15,6 +20,7 @@ import {
 import { healthOf, kindTally, totalTally, vmStateInfo } from './vmHealth.js';
 
 // Below this zoom a card shows only its icon, name, status and failing badge.
+// Simple nodes do not change with the zoom.
 export const COMPACT_ZOOM = 0.55;
 
 // Above this many nodes the graph renders only the nodes in view.
@@ -77,6 +83,38 @@ export function cardStyle(node) {
   };
 }
 
+// How a Simple node is drawn: the circle's fill, its edge color, width and
+// style, whether its checks fail, the icon key, and whether the circle shows
+// the icon. As the old graph: the status color, or the custom fill, fills
+// the circle; with no status color, as while the experiment is stopped, the
+// circle shows the image. An orange edge marks failing checks.
+export function simpleLook(node, running) {
+  const icon = osIconKey(node);
+  if (isVlan(node)) {
+    return {
+      fill: CARD_BACKGROUND,
+      stroke: VLAN_COLOR,
+      strokeWidth: 2,
+      dash: 'solid',
+      failing: false,
+      icon,
+      showIcon: true,
+    };
+  }
+  const custom = parseNodeStyle(node?.tags?.[SOH_STYLE_LABEL_KEY]);
+  const fill = custom.fill ?? cardAccent(node?.status, running);
+  const failing = Boolean(node?.soh?.errors);
+  return {
+    fill: fill ?? CARD_BACKGROUND,
+    stroke: failing ? SOH_ERROR_COLOR : (custom.stroke ?? CARD_BORDER),
+    strokeWidth: failing ? 3 : 2,
+    dash: failing ? 'solid' : (custom.dash ?? 'solid'),
+    failing,
+    icon,
+    showIcon: fill == null,
+  };
+}
+
 // The values the style modal starts from when a VM has no custom style.
 export function cardDefaults(node, running) {
   return {
@@ -86,16 +124,29 @@ export function cardDefaults(node, running) {
   };
 }
 
+const FLOW_TYPES = {
+  detailed: { vm: 'sohVm', vlan: 'sohVlan' },
+  simple: { vm: 'sohSimpleVm', vlan: 'sohSimpleVlan' },
+};
+
 // The Vue Flow nodes of the VMs and VLANs, each box centered on its layout
-// center. vlanIds gives the VLAN ID of each alias in lower case.
+// center, as cards and pills or, in the 'simple' mode, round nodes. vlanIds
+// gives the VLAN ID of each alias in lower case.
 export function toFlowNodes(
   nodes,
   centers,
-  { running = false, highlight = null, vlanIds = null } = {},
+  {
+    running = false,
+    highlight = null,
+    vlanIds = null,
+    mode = DEFAULT_NODE_MODE,
+  } = {},
 ) {
   const middle = middleOf(centers);
+  const simple = mode === 'simple';
+  const types = FLOW_TYPES[simple ? 'simple' : 'detailed'];
   return (nodes ?? []).map((node) => {
-    const box = nodeBox(node);
+    const box = nodeBox(node, mode);
     const kind = nodeKind(node);
     const c = centerOf(centers, node.id, middle);
     const id = String(node.id);
@@ -105,7 +156,7 @@ export function toFlowNodes(
         : null;
     return {
       id,
-      type: kind === 'vlan' ? 'sohVlan' : 'sohVm',
+      type: kind === 'vlan' ? types.vlan : types.vm,
       position: { x: c.x - box.width / 2, y: c.y - box.height / 2 },
       data: {
         node,
@@ -115,6 +166,7 @@ export function toFlowNodes(
         running,
         highlighted: highlight != null && String(highlight) === id,
         vlanId,
+        ...(simple && { look: simpleLook(node, running) }),
       },
       draggable: true,
       selectable: false,
@@ -161,13 +213,13 @@ function groupBox(group, centers, boxes) {
   return boundsOf(corners, (group.padding ?? 0) + GROUP_PADDING);
 }
 
-const boxesOf = (nodes) =>
-  new Map((nodes ?? []).map((n) => [n.id, nodeBox(n)]));
+const boxesByNode = (nodes, mode) =>
+  new Map((nodes ?? []).map((n) => [n.id, nodeBox(n, mode)]));
 
 // The box {group, x0, y0, x1, y1} of each layout group that has a member
-// with a center.
-export function groupBoxes(groups, centers, nodes) {
-  const boxes = boxesOf(nodes);
+// with a center, around the member boxes of the mode drawn.
+export function groupBoxes(groups, centers, nodes, mode = DEFAULT_NODE_MODE) {
+  const boxes = boxesByNode(nodes, mode);
   return (groups ?? []).flatMap((group) => {
     const b = groupBox(group, centers, boxes);
     return b ? [{ group, ...b }] : [];
@@ -176,8 +228,15 @@ export function groupBoxes(groups, centers, nodes) {
 
 // The Vue Flow nodes of the group boxes a layout gives, behind the cards.
 // A group with a label is a VLAN; vlanIds gives its ID by alias.
-export function groupNodes(groups, centers, nodes, vlanIds = null) {
-  return groupBoxes(groups, centers, nodes).map(({ group, x0, y0, x1, y1 }) => {
+export function groupNodes(
+  groups,
+  centers,
+  nodes,
+  vlanIds = null,
+  mode = DEFAULT_NODE_MODE,
+) {
+  const boxes = groupBoxes(groups, centers, nodes, mode);
+  return boxes.map(({ group, x0, y0, x1, y1 }) => {
     const label = group.label ?? null;
     return {
       id: `group-${group.id}`,
@@ -220,10 +279,10 @@ export function centersOf(flowNodes) {
   return centers;
 }
 
-// The box {x, y, width, height} that holds every card, pill and group box,
-// or null when nothing has a center.
-export function modelBounds(centers, nodes, groups) {
-  const boxes = boxesOf(nodes);
+// The box {x, y, width, height} that holds every node box of the mode drawn
+// and every group box, or null when nothing has a center.
+export function modelBounds(centers, nodes, groups, mode = DEFAULT_NODE_MODE) {
+  const boxes = boxesByNode(nodes, mode);
   const corners = [];
   for (const [id, c] of centers) {
     const box = boxes.get(id);
@@ -233,7 +292,7 @@ export function modelBounds(centers, nodes, groups) {
       { x: c.x + box.width / 2, y: c.y + box.height / 2 },
     );
   }
-  for (const b of groupBoxes(groups, centers, nodes)) {
+  for (const b of groupBoxes(groups, centers, nodes, mode)) {
     corners.push({ x: b.x0, y: b.y0 }, { x: b.x1, y: b.y1 });
   }
   const b = boundsOf(corners);
@@ -264,6 +323,15 @@ export function cardHealth(node) {
     icon: 'question-circle',
     spoken: 'no results',
   };
+}
+
+// The accessible name of a VM's card or Simple node: its name, its state and
+// its health, and what it opens.
+export function nodeName(node, running) {
+  return (
+    `${node?.label}, ${cardState(node, running).label}, ` +
+    `${cardHealth(node).spoken}. Open State of Health details`
+  );
 }
 
 // The chip row of a card: its width inside the padding and the thickest

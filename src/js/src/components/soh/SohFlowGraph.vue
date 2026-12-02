@@ -1,13 +1,14 @@
 <!--
   The State of Health graph on Vue Flow: a card for each VM, a pill for each
-  VLAN, the group boxes and the lines, at the centers of a layout. The page
-  gives the nodes and the layout; this component draws them and keeps the
-  positions that the user drags. Fit works from the model, not from measured
-  nodes, so it also works when a big graph renders only the nodes in view.
+  VLAN, or a round node for each in the Simple display, the group boxes and
+  the lines, at the centers of a layout. The page gives the nodes and the
+  layout; this component draws them and keeps the positions that the user
+  drags. Fit works from the model, not from measured nodes, so it also works
+  when a big graph renders only the nodes in view.
 
-  Keyboard: each card's name button is a Tab stop that opens the card. Vue
-  Flow's own keyboard handling is off and its wrappers take no focus, so a
-  card is not a control inside a control.
+  Keyboard: each card's name button, or each Simple node, is a Tab stop that
+  opens the VM's card. Vue Flow's own keyboard handling is off and its
+  wrappers take no focus, so a node is not a control inside a control.
 -->
 <template>
   <div
@@ -41,6 +42,7 @@
 <script setup>
   import {
     computed,
+    defineAsyncComponent,
     markRaw,
     nextTick,
     onBeforeUnmount,
@@ -80,6 +82,8 @@
     highlight: { type: String, default: null },
     // the accessible name of the graph
     label: { type: String, default: '' },
+    // how the nodes are drawn: 'detailed' or 'simple' (NODE_MODES)
+    mode: { type: String, default: 'detailed' },
   });
 
   const emit = defineEmits(['open', 'moved']);
@@ -91,9 +95,15 @@
   // how many animation frames focusNode waits for a card to render
   const FOCUS_FRAMES = 8;
 
+  // the Simple display loads only when it is drawn
+  const SohSimpleNode = markRaw(
+    defineAsyncComponent(() => import('./SohSimpleNode.vue')),
+  );
   const nodeTypes = {
     sohVm: markRaw(SohFlowNode),
     sohVlan: markRaw(SohVlanNode),
+    sohSimpleVm: SohSimpleNode,
+    sohSimpleVlan: SohSimpleNode,
     sohGroup: markRaw(SohGroupNode),
   };
   const edgeTypes = { sohLine: markRaw(SohFlowEdge) };
@@ -131,9 +141,16 @@
       running: props.running,
       highlight: props.highlight,
       vlanIds: props.vlanIds,
+      mode: props.mode,
     };
     flow.setNodes([
-      ...groupNodes(props.layout?.groups, at, props.nodes, props.vlanIds),
+      ...groupNodes(
+        props.layout?.groups,
+        at,
+        props.nodes,
+        props.vlanIds,
+        props.mode,
+      ),
       ...toFlowNodes(props.nodes, at, options),
     ]);
     syncPositions(flow.nodes.value);
@@ -152,7 +169,12 @@
   }
 
   async function fit(animate = false) {
-    const bounds = modelBounds(centers(), props.nodes, props.layout?.groups);
+    const bounds = modelBounds(
+      centers(),
+      props.nodes,
+      props.layout?.groups,
+      props.mode,
+    );
     if (!bounds) return false;
     if (!flow.viewportHelper.value.viewportInitialized) {
       pendingFit = animate;
@@ -172,17 +194,23 @@
     return flow.zoomOut({ duration: reducedMotion() ? 0 : 200 });
   }
 
-  // the name button of the node with this id, while it is rendered
-  const nameButton = (id) =>
-    root.value?.querySelector(
-      `.vue-flow__node[data-id="${CSS.escape(String(id))}"] .soh-flow-node-name`,
-    ) ?? null;
+  // the name button of a card, or the button of a Simple node, with this
+  // id, while it is rendered
+  const nameButton = (id) => {
+    const at = `.vue-flow__node[data-id="${CSS.escape(String(id))}"]`;
+    return (
+      root.value?.querySelector(
+        `${at} .soh-flow-node-name, ${at} .soh-simple-node-button`,
+      ) ?? null
+    );
+  };
 
   const nextFrame = () =>
     new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
   // Centers the view on a node, at zoom 1 or more, and focuses its name
-  // button once it renders. Resolves to the button, or null for a VLAN.
+  // button once it renders (a Simple node can take a moment to load).
+  // Resolves to the button, or null for a VLAN.
   async function focusNode(id) {
     const c = centers().get(Number(id));
     if (!c) return null;
@@ -217,7 +245,7 @@
   }
 
   function onNodeClick({ node }) {
-    if (dragged || node.type !== 'sohVm') return;
+    if (dragged || !['sohVm', 'sohSimpleVm'].includes(node.type)) return;
     emit('open', node.data.node, nameButton(node.id));
   }
 
@@ -241,7 +269,13 @@
       for (const g of groupsOf.value.get(Number(n.id)) ?? []) moved.add(g);
     }
     if (!moved.size) return;
-    const boxes = groupNodes([...moved], centers(), props.nodes, props.vlanIds);
+    const boxes = groupNodes(
+      [...moved],
+      centers(),
+      props.nodes,
+      props.vlanIds,
+      props.mode,
+    );
     for (const box of boxes) {
       flow.updateNode(box.id, { position: box.position, style: box.style });
     }
@@ -269,21 +303,25 @@
   // A new layout draws the nodes at its centers, moves them there when the
   // graph was drawn before, and fits the view. New node data with the same
   // layout (state, results, tags, highlight) keeps every node where it is.
+  // A new mode comes with its own layout, and fits the view even after the
+  // user zoomed: the nodes have another size.
   watch(
     () => [
       props.layout,
+      props.mode,
       props.nodes,
       props.edges,
       props.running,
       props.highlight,
       props.vlanIds,
     ],
-    ([layout], before) => {
+    ([layout, mode], before) => {
       if (!layout) {
         flow.setNodes([]);
         flow.setEdges([]);
         return;
       }
+      if (before && mode !== before[1]) userMoved = false;
       const newLayout = layout !== before?.[0];
       const moves =
         newLayout && Boolean(before?.[0]) && flow.nodes.value.length > 0;
@@ -330,6 +368,18 @@
 
   .soh-flow :deep(.vue-flow__edge.soh-edge--faint) {
     opacity: 0.2;
+  }
+
+  /* a Simple node's tip shows over the nodes drawn after it */
+  .soh-flow :deep(.vue-flow__node-sohSimpleVm:hover),
+  .soh-flow :deep(.vue-flow__node-sohSimpleVm:focus-within) {
+    z-index: 1000 !important;
+  }
+
+  /* the blank room of a Simple box takes no pointer, as the pane under it */
+  .soh-flow :deep(.vue-flow__node-sohSimpleVm),
+  .soh-flow :deep(.vue-flow__node-sohSimpleVlan) {
+    pointer-events: none !important;
   }
 
   .soh-flow.is-relayout :deep(.vue-flow__node) {

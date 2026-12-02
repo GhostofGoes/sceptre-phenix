@@ -2,7 +2,8 @@
 // answers stood in by page.route (fixtures/sohGraph.js): rendering only the
 // cards in view, compact cards, group boxes that follow a drag, positions
 // kept across a reload, the viewport buttons, custom styles, the run's bar,
-// Find a node and axe scans. It writes nothing to the store.
+// Find a node, the Simple node display and axe scans. It writes nothing to
+// the store.
 const {
   animationsDone,
   attachCapture,
@@ -109,6 +110,15 @@ async function find(page, vm) {
     .locator('.soh-find .dropdown-item')
     .filter({ hasText: new RegExp(`^\\s*${vm}\\s*$`) })
     .click();
+}
+
+// Gives a node's name the focus from the keyboard, so that it shows its
+// :focus-visible tip; a focus() after a click does not.
+async function keyboardFocus(page, button) {
+  await button.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
 }
 
 const nameButton = (page, vm) =>
@@ -299,6 +309,258 @@ for (const scheme of ['light', 'dark']) {
       ).toBeVisible();
       await expect(card.getByText('nginx is not running')).toBeVisible();
       await expectNoAxeViolations(page, `SOH VM card, ${scheme}`);
+      expect(fatalOf(issues)).toEqual([]);
+    },
+  );
+}
+
+// Picks a node display with the Nodes toggle, and waits until the graph is
+// drawn again in it.
+async function pickNodes(page, label) {
+  await page.locator(`.soh-mode-seg [aria-label="${label}"]`).click();
+  await expect(
+    page.locator(label === 'Simple' ? '.soh-simple-node' : '.soh-flow-node'),
+  ).not.toHaveCount(0, { timeout: 20000 });
+  await expect(page.locator('.soh-layout-hint')).not.toHaveText(
+    'Computing layout…',
+    { timeout: 20000 },
+  );
+  await expect(page.locator('.soh-flow.is-relayout')).toHaveCount(0);
+  // the page fits the new nodes in a frame after it draws them
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const pane = document.querySelector('.vue-flow__transformationpane');
+        const before = pane?.style.transform;
+        await new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        );
+        return before === pane?.style.transform;
+      }),
+    )
+    .toBe(true);
+}
+
+test('switches to Simple round nodes and back to cards, and fits each', async ({
+  page,
+}) => {
+  const { issues } = await openGraph(page, SMALL);
+  const cards = await transform(page);
+  await expect(
+    page.locator('.soh-mode-seg').getByRole('radio', { name: 'Detailed' }),
+  ).toBeChecked();
+  // a zoom by the user does not stop the fit for the new node size
+  const pane = await page.locator('.vue-flow__pane').boundingBox();
+  await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(() => transform(page)).not.toBe(cards);
+  const zoomed = await transform(page);
+
+  await pickNodes(page, 'Simple');
+  await expect(
+    page.locator('.soh-mode-seg').getByRole('radio', { name: 'Simple' }),
+  ).toBeChecked();
+  await expect(page.locator('.soh-flow-node')).toHaveCount(0);
+  // 40 VMs and 4 VLANs, each a round node, in their VLAN boxes
+  await expect(page.locator('.soh-simple-node')).toHaveCount(44);
+  await expect(page.locator('.vue-flow__node-sohGroup')).toHaveCount(4);
+  await expect(page.locator('.soh-legend.is-simple')).toHaveCount(1);
+  // the smaller graph is fitted again, closer in
+  await expect.poll(() => transform(page)).not.toBe(cards);
+  await expect.poll(() => transform(page)).not.toBe(zoomed);
+  const simpleFit = await transform(page);
+  await barButton(page, 'Fit').click();
+  await expect.poll(() => transform(page)).toBe(simpleFit);
+
+  await pickNodes(page, 'Detailed');
+  await expect(page.locator('.soh-simple-node')).toHaveCount(0);
+  await expect.poll(() => transform(page)).toBe(cards);
+  expect(fatalOf(issues)).toEqual([]);
+});
+
+test('draws a Simple VM with its custom style and its status in a tip', async ({
+  page,
+}) => {
+  await openGraph(page, SMALL);
+  await pickNodes(page, 'Simple');
+  const node = page.locator('.soh-simple-node').filter({ hasText: vmName(3) });
+  const style = await node.locator('.soh-simple-node-circle').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      border: s.borderTopColor,
+      dash: s.borderTopStyle,
+      fill: s.backgroundColor,
+      radius: s.borderTopLeftRadius,
+    };
+  });
+  const rgb = (hex) =>
+    `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  expect(style).toEqual({
+    border: rgb(STYLED.stroke),
+    dash: 'dashed',
+    fill: rgb(STYLED.fill),
+    radius: '50%',
+  });
+  // the tip says the state in text on focus, and Escape hides it
+  const button = nameButton(page, vmName(3));
+  const tip = node.locator('.soh-simple-node-tip');
+  await expect(tip).toBeHidden();
+  await keyboardFocus(page, button);
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText('Running');
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+});
+
+// The screen rect of each element, and the zoom of the view.
+const rectsOf = (page, selector) =>
+  page
+    .locator(selector)
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+const zoomOf = async (page) =>
+  Number(/scale\(([\d.]+)\)/.exec(await transform(page))[1]);
+
+// Drags with the mouse from the middle of an element to a point.
+async function dragTo(page, handle, x, y) {
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.up();
+  // with reduced motion, the drag still ends with 0.01ms transitions
+  await animationsDone(page);
+}
+
+test('moves the group box of a dragged Simple node, sized for round nodes', async ({
+  page,
+}) => {
+  await openGraph(page, SMALL);
+  await pickNodes(page, 'Simple');
+  const node = page
+    .locator('.vue-flow__node-sohSimpleVm')
+    .filter({ hasText: vmName(9) });
+  const holding = (groups, r) =>
+    groups.filter(
+      (g) =>
+        g.left <= r.left + 0.5 &&
+        g.right >= r.right - 0.5 &&
+        g.top <= r.top + 0.5 &&
+        g.bottom >= r.bottom - 0.5,
+    );
+  const before = await rectsOf(page, '.vue-flow__node-sohGroup');
+  const [own] = holding(
+    before,
+    await node.evaluate((el) => el.getBoundingClientRect().toJSON()),
+  );
+  // out of its group box, on the side with room in the pane
+  const pane = await page.locator('.vue-flow__pane').boundingBox();
+  const right = own.right + 60 < pane.x + pane.width - 80;
+  const circle = await node.locator('.soh-simple-node-circle').boundingBox();
+  await dragTo(
+    page,
+    node.locator('.soh-simple-node-circle'),
+    right ? own.right + 60 : own.left - 60,
+    circle.y + circle.height / 2,
+  );
+  expect(await rectsOf(page, '.vue-flow__node-sohGroup')).not.toEqual(before);
+  await expect(page.locator('.soh-vm-card')).toHaveCount(0);
+
+  // the box holds the node with the room of a round node, not of a card
+  const moved = await node.evaluate((el) =>
+    el.getBoundingClientRect().toJSON(),
+  );
+  const holders = holding(
+    await rectsOf(page, '.vue-flow__node-sohGroup'),
+    moved,
+  );
+  expect(holders.length).toBeGreaterThan(0);
+  const margin = Math.min(
+    ...holders.map((g) =>
+      right ? g.right - moved.right : moved.left - g.left,
+    ),
+  );
+  // 16 graph units of group padding; a card-size box would add 56 more
+  const units = margin / (await zoomOf(page));
+  expect(units).toBeGreaterThan(8);
+  expect(units).toBeLessThan(40);
+});
+
+test('drags a Simple VLAN node as a VLAN pill, without moving the view', async ({
+  page,
+}) => {
+  await openGraph(page, SMALL);
+  await pickNodes(page, 'Simple');
+  const vlan = page.locator('.vue-flow__node-sohSimpleVlan').first();
+  const view = await transform(page);
+  const before = await vlan.boundingBox();
+  await dragTo(
+    page,
+    vlan.locator('.soh-simple-node-circle'),
+    before.x + before.width / 2 + 80,
+    before.y + before.height / 2 + 60,
+  );
+  expect(await transform(page)).toBe(view);
+  expect(await vlan.boundingBox()).not.toEqual(before);
+});
+
+test('opens the card of a Simple node with the keyboard, and gives focus back', async ({
+  page,
+}) => {
+  await openGraph(page, SMALL);
+  await pickNodes(page, 'Simple');
+  const button = nameButton(page, vmName(1));
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const card = page.locator('.soh-vm-card');
+  await expect(
+    card.getByRole('heading', { name: vmName(1), exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test('Find a node goes to a Simple node out of view and focuses it', async ({
+  page,
+}) => {
+  await openGraph(page, BIG, 'force');
+  await pickNodes(page, 'Simple');
+  await find(page, vmName(10));
+  await expect(nameButton(page, vmName(10))).toBeFocused();
+  const far = nameButton(page, vmName(391));
+  if ((await far.count()) > 0) await expect(far).not.toBeInViewport();
+  await find(page, vmName(391));
+  await expect(far).toBeFocused();
+  await expect(far).toBeInViewport();
+  await expect(page.locator('.soh-simple-node.is-highlighted')).toContainText(
+    vmName(391),
+  );
+  // Simple nodes render only in view too
+  expect(await page.locator('.soh-simple-node').count()).toBeLessThan(400);
+});
+
+for (const scheme of ['light', 'dark']) {
+  test(
+    `the 40 VM graph of Simple nodes passes axe in the ${scheme} color scheme`,
+    { tag: '@axe' },
+    async ({ page }) => {
+      test.skip(!isChromium(page), 'axe scans run only in Chromium');
+      await page.emulateMedia({ colorScheme: scheme });
+      const { issues } = await openGraph(page, SMALL);
+      await pickNodes(page, 'Simple');
+      await expectNoAxeViolations(page, `SOH graph of Simple nodes, ${scheme}`);
+      // with a tip shown on a focused node
+      await keyboardFocus(page, nameButton(page, vmName(1)));
+      await expect(
+        page
+          .locator('.soh-simple-node')
+          .filter({ hasText: vmName(1) })
+          .locator('.soh-simple-node-tip'),
+      ).toBeVisible();
+      await expectNoAxeViolations(
+        page,
+        `SOH graph of Simple nodes with a tip, ${scheme}`,
+      );
       expect(fatalOf(issues)).toEqual([]);
     },
   );

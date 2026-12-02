@@ -1,17 +1,18 @@
 // Radial tree: a breadth-first spanning tree from the graph center (the most
 // central router), laid out with d3.tree and bent onto rings, so each ring is
 // one hop further from the core. Extra links of multi-homed hosts are drawn
-// as chords. The rings are far enough apart for the cards, and wide enough
+// as chords. The rings are far enough apart for the boxes, and wide enough
 // that neighbors on a ring do not touch.
 import { stratify, tree } from 'd3';
 
-import { NODE_BOX, adjacency, bfs, chooseRoot } from '../graph.js';
+import { NODE_BOX, adjacency, bfs, boxScale, chooseRoot } from '../graph.js';
 
 export const kind = 'static';
 
 // the distance between rings, as a multiple of the tallest box
 const RING_FACTOR = 2.4;
-// the least room between neighbors on a ring, past the widest box
+// the least room between neighbors on a ring, past the widest card; smaller
+// boxes, as Simple nodes, get less (boxScale)
 const RING_GAP = 24;
 
 // The ring distance at which neighbors on every ring are at least `apart`
@@ -87,10 +88,12 @@ export function compute(graph) {
     if (!rings.has(k)) rings.set(k, []);
     rings.get(k).push(angle(d));
   }
+  // the rings are spaced for the boxes of the mode drawn
+  const vm = (graph.boxes ?? NODE_BOX).vm;
   const ring = ringFor(
     rings,
-    RING_FACTOR * NODE_BOX.vm.height,
-    NODE_BOX.vm.width + RING_GAP,
+    RING_FACTOR * vm.height,
+    vm.width + RING_GAP * boxScale(graph),
   );
 
   for (const d of h.descendants()) {

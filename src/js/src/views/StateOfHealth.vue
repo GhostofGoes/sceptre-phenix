@@ -95,8 +95,18 @@
               <p>Preview:</p>
               <div
                 class="soh-style-preview"
+                :class="{ 'is-simple': legendMode === 'simple' }"
                 :style="stylePreview"
                 aria-hidden="true">
+                <span
+                  v-if="legendMode === 'simple'"
+                  class="soh-style-preview-circle">
+                  <img
+                    v-if="stylePreviewIcon"
+                    class="soh-style-preview-icon"
+                    :src="stylePreviewIcon"
+                    alt="" />
+                </span>
                 <span class="soh-style-preview-name">{{ styleModal.vm }}</span>
               </div>
             </div>
@@ -266,7 +276,10 @@
                 {{ sohNote }}
               </p>
             </div>
-            <ul class="soh-legend" aria-label="Legend">
+            <ul
+              class="soh-legend"
+              :class="{ 'is-simple': legendMode === 'simple' }"
+              aria-label="Legend">
               <li>
                 <img :src="vlanIcon" alt="" />
                 <span>VLAN segment</span>
@@ -291,6 +304,9 @@
                   :busy="layoutBusy"
                   :disabled="nodes == null"
                   @update:model-value="pickLayout" />
+                <soh-node-mode-select
+                  v-model="nodeMode"
+                  :disabled="nodes == null" />
                 <span v-if="layoutOffNote" class="soh-layout-note">
                   {{ layoutOffNote }}
                 </span>
@@ -369,6 +385,7 @@
                   :running="running"
                   :vlan-ids="vlanIds"
                   :highlight="highlight"
+                  :mode="drawn.mode"
                   :label="`Topology graph for experiment ${$route.params.id}`"
                   @open="openCard" />
               </div>
@@ -401,8 +418,11 @@
   import SohDownloadMenu from '@/components/soh/SohDownloadMenu.vue';
   import SohFlowGraph from '@/components/soh/SohFlowGraph.vue';
   import SohLayoutSelect from '@/components/soh/SohLayoutSelect.vue';
+  import SohNodeModeSelect from '@/components/soh/SohNodeModeSelect.vue';
   import {
     CARD_ACCENTS,
+    DEFAULT_NODE_MODE,
+    NODE_MODES,
     SOH_STYLE_LABEL_KEY,
     STATUS_LABELS,
     cardAccent,
@@ -413,7 +433,12 @@
     layoutInput,
     parseNodeStyle,
   } from '@/utils/soh/graph.js';
-  import { cardDefaults, cardStyle, osIconKey } from '@/utils/soh/flowModel.js';
+  import {
+    cardDefaults,
+    cardStyle,
+    osIconKey,
+    simpleLook,
+  } from '@/utils/soh/flowModel.js';
   import {
     FALLBACK_LAYOUT,
     clearLayoutPref,
@@ -478,20 +503,28 @@
       SohDownloadMenu,
       SohFlowGraph,
       SohLayoutSelect,
+      SohNodeModeSelect,
       SohVmCard: defineAsyncComponent(
         () => import('@/components/soh/SohVmCard.vue'),
       ),
     },
     setup() {
-      // the status filter is the user's choice for every experiment
+      // the status filter and the node display are the user's choice for
+      // every experiment
       const { prefs } = useViewPrefs(
         'soh-graph',
         usePhenixStore().username,
-        { filter: 'all' },
-        { rules: { filter: ['all', ...Object.keys(STATUS_LABELS)] } },
+        { filter: 'all', nodes: DEFAULT_NODE_MODE },
+        {
+          rules: {
+            filter: ['all', ...Object.keys(STATUS_LABELS)],
+            nodes: NODE_MODES,
+          },
+        },
       );
       return {
         radioButton: toRef(prefs, 'filter'),
+        nodeMode: toRef(prefs, 'nodes'),
         roleAllowed,
         // the page's load state, for the Refresh Network button
         pageStatus,
@@ -680,10 +713,11 @@
           : [];
       },
 
-      // Lays out the graph with the chosen layout. Layouts load on demand
-      // and may take a moment, so a newer call (a reload, another layout)
-      // supersedes one still computing. A load with the same nodes and edges
-      // keeps the layout drawn, and so every node where it is.
+      // Lays out the graph with the chosen layout, for the boxes of the
+      // chosen node display. Layouts load on demand and may take a moment,
+      // so a newer call (a reload, another layout or display) supersedes one
+      // still computing. A load with the same nodes and edges keeps the
+      // layout drawn, and so every node where it is.
       async generateGraph() {
         const gen = (this.graphGen = (this.graphGen ?? 0) + 1);
         if (this.nodes == null) {
@@ -705,14 +739,19 @@
 
         const edges = this.edges ?? [];
         const key = graphKey(this.nodes, edges);
-        if (this.drawn?.key === key && this.drawn.layoutId === id) {
+        const mode = this.nodeMode;
+        if (
+          this.drawn?.key === key &&
+          this.drawn.layoutId === id &&
+          this.drawn.mode === mode
+        ) {
           this.drawn = { ...this.drawn, nodes: this.nodes, edges };
           // an older call still computing no longer clears it
           this.layoutBusy = false;
           return;
         }
 
-        const input = layoutInput(this.nodes, edges);
+        const input = layoutInput(this.nodes, edges, mode);
         this.layoutBusy = true;
         let run;
         try {
@@ -733,6 +772,7 @@
         this.drawn = {
           key,
           layoutId: run.id,
+          mode,
           nodes: this.nodes,
           edges,
           // kept out of deep reactivity: Maps of every node's position
@@ -943,7 +983,8 @@
       },
 
       // Downloads the graph: PNG, JPEG or SVG of the whole graph at 1:1,
-      // drawn from the model, or GEXF, draw.io or Mermaid.
+      // drawn from the model with the nodes as shown, or GEXF, draw.io or
+      // Mermaid.
       async download(format) {
         const drawn = this.drawn;
         const flow = this.$refs.flow;
@@ -989,6 +1030,7 @@
               running: this.running,
               vlanIds: this.vlanIds,
               icons,
+              mode: drawn.mode,
             });
             return composeSvg({
               ...drawing,
@@ -1008,7 +1050,7 @@
                   experiment: exp,
                   nodes,
                   edges,
-                  positions: dotCenters(centers),
+                  positions: dotCenters(centers, drawn.mode),
                   running: this.running,
                   vms: await this.fetchVms(),
                   hosts: this.flows ? this.volume.names : null,
@@ -1026,7 +1068,7 @@
                   experiment: exp,
                   nodes,
                   edges,
-                  positions: dotCenters(centers),
+                  positions: dotCenters(centers, drawn.mode),
                   running: this.running,
                 }),
                 DRAWIO_MIME,
@@ -1189,6 +1231,10 @@
       layout() {
         if (this.loaded) this.generateGraph();
       },
+
+      nodeMode() {
+        if (this.loaded) this.generateGraph();
+      },
     },
 
     data() {
@@ -1212,7 +1258,7 @@
         layoutBusy: false, // a layout is loading or computing
         layoutStale: false, // a layout's file is gone after a server update
         exporting: false,
-        // what the graph draws: {key, layoutId, nodes, edges, layout}
+        // what the graph draws: {key, layoutId, mode, nodes, edges, layout}
         drawn: null,
         // the id of the node Find a node picked
         highlight: null,
@@ -1239,6 +1285,11 @@
 
       vlanCount() {
         return countVlans(this.nodes);
+      },
+
+      // the node display the legend matches: the one drawn, else the chosen
+      legendMode() {
+        return this.drawn?.mode ?? this.nodeMode;
       },
 
       // the accent of each status, stacked beside the graph
@@ -1345,9 +1396,34 @@
         return css;
       },
 
-      // the preview card, drawn with the variables of the graph's cards
+      // the Simple node look of the styled VM with the modal's style
+      stylePreviewLook() {
+        return simpleLook(
+          {
+            ...this.cardNode,
+            tags: { [SOH_STYLE_LABEL_KEY]: this.styleModalCustomStyle },
+          },
+          this.running,
+        );
+      },
+
+      stylePreviewIcon() {
+        const look = this.stylePreviewLook;
+        return look.showIcon ? (NODE_ICONS[look.icon] ?? null) : null;
+      },
+
+      // the preview card or round node, drawn with the variables of the graph
       stylePreview() {
         const node = this.cardNode ?? {};
+        if (this.legendMode === 'simple') {
+          const look = this.stylePreviewLook;
+          return {
+            '--soh-simple-fill': look.fill,
+            '--soh-simple-stroke': look.stroke,
+            '--soh-simple-width': `${look.strokeWidth}px`,
+            '--soh-simple-dash': look.dash,
+          };
+        }
         return {
           '--soh-status-accent':
             cardAccent(node.status, this.running) ?? 'transparent',
@@ -1534,6 +1610,20 @@
     border: 2px solid #ff9900;
   }
 
+  /* a Simple node: the circle filled with the status color, a light edge */
+  .soh-legend.is-simple .soh-legend-swatch {
+    width: 16px;
+    height: 16px;
+    border: 2px solid #b5b5b5;
+    border-radius: 50%;
+    background: var(--swatch);
+  }
+
+  .soh-legend.is-simple .soh-legend-swatch.is-failing {
+    border: 3px solid #ff9900;
+    background: transparent;
+  }
+
   .soh-graph-box {
     grid-area: graph;
     border: 2px solid whitesmoke;
@@ -1554,15 +1644,22 @@
     text-align: center;
   }
 
-  /* layout picker, search, zoom, fit and download, above the graph */
+  /* layout picker, search, zoom, fit and download, above the graph: one row
+     at 1600 px, where the layout hint gives up room first (36rem holds the
+     caption, the buttons and a short part of the hint) */
   .soh-graph-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1rem;
+    gap: 0.5rem 0.75rem;
     padding: 0.45rem 0.6rem;
     background: #484848;
     border-bottom: 1px solid #6e6e6e;
+  }
+
+  .soh-graph-bar > .soh-layout-select {
+    flex: 1 1 36rem;
+    max-width: max-content;
   }
 
   /* why the chosen layout is not the one drawn */
@@ -1574,6 +1671,7 @@
   .soh-graph-bar-end {
     margin-left: auto;
     display: flex;
+    flex: none;
     align-items: center;
     gap: 0.4rem;
   }
@@ -1584,7 +1682,7 @@
   }
 
   .soh-find {
-    width: 14rem;
+    width: 10.5rem;
   }
 
   /* the style modal's preview: a card as the graph draws it */
@@ -1617,6 +1715,49 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* in the Simple display: a round node as SohSimpleNode.vue draws it */
+  .soh-style-preview.is-simple {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 120px;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    font-weight: 400;
+    text-align: center;
+  }
+
+  .soh-style-preview.is-simple::before {
+    content: none;
+  }
+
+  .soh-style-preview-circle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 32px;
+    height: 32px;
+    border: var(--soh-simple-width) var(--soh-simple-dash)
+      var(--soh-simple-stroke);
+    border-radius: 50%;
+    background: var(--soh-simple-fill);
+  }
+
+  .soh-style-preview-icon {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+  }
+
+  .soh-style-preview.is-simple .soh-style-preview-name {
+    max-width: 120px;
   }
 
   .single-tab :deep(.tabs) {

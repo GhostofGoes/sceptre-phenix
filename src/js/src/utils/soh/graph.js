@@ -129,40 +129,94 @@ export const NODE_BOX = Object.freeze({
   vlan: Object.freeze({ width: 160, height: 44 }),
 });
 
-export const nodeBox = (node) => (isVlan(node) ? NODE_BOX.vlan : NODE_BOX.vm);
+// How the graph draws its nodes: 'detailed' cards and pills, or 'simple'
+// round nodes with the name under them.
+export const NODE_MODES = Object.freeze(['simple', 'detailed']);
+export const DEFAULT_NODE_MODE = 'detailed';
 
-// Grid cell of a host packed under its VLAN: a card and the gap around it.
-const CELL_W = NODE_BOX.vm.width + 24;
-const CELL_H = NODE_BOX.vm.height + 20;
+// A Simple node in graph units: the diameter of its circle, the gap under the
+// circle, and the font size and line height of the name under the gap. The
+// name is large next to the layout spacing, so it is readable at the zoom
+// that fits a graph of a few tens of nodes.
+export const SIMPLE_CIRCLE = 32;
+export const SIMPLE_GAP = 2;
+export const SIMPLE_FONT = 18;
+export const SIMPLE_LINE = 22;
+
+// The box of a Simple node: as wide as the longest name it shows, with its
+// circle in the middle, the name under it and the same room above, so the
+// center of the box is the center of the circle.
+const SIMPLE_BOX = Object.freeze({
+  width: 128,
+  height: SIMPLE_CIRCLE + 2 * (SIMPLE_GAP + SIMPLE_LINE),
+});
+
+// The box of each node in each mode.
+export const NODE_BOXES = Object.freeze({
+  detailed: NODE_BOX,
+  simple: Object.freeze({ vm: SIMPLE_BOX, vlan: SIMPLE_BOX }),
+});
+
+// The boxes of a mode; an unknown mode gets the cards.
+const boxesOf = (mode) =>
+  Object.hasOwn(NODE_BOXES, mode) ? NODE_BOXES[mode] : NODE_BOX;
+
+export const nodeBox = (node, mode = DEFAULT_NODE_MODE) =>
+  isVlan(node) ? boxesOf(mode).vlan : boxesOf(mode).vm;
+
+// How large a layout input's VM boxes are next to the cards: 1 for cards,
+// less for Simple nodes. The layouts scale their spacing by it.
+export const boxScale = (graph) =>
+  (graph?.boxes ?? NODE_BOX).vm.width / NODE_BOX.vm.width;
+
 // The VLAN pill's center sits PILL_Y under the block's top, and the first row
 // of cards starts BLOCK_GAP under the pill (placeBlock adds CARD_DROP).
 const PILL_Y = 4;
 const BLOCK_GAP = 16;
 const CARD_DROP = 6;
-const BLOCK_HEAD =
-  PILL_Y +
-  NODE_BOX.vlan.height / 2 +
-  BLOCK_GAP +
-  NODE_BOX.vm.height / 2 -
-  CARD_DROP;
 
-// How many graph units of a card graph are one unit of the old dot graph, so
-// the GEXF and draw.io exports keep their proportions.
-export const DOT_SCALE = CELL_W / 42;
+// The grid of a host block for these boxes: a cell is a VM box and the gap
+// around it, and head is the room above the first row's centers.
+function blockCell(boxes) {
+  return {
+    w: boxes.vm.width + 24,
+    h: boxes.vm.height + 20,
+    head:
+      PILL_Y +
+      boxes.vlan.height / 2 +
+      BLOCK_GAP +
+      boxes.vm.height / 2 -
+      CARD_DROP,
+  };
+}
 
-// The centers in the old dot units: each center divided by DOT_SCALE.
-export function dotCenters(centers) {
-  return new Map(
-    [...centers].map(([id, p]) => [
-      id,
-      { x: p.x / DOT_SCALE, y: p.y / DOT_SCALE },
+// How many graph units of each mode are one unit of the old dot graph, so
+// the GEXF and draw.io exports keep the x spacing of a host block in both modes.
+const OLD_CELL = 42;
+export const DOT_SCALES = Object.freeze(
+  Object.fromEntries(
+    Object.entries(NODE_BOXES).map(([mode, boxes]) => [
+      mode,
+      blockCell(boxes).w / OLD_CELL,
     ]),
+  ),
+);
+export const DOT_SCALE = DOT_SCALES.detailed;
+
+// The centers in the old dot units: each center divided by the dot scale of
+// the mode the graph is drawn in.
+export function dotCenters(centers, mode = DEFAULT_NODE_MODE) {
+  const scale = Object.hasOwn(DOT_SCALES, mode) ? DOT_SCALES[mode] : DOT_SCALE;
+  return new Map(
+    [...centers].map(([id, p]) => [id, { x: p.x / scale, y: p.y / scale }]),
   );
 }
 
-// The hosts attached only to one VLAN, packed as a grid block under it.
-// Returns Map(vlanId -> {leaves, cols, w, h}).
+// The hosts attached only to one VLAN, packed as a grid block under it, for
+// the boxes of the layout input. Returns Map(vlanId -> {leaves, cols, w, h,
+// cell}).
 export function leafBlocks(graph, adj) {
+  const cell = blockCell(graph.boxes ?? NODE_BOX);
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const blocks = new Map();
   for (const n of graph.nodes) {
@@ -179,8 +233,9 @@ export function leafBlocks(graph, adj) {
     blocks.set(n.id, {
       leaves,
       cols,
-      w: cols * CELL_W,
-      h: BLOCK_HEAD + rows * CELL_H,
+      w: cols * cell.w,
+      h: cell.head + rows * cell.h,
+      cell,
     });
   }
   return blocks;
@@ -189,12 +244,13 @@ export function leafBlocks(graph, adj) {
 // Positions of a block's VLAN node and hosts, given the block's center x
 // and top y. The VLAN node sits centered above the grid.
 export function placeBlock(positions, vlanId, block, cx, top) {
+  const cell = block.cell ?? blockCell(NODE_BOX);
   positions.set(vlanId, { x: cx, y: top + PILL_Y });
-  const x0 = cx - ((block.cols - 1) * CELL_W) / 2;
+  const x0 = cx - ((block.cols - 1) * cell.w) / 2;
   block.leaves.forEach((v, i) =>
     positions.set(v, {
-      x: x0 + (i % block.cols) * CELL_W,
-      y: top + BLOCK_HEAD + CARD_DROP + Math.floor(i / block.cols) * CELL_H,
+      x: x0 + (i % block.cols) * cell.w,
+      y: top + cell.head + CARD_DROP + Math.floor(i / block.cols) * cell.h,
     }),
   );
 }
@@ -236,20 +292,22 @@ export function boundsOf(points, pad = 0) {
   return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
 }
 
-// Plain {nodes, edges} copy of the graph that the layouts work on, with the
-// size of each node's box.
-export function layoutInput(nodes, edges) {
+// Plain {nodes, edges, boxes} copy of the graph that the layouts work on,
+// with the size of each node's box in the mode drawn, and the boxes of that
+// mode.
+export function layoutInput(nodes, edges, mode = DEFAULT_NODE_MODE) {
   const ids = new Set(nodes.map((n) => n.id));
   return {
     nodes: nodes.map((n) => ({
       id: n.id,
       label: n.label,
       image: n.image,
-      ...nodeBox(n),
+      ...nodeBox(n, mode),
     })),
     edges: edges
       .filter((e) => ids.has(e.source) && ids.has(e.target))
       .map((e) => ({ id: e.id, source: e.source, target: e.target })),
+    boxes: boxesOf(mode),
   };
 }
 

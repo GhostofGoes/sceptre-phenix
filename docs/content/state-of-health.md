@@ -170,16 +170,37 @@ the [VLANs](vlans.md) page.
 When you zoom out below 55%, the cards show only the icon, the name, the
 state and the health. The heading of a VLAN box is then not a link.
 
-To open the [VM details](#vm-details) of a VM, click its card. You can also
-press Tab until the name of the VM has the focus, then press Enter.
+Use the `Nodes` toggle above the graph to select how the graph draws the
+nodes:
 
-Drag a card to move it. The box of its VLAN changes size to hold it.
+* `Detailed` (the default): a card for each VM and a pill for each VLAN, as
+  described above.
+* `Simple`: a small round node for each VM, with its name under it. The
+  circle has the status color, or the custom fill of the VM. While the
+  experiment is stopped, the circle shows the icon of the operating system,
+  router or firewall instead. An orange edge shows that the VM has health issues. Each VLAN is a round
+  node with the VLAN icon and the VLAN name. Hover over a VM, or move the
+  focus to it, to see its state and health. Use `Simple` for a large graph.
+
+The page remembers the node display that you select, for all experiments.
+When you change it, the page computes the layout again and fits the graph in
+view.
+
+![State of Health topology graph of bennu in the VLANs layout with the Simple node display: a round node in the status color for each VM, with its name under it, and a round node with the VLAN icon for each VLAN, in a box for each VLAN.](images/soh_graph_simple.png){: width=800 .center}
+
+To open the [VM details](#vm-details) of a VM, click its card or its round
+node. You can also press Tab until the name of the VM has the focus, then
+press Enter.
+
+Drag a card or a round node to move it. The box of its VLAN changes size to
+hold it.
 
 Use these controls above the graph:
 
 * `Find a node`: type the name of a VM or a VLAN, then select it. The graph
-  moves to the node. For a VM, it puts a yellow ring around the card and moves
-  the focus to its name. Press Escape in the box to remove the ring.
+  moves to the node. For a VM, it puts a yellow ring around the card or the
+  round node and moves the focus to it. Press Escape in the box to remove the
+  ring.
 * The plus and minus buttons zoom in and out. The mouse wheel also zooms.
 
 ## Graph Layouts
@@ -202,7 +223,8 @@ The `Download` menu saves the graph as drawn. It saves a PNG, a JPEG, an SVG,
 a GEXF 1.3 file for [Gephi](https://gephi.org/) and Gephi Lite, a
 [draw.io](https://www.drawio.com/) file, or a
 [Mermaid](https://mermaid.js.org/) flowchart. The PNG, JPEG and SVG show the
-whole graph with its cards at full size, at any zoom of the page. They include
+whole graph with its cards, or its round nodes in the `Simple` display, at
+full size, at any zoom of the page. They include
 a title and the legend. The GEXF file holds each VM and VLAN node with its
 status and SoH check results, an edge for each interface and, when
 [network volume](#network-volume) data is available, the traffic flows as
