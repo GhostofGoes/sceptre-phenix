@@ -525,6 +525,7 @@ func createFromWorkflow(
 		experiment.CreateWithDeployMode(spec.ExperimentDeployMode()),
 		experiment.CreateWithDefaultBridge(spec.DefaultBridgeName()),
 		experiment.CreateWithGREMesh(spec.UseGREMesh),
+		experiment.CreateWithScriptPrepend(spec.ScriptPrepend),
 		experiment.CreateWithBaseDirInside(experiment.BaseDirRoot()),
 		experiment.CreateWithIncludes(read),
 	}
@@ -620,6 +621,7 @@ func updateFromWorkflow(
 	exp.Spec.SetDeployMode(string(spec.ExperimentDeployMode()))
 	_ = exp.Spec.SetVLANRange(spec.VLANMin(), spec.VLANMax(), true)
 	exp.Spec.SetUseGREMesh(spec.UseGREMesh)
+	exp.Spec.SetScriptPrepend(spec.ScriptPrepend)
 
 	if err := exp.WriteToStore(false); err != nil {
 		err := weberror.NewWebError(err, "unable to write updated experiment %s", expName)

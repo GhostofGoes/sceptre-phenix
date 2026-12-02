@@ -566,6 +566,10 @@ func Create(ctx context.Context, opts ...CreateOption) error {
 		"topology":       topo,
 	}
 
+	if len(o.scriptPrepend) > 0 {
+		specMap["scriptPrepend"] = o.scriptPrepend
+	}
+
 	if len(o.disabledApps) > 0 {
 		plog.Info(plog.TypePhenixApp, fmt.Sprintf("Got disabled applications: %v", o.disabledApps))
 	}

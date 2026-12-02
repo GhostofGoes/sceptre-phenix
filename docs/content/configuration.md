@@ -730,7 +730,8 @@ The `spec` of an experiment holds these fields:
   Each entry is one command on one line of at most 4096 bytes, with no `$`
   and no control characters. minimega replaces a word that starts with `file:`, `http:`,
   `https:`, or `tar:` with a local file, so phēnix refuses such a word. No
-  CLI flag or web UI field sets it: edit the experiment configuration.
+  CLI flag or web UI field sets it: edit the experiment configuration, or set
+  it in a [workflow config](workflow.md#workflow-config).
 - `experimentName`: the name of the experiment, which phēnix sets.
 
 For example, to run `cc auto-update true` before minimega launches the VMs:
