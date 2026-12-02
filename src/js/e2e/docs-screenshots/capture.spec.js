@@ -353,25 +353,67 @@ test('soh_overview', async ({ page }) => {
   );
 });
 
-test('soh_overview_detail', async ({ page }) => {
+// Opens the expanded row of bennu, the first one since rows sort worst first.
+async function sohDetail(page) {
   await page.clock.setFixedTime(sohNow);
   await open(page, '/soh');
-  // rows sort worst first, so the first expandable row is bennu's
   await page
     .getByRole('button', { name: /^Problems of / })
     .first()
     .click();
   const detail = page.locator('tr.detail').first();
   await expect(detail).toContainText('problems in bennu');
+  return detail;
+}
+
+test('soh_overview_detail', async ({ page }) => {
+  const detail = await sohDetail(page);
   await shoot(detail, 'soh_overview_detail');
 });
+
+// The All VMs tab of bennu's row, which lists every VM of the topology.
+test('soh_overview_vms', async ({ page }) => {
+  const detail = await sohDetail(page);
+  await detail.getByRole('tab', { name: /^All VMs/ }).click();
+  await expect(
+    detail.getByRole('button', { name: 'Open State of Health of web' }),
+  ).toBeVisible();
+  await page.evaluate(() => document.activeElement?.blur());
+  await shoot(detail, 'soh_overview_vms');
+});
+
+// the name button of a VM's card on the State of Health graph
+const sohNode = (page, vm) =>
+  page.getByRole('button', {
+    name: new RegExp(`^${vm}, .*Open State of Health details$`),
+  });
+
+// Waits until no layout of the State of Health graph computes or moves cards.
+async function sohDrawn(page) {
+  await expect(page.locator('.soh-layout-hint')).not.toHaveText(
+    'Computing layout…',
+  );
+  await expect(page.locator('.soh-flow.is-relayout')).toHaveCount(0);
+  await settled(page);
+}
+
+// Opens bennu's State of Health graph once its default layout is drawn. With
+// reduced motion, the page fits the graph at once.
+async function sohGraph(page) {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, '/soh/bennu');
+  await expect(
+    page.locator('.soh-layout-select').getByRole('radio', { name: /^VLAN/ }),
+  ).toBeChecked();
+  await expect(sohNode(page, 'site-1-hmi')).toBeVisible();
+  await sohDrawn(page);
+}
 
 // The layout picker above bennu's State of Health graph, on the default
 // layout once it has drawn.
 test('soh_layout_picker', async ({ page }) => {
-  await open(page, '/soh/bennu');
+  await sohGraph(page);
   const picker = page.locator('.soh-layout-select');
-  await expect(picker.getByRole('radio', { name: /^VLAN/ })).toBeChecked();
   await expect(picker.locator('.soh-layout-hint')).toHaveText(
     'Hosts boxed by VLAN (cola.js, default)',
   );
@@ -379,20 +421,17 @@ test('soh_layout_picker', async ({ page }) => {
   await shootRegion(page, [picker], 'soh_layout_picker');
 });
 
-// bennu's State of Health graph on the default layout, with the counts, the
-// filters, the buttons, the legend and the layout picker.
+// bennu's State of Health graph on the default layout, with the Back to
+// State of Health button, the counts, the filters, the buttons, the legend,
+// the layout picker and the cards.
 test('soh_graph', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await open(page, '/soh/bennu');
-  const picker = page.locator('.soh-layout-select');
-  await expect(picker.getByRole('radio', { name: /^VLAN/ })).toBeChecked();
-  const graph = page.locator('#graph');
-  await expect(graph.locator('svg')).toBeVisible();
-  await expect(graph.getByText('site-1-hmi')).toBeVisible();
+  await sohGraph(page);
   await page.evaluate(() => document.activeElement?.blur());
   await shootRegion(
     page,
     [
+      page.locator('.soh-header'),
       page.locator('.soh-actions'),
       page.locator('.soh-legend'),
       page.locator('.soh-graph-box'),
@@ -402,11 +441,37 @@ test('soh_graph', async ({ page }) => {
   );
 });
 
+// bennu's State of Health graph in the Layered layout.
+test('soh_layout_layered', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await sohGraph(page);
+  await page.locator('.soh-layout-seg [aria-label="Layered"]').click();
+  await expect(page.locator('.soh-layout-hint')).toHaveText(
+    'Top-down tiers (dagre)',
+  );
+  await sohDrawn(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await shoot(page.locator('.soh-graph-box'), 'soh_layout_layered');
+});
+
+// The State of Health details of site-1-hmi, opened from its card: a failing
+// process, its notes, its configured checks and its results.
+test('soh_vm_card', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1400 });
+  await sohGraph(page);
+  await sohNode(page, 'site-1-hmi').click();
+  const card = page.locator('.modal-card.soh-vm-card');
+  await expect(card.locator('.soh-vm-kind-processes')).toContainText(
+    'example-hmi.exe',
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await settled(page);
+  await shoot(card, 'soh_vm_card');
+});
+
 // The Download menu of bennu's State of Health graph, open.
 test('soh_download_menu', async ({ page }) => {
-  await open(page, '/soh/bennu');
-  const graph = page.locator('#graph');
-  await expect(graph.getByText('site-1-hmi')).toBeVisible();
+  await sohGraph(page);
   const download = page.locator('.soh-download');
   const trigger = download.getByRole('button', { name: 'Download' });
   await trigger.click();
@@ -1573,6 +1638,20 @@ test.describe('running experiment', () => {
     await page.evaluate(() => document.activeElement?.blur());
     await settled(page);
     await shoot(snapshots, 'vm_snapshots_section');
+  });
+
+  // The State of Health section of the details card: bennu's scenario has
+  // the soh app, so the card shows the checks and results of site-1-hmi.
+  test('vm_card_soh', async ({ page }) => {
+    const card = await vmCard(page);
+    const soh = card.locator('.vm-soh');
+    await expect(soh.locator('.soh-vm-kind-processes')).toContainText(
+      'example-hmi.exe',
+    );
+    await soh.scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.activeElement?.blur());
+    await settled(page);
+    await shoot(soh, 'vm_card_soh');
   });
 
   // Backing image grayed out in the Actions column for an Experiment User,
