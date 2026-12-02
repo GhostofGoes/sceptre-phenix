@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { createApp } from 'vue';
 import { babelParse, parse } from 'vue/compiler-sfc';
 import { flushPromises } from '@vue/test-utils';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { installBuefy } from '@/utils/buefy.js';
 
@@ -85,6 +85,31 @@ test('names the modal close button Close', async () => {
   });
   const close = modal.findAll('button.modal-close');
   expect(close.map((b) => b.attributes('aria-label'))).toEqual(['Close']);
+});
+
+// Main bug: clicks on the State of Health layout buttons left each tooltip
+// open after the pointer had left.
+test('keeps a delayed tooltip closed once the pointer leaves after a click', async () => {
+  vi.useFakeTimers();
+  try {
+    const wrapper = await mountComponent({
+      template:
+        '<b-tooltip label="Tip" :delay="300"><button>b</button></b-tooltip>',
+    });
+    const trigger = wrapper.find('.tooltip-trigger');
+    const content = wrapper.find('.tooltip-content');
+    const shown = () => content.element.style.display !== 'none';
+    await trigger.trigger('mouseenter');
+    await wrapper.find('button').trigger('focus');
+    await trigger.trigger('mouseleave');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown()).toBe(false);
+    await trigger.trigger('mouseenter');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown()).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('gives a confirm dialog the alertdialog role, as a modal', async () => {
