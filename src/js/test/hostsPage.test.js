@@ -132,7 +132,7 @@ describe('the table', () => {
       'RAM Commit',
       'Disk Used phenix / minimega base',
       'Network Rx / Tx MB/s',
-      'Net Interfaces',
+      'Interfaces',
       'VMs',
       'Uptime',
     ]);
@@ -140,14 +140,14 @@ describe('the table', () => {
     expect(textOf(cells.RAM)).toBe('1.0 GiB / 8.0 GiB');
     expect(cells.RAM.find('.tag').classes()).toContain('is-success');
     expect(textOf(cells.Network)).toBe('2.5 / 1.5');
-    expect(textOf(cells['Net Interfaces'])).toBe('3');
+    expect(textOf(cells.Interfaces)).toBe('3');
     expect(textOf(cells['RAM Commit'])).toBe('2.0 GiB (25%)');
     expect(cells.Bandwidth).toBeUndefined();
   });
 
-  it('explains Net Interfaces in its heading, also to screen readers', async () => {
+  it('explains Interfaces in its heading, also to screen readers', async () => {
     const wrapper = await page([host('h1')]);
-    const th = header(wrapper, 'Net Interfaces');
+    const th = header(wrapper, 'Interfaces');
     expect(textOf(th.find('.is-sr-only'))).toBe(
       '(Network interfaces of the VMs on this host)',
     );
@@ -631,6 +631,192 @@ describe('the VM list while rows are open', () => {
     wrapper.unmount();
     vi.advanceTimersByTime(3 * pollMs);
     await flushPromises();
+    expect(vmRequests()).toHaveLength(1);
+  });
+});
+
+describe('Expand all and Collapse all', () => {
+  const pollMs = RESOURCES.vmtiles.pollMs;
+  const hosts = () => [
+    host('h1', { vms: 1 }),
+    host('h2', { vms: 1, memused: 7900, memtotal: 8192 }),
+    host('h3', { vms: 0 }),
+  ];
+  const vms = () => [vm('h1', 'e', 'a'), vm('h2', 'e', 'b')];
+  const allButton = (wrapper) =>
+    wrapper
+      .findAll('.hosts-toolbar button')
+      .find((b) => ['Expand all', 'Collapse all'].includes(textOf(b))) ??
+    wrapper.find('.no-such-button');
+  const expanded = (wrapper, name) =>
+    toggle(wrapper, name).attributes('aria-expanded');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+
+  async function clickAll(wrapper) {
+    await allButton(wrapper).trigger('click');
+    await flushPromises();
+  }
+
+  it('opens every row that can open, with one VM list request', async () => {
+    const wrapper = await page(hosts(), vms());
+    const button = allButton(wrapper);
+    expect(textOf(button)).toBe('Expand all');
+    expect(button.attributes('aria-label')).toBe('Expand all VM lists');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    button.element.focus();
+    await clickAll(wrapper);
+    expect(expanded(wrapper, 'h1')).toBe('true');
+    expect(expanded(wrapper, 'h2')).toBe('true');
+    expect(toggle(wrapper, 'h3').exists()).toBe(false);
+    expect(detail(wrapper)).toHaveLength(2);
+    expect(vmRequests()).toHaveLength(1);
+    expect(document.activeElement).toBe(button.element);
+  });
+
+  it('opens the closed rows when only some are open', async () => {
+    const wrapper = await page(hosts(), vms());
+    await open(wrapper, 'h1');
+    expect(textOf(allButton(wrapper))).toBe('Expand all');
+    await clickAll(wrapper);
+    expect(expanded(wrapper, 'h2')).toBe('true');
+    expect(detail(wrapper)).toHaveLength(2);
+    expect(vmRequests()).toHaveLength(1);
+  });
+
+  it('reads Collapse all once every row is open, and closes them and the poll', async () => {
+    const wrapper = await page(hosts(), vms());
+    const timers = vi.getTimerCount();
+    await clickAll(wrapper);
+    const button = allButton(wrapper);
+    expect(textOf(button)).toBe('Collapse all');
+    expect(button.attributes('aria-label')).toBe('Collapse all VM lists');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    vi.advanceTimersByTime(pollMs);
+    await flushPromises();
+    expect(vmRequests()).toHaveLength(2);
+
+    button.element.focus();
+    await clickAll(wrapper);
+    expect(expanded(wrapper, 'h1')).toBe('false');
+    expect(expanded(wrapper, 'h2')).toBe('false');
+    expect(detail(wrapper)).toHaveLength(0);
+    expect(textOf(allButton(wrapper))).toBe('Expand all');
+    expect(document.activeElement).toBe(button.element);
+    expect(vi.getTimerCount()).toBe(timers);
+    vi.advanceTimersByTime(3 * pollMs);
+    await flushPromises();
+    expect(vmRequests()).toHaveLength(2);
+  });
+
+  it('closes with Collapse all also the open rows that a search hides', async () => {
+    const wrapper = await page(hosts(), vms());
+    const timers = vi.getTimerCount();
+    await open(wrapper, 'h1');
+    await searchFor(wrapper, 'h2');
+    await clickAll(wrapper);
+    expect(textOf(allButton(wrapper))).toBe('Collapse all');
+    await clickAll(wrapper);
+    await byLabel(wrapper, 'Clear host search').trigger('click');
+    await nextTick();
+    expect(expanded(wrapper, 'h1')).toBe('false');
+    expect(expanded(wrapper, 'h2')).toBe('false');
+    expect(detail(wrapper)).toHaveLength(0);
+    const sent = vmRequests().length;
+    vi.advanceTimersByTime(3 * pollMs);
+    await flushPromises();
+    expect(vi.getTimerCount()).toBe(timers);
+    expect(vmRequests()).toHaveLength(sent);
+  });
+
+  it.each([
+    [
+      'a search',
+      (wrapper) => searchFor(wrapper, 'h1'),
+      'Clear host search',
+      'h1',
+      'h2',
+    ],
+    [
+      'the Problems filter',
+      (wrapper) => problemsButton(wrapper).trigger('click'),
+      'Clear the host search and the problems filter',
+      'h2',
+      'h1',
+    ],
+  ])(
+    'opens only the rows that %s shows',
+    async (_, filter, clear, shown, hidden) => {
+      const wrapper = await page(hosts(), vms());
+      await filter(wrapper);
+      await clickAll(wrapper);
+      expect(textOf(allButton(wrapper))).toBe('Collapse all');
+      expect(detail(wrapper)).toHaveLength(1);
+      await byLabel(wrapper, clear).trigger('click');
+      await nextTick();
+      expect(expanded(wrapper, shown)).toBe('true');
+      expect(expanded(wrapper, hidden)).toBe('false');
+      expect(textOf(allButton(wrapper))).toBe('Expand all');
+    },
+  );
+
+  it.each([
+    ['no host has VMs', [host('h1'), host('h2')]],
+    ['the search shows no host with VMs', hosts(), 'h3'],
+    ['the search shows no host', hosts(), 'nothing'],
+  ])('is disabled when %s', async (_, list, search) => {
+    const wrapper = await page(list, vms());
+    if (search) await searchFor(wrapper, search);
+    const button = allButton(wrapper);
+    expect(button.attributes('disabled')).toBeDefined();
+    expect(button.attributes('title')).toBe(
+      'No host in the table has VMs to list',
+    );
+    await button.trigger('click');
+    await flushPromises();
+    expect(vmRequests()).toEqual([]);
+  });
+
+  it('has no title while it can open rows', async () => {
+    const wrapper = await page(hosts(), vms());
+    expect(allButton(wrapper).attributes('disabled')).toBeUndefined();
+    expect(allButton(wrapper).attributes('title')).toBeUndefined();
+  });
+
+  it.each([
+    ['with', allowAll, true],
+    ['without', denyOnly(['vms', 'list']), false],
+  ])(
+    'shows only to a role %s the vms list permission',
+    async (_, role, shown) => {
+      rbac.allowed = role;
+      const wrapper = await page(hosts(), vms());
+      expect(allButton(wrapper).exists()).toBe(shown);
+    },
+  );
+
+  it('opens the rows on the other pages of the table', async () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      host(`h${String(i + 1).padStart(2, '0')}`, { vms: 1 }),
+    );
+    const wrapper = await page(
+      many,
+      many.map((h) => vm(h.name, 'e', `vm-${h.name}`)),
+    );
+    await wrapper.find('.switch input').setValue(true);
+    await nextTick();
+    expect(names(wrapper)).toHaveLength(10);
+    await clickAll(wrapper);
+    expect(detail(wrapper)).toHaveLength(10);
+    await byLabel(wrapper, 'Next page').trigger('click');
+    await nextTick();
+    expect(names(wrapper)).toEqual(['h11', 'h12']);
+    expect(expanded(wrapper, 'h11')).toBe('true');
+    expect(expanded(wrapper, 'h12')).toBe('true');
+    expect(textOf(detail(wrapper)[1])).toContain('vm-h12');
     expect(vmRequests()).toHaveLength(1);
   });
 });
