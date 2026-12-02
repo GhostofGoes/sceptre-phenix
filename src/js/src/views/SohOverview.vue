@@ -44,8 +44,9 @@
       v-model:current-page="table.currentPage"
       :pagination-simple="table.isPaginationSimple"
       :pagination-size="table.paginationSize"
-      default-sort="verdict"
-      scrollable>
+      :default-sort="[table.sortColumn, table.sortOrder]"
+      scrollable
+      @sort="saveSort">
       <template #empty>
         <section class="section">
           <div class="content has-text-white has-text-centered">
@@ -459,7 +460,7 @@
 </template>
 
 <script>
-  import { defineAsyncComponent } from 'vue';
+  import { defineAsyncComponent, toRefs } from 'vue';
 
   import * as experimentsApi from '@/api/experiments.js';
   import ExperimentProgress from '@/components/ExperimentProgress.vue';
@@ -506,7 +507,9 @@
     verdictLabel,
     vmSegments,
   } from '@/utils/sohOverview.js';
+  import { usePhenixStore } from '@/store.js';
   import { useTable } from '@/utils/useTable.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
   import {
     addWsHandler,
     onWsReconnect,
@@ -568,14 +571,26 @@
     },
 
     setup() {
-      return { ...useTable(), listedProgress, pluralWord, roleAllowed };
+      const user = usePhenixStore().username;
+      const { prefs } = useViewPrefs('soh', user, { searchName: '' });
+      return {
+        ...useTable({
+          name: 'soh',
+          user,
+          sort: 'verdict',
+          sortFields: ['name', 'status', 'verdict', 'checks', 'last_run'],
+        }),
+        ...toRefs(prefs),
+        listedProgress,
+        pluralWord,
+        roleAllowed,
+      };
     },
 
     data() {
       return {
         experiments: [],
         loaded: false,
-        searchName: '',
         opened: [],
         showAll: {},
         // the VM list of each open row of a running experiment, by name

@@ -3,6 +3,7 @@
 import { flushPromises } from '@vue/test-utils';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
 const { axios, capturing, loaderSpy, modules, notify, rbac, resetMocks, ws } =
   await vi.hoisted(() => import('./helpers/mocks.js'));
@@ -43,7 +44,9 @@ import {
   wsMsg,
 } from './helpers/fixtures.js';
 import {
+  byLabel,
   mountComponent,
+  tableHeader,
   tableRows,
   textOf,
   tooltipButtons,
@@ -1928,4 +1931,55 @@ describe('the bar of a soh run', () => {
   function serveLists() {
     axios.get.mockResolvedValue({ data: { vms: [sohVmRow()] } });
   }
+});
+
+describe('the view state kept for each user', () => {
+  const user = (username) =>
+    resetMocks({ store: { role: { name: 'Global Admin' }, username } });
+  const experiments = () => [
+    summary({ name: 'beta-1' }),
+    summary({ name: 'alpha' }),
+    summary({ name: 'beta-2' }),
+  ];
+  const search = (wrapper) =>
+    wrapper.find('input[placeholder="Find an Experiment"]');
+
+  beforeEach(() => user('alice'));
+
+  // searches and sorts by name, last first, then leaves
+  async function leaveFiltered() {
+    const first = await page(experiments());
+    await search(first).setValue('beta');
+    await tableHeader(first, 'Experiment').trigger('click');
+    await tableHeader(first, 'Experiment').trigger('click');
+    await nextTick();
+    expect(names(first)).toEqual(['beta-2', 'beta-1']);
+    first.unmount();
+  }
+
+  it('opens with the search and the sort the user left', async () => {
+    await leaveFiltered();
+    const again = await page(experiments());
+    expect(search(again).element.value).toBe('beta');
+    expect(names(again)).toEqual(['beta-2', 'beta-1']);
+
+    // cleared, the next visit finds every experiment again, by name, last first
+    await byLabel(again, 'Clear search').trigger('click');
+    again.unmount();
+    const cleared = await page(experiments());
+    expect(search(cleared).element.value).toBe('');
+    expect(names(cleared)).toEqual(['beta-2', 'beta-1', 'alpha']);
+  });
+
+  it('shows another user the defaults, and keeps the state of the first', async () => {
+    await leaveFiltered();
+    user('bob');
+    const other = await page(experiments());
+    expect(search(other).element.value).toBe('');
+    expect(names(other)).toEqual(['alpha', 'beta-1', 'beta-2']);
+    other.unmount();
+
+    user('alice');
+    expect(names(await page(experiments()))).toEqual(['beta-2', 'beta-1']);
+  });
 });

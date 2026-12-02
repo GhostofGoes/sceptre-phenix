@@ -390,7 +390,7 @@
   </div>
 </template>
 <script>
-  import { defineAsyncComponent, markRaw } from 'vue';
+  import { defineAsyncComponent, markRaw, toRef } from 'vue';
   import { LONG_TOAST_DURATION } from '@/utils/toast.js';
   import { BColorpicker } from 'buefy';
   import FileSaver from 'file-saver';
@@ -441,6 +441,8 @@
   import * as vmsApi from '@/api/vms.js';
   import { showError, useErrorNotification } from '@/utils/errorNotif';
   import { createPageLoader, pageStatus } from '@/utils/pageLoader.js';
+  import { usePhenixStore } from '@/store.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
   import { addWsHandler, removeWsHandler } from '@/utils/websocket';
   import { docsPage } from '@/utils/docs.js';
   import { plural, pluralWord } from '@/utils/plural.js';
@@ -481,7 +483,15 @@
       ),
     },
     setup() {
+      // the status filter is the user's choice for every experiment
+      const { prefs } = useViewPrefs(
+        'soh-graph',
+        usePhenixStore().username,
+        { filter: 'all' },
+        { rules: { filter: ['all', ...Object.keys(STATUS_LABELS)] } },
+      );
       return {
+        radioButton: toRef(prefs, 'filter'),
         roleAllowed,
         // the page's load state, for the Refresh Network button
         pageStatus,
@@ -505,7 +515,7 @@
 
     async created() {
       addWsHandler(this.handleWs);
-      this.statusFilter = '';
+      this.statusFilter = this.radioButton === 'all' ? '' : this.radioButton;
       // not cached: the graph is laid out again on a load with new nodes
       this.loader = createPageLoader({
         fetch: async (signal) => {
@@ -1196,7 +1206,6 @@
         nodes: [],
         edges: [],
         volume: [],
-        radioButton: 'all',
         loaded: false, // false until the first load arrives
         layout: readLayoutPref(), // the chosen layout, kept across visits
         layoutPicked: hasLayoutPref(), // the user picked the layout
