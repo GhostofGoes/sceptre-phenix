@@ -2791,4 +2791,9 @@
   :deep(.b-tabs .tab-content) {
     padding: 1rem 0 0 0;
   }
+
+  /* the gap that Bulma puts between a tab's icon and its label */
+  .captures-count {
+    margin-left: 0.5em;
+  }
 </style>
