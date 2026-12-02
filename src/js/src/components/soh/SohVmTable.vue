@@ -191,6 +191,17 @@ The name of each VM opens its State of Health card. -->
     margin-bottom: 0.5rem;
   }
 
+  /* the caption names the table for screen readers; the open row above says
+     whose VMs these are */
+  .soh-vm-table :deep(caption) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .soh-vm-table-error {
     margin-bottom: 0.5rem !important;
     padding: 0.5rem 0.75rem;
