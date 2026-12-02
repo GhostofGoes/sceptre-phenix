@@ -18,6 +18,7 @@ import {
   msText,
   runningCount,
   runningVmCount,
+  settleLimited,
   shortReason,
   snaplenProblem,
   statusText,
@@ -26,6 +27,7 @@ import {
   vmCaptureRows,
   vmCaptureStateText,
   vmCaptureStateType,
+  vmStopRequests,
 } from '@/components/experiment/experimentCaptures.js';
 
 const OLD = 'requires minimega 3.4.0 or later; the head node runs 3.3.0';
@@ -818,5 +820,101 @@ describe('the VM and VLAN capture rows', () => {
       ]),
     ).toBe(2);
     expect(runningVmCount(undefined)).toBe(0);
+  });
+});
+
+describe('the requests of a Stop all of the VM and VLAN captures', () => {
+  const r = (vm, iface) => ({ vm, iface });
+
+  it.each([
+    [
+      'one interface of a VM',
+      [r('web', 1)],
+      [],
+      [{ vm: 'web', iface: 1, count: 1 }],
+    ],
+    [
+      'every listed interface of a VM, in one request',
+      [r('web', 0), r('web', 1)],
+      [],
+      [{ vm: 'web', count: 2 }],
+    ],
+    [
+      'each interface of a VM that has a listed capture left out',
+      [r('web', 0), r('web', 1)],
+      [r('web', 2)],
+      [
+        { vm: 'web', iface: 0, count: 1 },
+        { vm: 'web', iface: 1, count: 1 },
+      ],
+    ],
+    [
+      'one request for two rows on the same interface',
+      [r('db', 0), r('db', 0)],
+      [],
+      [{ vm: 'db', iface: 0, count: 2 }],
+    ],
+  ])('stops %s', (_, targets, others, want) => {
+    expect(vmStopRequests(targets, [...targets, ...others])).toEqual(want);
+  });
+
+  it('sends one request for each VM at most, and each target in one of them', () => {
+    const rowArb = fc.record({
+      vm: fc.constantFrom('a', 'b', 'c'),
+      iface: fc.integer({ min: 0, max: 3 }),
+    });
+    fc.assert(
+      fc.property(
+        fc.array(rowArb, { maxLength: 10 }),
+        fc.array(rowArb, { maxLength: 6 }),
+        (targets, others) => {
+          const running = [...targets, ...others];
+          const requests = vmStopRequests(targets, running);
+          expect(requests.reduce((n, q) => n + q.count, 0)).toBe(
+            targets.length,
+          );
+          for (const q of requests) {
+            if (q.iface !== undefined) continue;
+            // a whole-VM stop: no other request for that VM, and no listed
+            // capture of the VM outside the targets
+            expect(requests.filter((o) => o.vm === q.vm)).toHaveLength(1);
+            const listed = running.filter((x) => x.vm === q.vm);
+            const aimed = new Set(
+              targets.filter((x) => x.vm === q.vm).map((x) => x.iface),
+            );
+            expect(listed.every((x) => aimed.has(x.iface))).toBe(true);
+          }
+          const keys = requests.map((q) => `${q.vm}:${q.iface}`);
+          expect(new Set(keys).size).toBe(keys.length);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+});
+
+describe('settleLimited', () => {
+  it('runs at most the limit at a time and keeps the order of the results', async () => {
+    let running = 0;
+    let most = 0;
+    const send = async (n) => {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((done) => setTimeout(done, n % 3));
+      running--;
+      if (n % 4 === 0) throw new Error(`no ${n}`);
+      return n * 2;
+    };
+    const items = Array.from({ length: 10 }, (_, i) => i);
+    const results = await settleLimited(items, 4, send);
+    expect(most).toBe(4);
+    expect(results).toEqual(
+      items.map((n) =>
+        n % 4 === 0
+          ? { status: 'rejected', reason: new Error(`no ${n}`) }
+          : { status: 'fulfilled', value: n * 2 },
+      ),
+    );
+    expect(await settleLimited([], 4, send)).toEqual([]);
   });
 });

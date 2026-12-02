@@ -328,6 +328,56 @@ export function vmCaptureRows(running, completed, vms = []) {
   ].filter((r) => !seen.has(r.key) && seen.add(r.key));
 }
 
+// The requests that stop the VM interface capture rows `targets`, as
+// { vm, iface, count }: one for each VM, with no `iface` (every capture of
+// the VM) when the targets have more than one of its interfaces and every
+// interface that the `running` rows list for it; else one for each interface.
+// `count` is the number of rows that the request stops.
+export function vmStopRequests(targets, running = targets) {
+  const listed = new Map();
+  for (const row of running ?? []) {
+    listed.set(row.vm, (listed.get(row.vm) ?? new Set()).add(row.iface));
+  }
+  const byVm = new Map();
+  for (const row of targets ?? []) {
+    const ifaces = byVm.get(row.vm) ?? new Map();
+    ifaces.set(row.iface, (ifaces.get(row.iface) ?? 0) + 1);
+    byVm.set(row.vm, ifaces);
+  }
+  return [...byVm].flatMap(([vm, ifaces]) => {
+    const all = listed.get(vm) ?? new Set();
+    const whole =
+      ifaces.size > 1 &&
+      all.size === ifaces.size &&
+      [...all].every((i) => ifaces.has(i));
+    if (whole) {
+      const count = [...ifaces.values()].reduce((sum, n) => sum + n, 0);
+      return [{ vm, count }];
+    }
+    return [...ifaces].map(([iface, count]) => ({ vm, iface, count }));
+  });
+}
+
+// Calls send on each item, at most `limit` at a time, and resolves to the
+// results that Promise.allSettled gives, in the order of items.
+export async function settleLimited(items, limit, send) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = { status: 'fulfilled', value: await send(items[i]) };
+      } catch (reason) {
+        results[i] = { status: 'rejected', reason };
+      }
+    }
+  };
+  const workers = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: workers }, worker));
+  return results;
+}
+
 // The state of a VM interface capture row, as text: Running or Completed,
 // or Failed or Full for one that minimega stopped writing.
 export function vmCaptureStateText(row) {

@@ -62,7 +62,23 @@
       Could not read the captures: {{ error }}
     </p>
 
-    <h2 class="captures-heading">Experiment captures</h2>
+    <div class="captures-table-head">
+      <h2 class="captures-heading">Experiment captures</h2>
+      <b-button
+        v-if="canStop"
+        class="captures-stop-all"
+        type="is-danger"
+        size="is-small"
+        icon-left="stop"
+        aria-label="Stop all experiment captures"
+        :title="expStopAllReason || 'Stop all experiment captures'"
+        :aria-disabled="expStopAllReason ? 'true' : undefined"
+        :aria-busy="stoppingAll.experiment ? 'true' : undefined"
+        :loading="stoppingAll.experiment"
+        @click="stopAll('experiment')">
+        Stop all
+      </b-button>
+    </div>
     <b-table
       class="experiment-captures-table"
       :data="captures"
@@ -104,6 +120,18 @@
         </span>
         <span v-else>{{ captureScope(props.row) }}</span>
       </b-table-column>
+      <b-table-column field="file" label="File" v-slot="props">
+        <button
+          v-if="fileDownloads(props.row)"
+          type="button"
+          class="plain-button link-button capture-file"
+          :aria-label="`Download ${props.row.file}`"
+          :title="fileTitle(props.row)"
+          @click="download(props.row)">
+          {{ props.row.file }}
+        </button>
+        <template v-else>{{ props.row.file }}</template>
+      </b-table-column>
       <b-table-column field="start" label="Started" v-slot="props">
         <time-with-age :time="props.row.start" />
       </b-table-column>
@@ -136,6 +164,7 @@
             size="is-small"
             icon-left="stop"
             :loading="!!stopping[props.row.id]"
+            :disabled="stoppingAll.experiment"
             @click="stop(props.row)">
             Stop
           </b-button>
@@ -215,7 +244,23 @@
       </template>
     </b-table>
 
-    <h2 class="captures-heading">VM and VLAN captures</h2>
+    <div class="captures-table-head">
+      <h2 class="captures-heading">VM and VLAN captures</h2>
+      <b-button
+        v-if="vmStopAllShown"
+        class="vm-captures-stop-all"
+        type="is-danger"
+        size="is-small"
+        icon-left="stop"
+        aria-label="Stop all VM and VLAN captures"
+        :title="vmStopAllReason || 'Stop all VM and VLAN captures'"
+        :aria-disabled="vmStopAllReason ? 'true' : undefined"
+        :aria-busy="stoppingAll.vm ? 'true' : undefined"
+        :loading="stoppingAll.vm"
+        @click="stopAll('vm')">
+        Stop all
+      </b-button>
+    </div>
     <p class="vm-captures-intro">
       Each row is one VM interface capture, started on the interface, on a VLAN,
       or in a subnet. A completed capture stays in the list until the experiment
@@ -254,7 +299,16 @@
         </span>
       </b-table-column>
       <b-table-column field="file" label="File" v-slot="props">
-        {{ props.row.file }}
+        <button
+          v-if="vmFileDownloads(props.row)"
+          type="button"
+          class="plain-button link-button vm-capture-file"
+          :aria-label="`Download ${props.row.file}`"
+          :title="fileTitle(props.row)"
+          @click="downloadFile(props.row.key, props.row)">
+          {{ props.row.file }}
+        </button>
+        <template v-else>{{ props.row.file }}</template>
       </b-table-column>
       <b-table-column
         field="size"
@@ -294,6 +348,7 @@
             icon-left="stop"
             :aria-label="`Stop the capture on interface ${props.row.iface} of ${props.row.vm}`"
             :loading="!!stopping[props.row.key]"
+            :disabled="stoppingAll.vm"
             @click="stopVm(props.row)">
             Stop
           </b-button>
@@ -322,7 +377,7 @@
   import * as experimentsApi from '@/api/experiments.js';
   import { usePhenixStore } from '@/store.js';
   import { bytesText } from '@/utils/bytes.js';
-  import { useErrorNotification } from '@/utils/errorNotif.js';
+  import { showError, useErrorNotification } from '@/utils/errorNotif.js';
   import { escapeHTML } from '@/utils/escapeHTML.js';
   import {
     downloadsAsBlob,
@@ -331,6 +386,8 @@
   } from '@/utils/experimentFiles.js';
   import { inForeground } from '@/utils/foreground.js';
   import { RESOURCES, startPoll } from '@/utils/freshness.js';
+  import { confirmOperation, errorLine } from '@/utils/operations.js';
+  import { plural } from '@/utils/plural.js';
   import { roleAllowed } from '@/utils/rbac.js';
   import * as vmsApi from '@/api/vms.js';
   import {
@@ -349,14 +406,31 @@
     statusType,
     unsupportedNotice,
     budgetBanner,
+    settleLimited,
     vmCaptureRows,
     vmCaptureStateText,
     vmCaptureStateType,
+    vmStopRequests,
   } from './experimentCaptures.js';
   import { CAPTURE_ICON } from './vmActions.js';
 
   // how long a download the browser takes over keeps its button spinning
   const LINK_DOWNLOAD_SPIN_MS = 1500;
+
+  // the stop requests that a Stop all button sends at once
+  const STOP_ALL_AT_ONCE = 4;
+
+  // what each table's Stop all button stops, in its confirm and its notices
+  const STOP_ALL = {
+    experiment: {
+      title: 'Stop All Experiment Captures',
+      noun: 'experiment capture',
+    },
+    vm: {
+      title: 'Stop All VM and VLAN Captures',
+      noun: 'VM interface capture',
+    },
+  };
 
   // a capture's file as the experiment files API takes it; the size is
   // unknown (NaN) where minimega gives 0, so a large file is not a blob
@@ -419,7 +493,14 @@
       };
     },
     data() {
-      return { opened: [], stopping: {}, downloading: {}, deleting: {} };
+      return {
+        opened: [],
+        stopping: {},
+        downloading: {},
+        deleting: {},
+        // whether each table's Stop all runs
+        stoppingAll: { experiment: false, vm: false },
+      };
     },
     created() {
       if (this.active) this.startPolling();
@@ -482,6 +563,53 @@
       vmEmptyText() {
         if (!this.loaded) return 'Loading captures…';
         return 'This experiment has no running or completed VM or VLAN captures';
+      },
+      // the running experiment captures that Stop all stops: not one that
+      // its own Stop already stops
+      expStopTargets() {
+        if (!this.canStop) return [];
+        return this.captures.filter(
+          (c) => isRunning(c) && !this.stopping[c.id],
+        );
+      },
+      // why the experiment captures' Stop all is greyed out, or ''
+      expStopAllReason() {
+        if (this.stoppingAll.experiment) return 'The captures are stopping.';
+        if (this.expStopTargets.length) return '';
+        if (this.captures.some(isRunning)) {
+          return 'The running captures are stopping.';
+        }
+        return 'No experiment capture runs.';
+      },
+      vmRunningRows() {
+        return this.vmRows.filter((r) => r.running);
+      },
+      // the running VM interface captures that the role can stop, and that
+      // their own Stop does not already stop
+      vmStopTargets() {
+        return this.vmRunningRows.filter(
+          (r) => this.canStopVm(r.vm) && !this.stopping[r.key],
+        );
+      },
+      // whether the role can stop the captures of any VM of the experiment
+      vmStopAllShown() {
+        const names = [
+          ...this.vms.map((v) => v.name),
+          ...this.vmRows.map((r) => r.vm),
+        ];
+        return names.some((name) => this.canStopVm(name));
+      },
+      // why the VM and VLAN captures' Stop all is greyed out, or ''
+      vmStopAllReason() {
+        if (this.stoppingAll.vm) return 'The captures are stopping.';
+        if (this.vmStopTargets.length) return '';
+        if (this.vmRunningRows.some((r) => this.canStopVm(r.vm))) {
+          return 'The running captures are stopping.';
+        }
+        if (this.vmRunningRows.length) {
+          return 'You do not have permission to stop the running VM and VLAN captures.';
+        }
+        return 'No VM or VLAN capture runs.';
       },
     },
     methods: {
@@ -546,10 +674,99 @@
         );
       },
 
+      // whether an experiment capture's file name downloads it, as its
+      // Download action does; a running capture's file downloads too
+      fileDownloads(capture) {
+        return !!capture.file && capture.state !== 'failed' && this.canDownload;
+      },
+
+      vmFileDownloads(row) {
+        return !!row.file && this.canDownload;
+      },
+
+      fileTitle(row) {
+        return isRunning(row)
+          ? `Download ${row.file}, with the packets captured up to now`
+          : `Download ${row.file}`;
+      },
+
+      // Stops each running capture of a table that the role can stop, after
+      // it asks: at most STOP_ALL_AT_ONCE requests at a time, one for each
+      // experiment capture, and one for each VM, or VM interface, of the
+      // VM and VLAN captures. Then one toast counts the captures stopped and
+      // one notice the captures that failed, and the list loads again.
+      async stopAll(table) {
+        if (this.stoppingAll[table]) return;
+        const experiment = table === 'experiment';
+        const targets = experiment ? this.expStopTargets : this.vmStopTargets;
+        if (!targets.length || this.askingStopAll) return;
+        const { title, noun } = STOP_ALL[table];
+        this.askingStopAll = true;
+        const confirmed = await confirmOperation(this.$buefy, {
+          title,
+          message: escapeHTML(
+            `This will stop ${plural(targets.length, noun)} of the ` +
+              `${this.experiment} experiment. The files stay in the ` +
+              'Files tab.',
+          ),
+          confirmText: 'Stop',
+          type: 'is-danger',
+        });
+        this.askingStopAll = false;
+        if (!confirmed || this.left || this.stoppingAll[table]) return;
+        // the list can reload while the dialog is open
+        const fresh = experiment ? this.expStopTargets : this.vmStopTargets;
+        if (!fresh.length) return;
+
+        this.stoppingAll = { ...this.stoppingAll, [table]: true };
+        let requests;
+        let send;
+        if (experiment) {
+          requests = fresh.map((c) => ({ id: c.id, count: 1 }));
+          for (const { id } of requests) this.$emit('stopping', id);
+          send = ({ id }) =>
+            experimentsApi.stopExperimentCapture(this.experiment, id);
+        } else {
+          requests = vmStopRequests(fresh, this.vmRunningRows);
+          send = ({ vm, iface }) =>
+            iface === undefined
+              ? vmsApi.deleteVmCaptures(this.experiment, vm)
+              : vmsApi.deleteVmCapture(this.experiment, vm, iface);
+        }
+        const results = await settleLimited(requests, STOP_ALL_AT_ONCE, send);
+        if (this.left) return;
+        this.stoppingAll = { ...this.stoppingAll, [table]: false };
+
+        let stopped = 0;
+        let failed = 0;
+        let firstError = null;
+        results.forEach((result, i) => {
+          if (result.status === 'fulfilled') {
+            stopped += requests[i].count;
+            return;
+          }
+          failed += requests[i].count;
+          firstError ??= result.reason;
+        });
+        if (stopped) {
+          this.$buefy.toast.open({
+            message: `Stopped ${plural(stopped, noun)}.`,
+            type: 'is-success',
+          });
+        }
+        if (failed) {
+          showError(
+            `Could not stop ${failed} of ${plural(stopped + failed, noun)}`,
+            errorLine(firstError),
+          );
+        }
+        this.$emit('reload');
+      },
+
       // stops the capture on one VM interface, as the VM's network menu does;
       // the page's toast for the stop's websocket event tells of it
       async stopVm(row) {
-        if (this.stopping[row.key]) return;
+        if (this.stopping[row.key] || this.stoppingAll.vm) return;
         this.setFlag('stopping', row.key, true);
         try {
           await vmsApi.deleteVmCapture(this.experiment, row.vm, row.iface);
@@ -568,7 +785,7 @@
 
       // stops a capture at once: a capture stop asks nothing
       async stop(capture) {
-        if (this.stopping[capture.id]) return;
+        if (this.stopping[capture.id] || this.stoppingAll.experiment) return;
         this.setFlag('stopping', capture.id, true);
         this.$emit('stopping', capture.id);
         try {
@@ -677,8 +894,17 @@
     margin: 0 !important;
   }
 
-  .captures-heading {
+  .captures-table-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
     margin: 1.25rem 0 0.5rem;
+  }
+
+  .captures-heading {
+    margin: 0;
     font-size: 1.1rem;
     font-weight: 600;
     color: white;
