@@ -109,8 +109,8 @@ VM from the phēnix UI:
    it is not.
 3. Fill out the `Create New Port Forward` dialog:
     * `Source Port` -- the port to listen on locally.
-    * `Destination Host` -- the host, reachable from the phēnix server,
-      to forward traffic to (typically the VM's own IP address).
+    * `Destination Host` -- the host, reachable from the VM, to forward
+      traffic to (typically the VM's own IP address).
     * `Destination Port` -- the port on the destination host to forward
       traffic to (e.g., `3389` for RDP).
 4. Click `Create`.
