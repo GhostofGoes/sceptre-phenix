@@ -99,7 +99,8 @@ export function verdictLabel(summary) {
   return VERDICTS[key].label;
 }
 
-// The numbers for the line above the table.
+// The totals above the table, of every experiment: how many there are, how
+// many have SOH active, and the failing hosts and down VMs of running ones.
 export function overview(summaries) {
   const running = summaries.filter((s) => s.running);
   return {
