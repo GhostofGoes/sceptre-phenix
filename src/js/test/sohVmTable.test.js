@@ -1,9 +1,11 @@
 // The VM list of the State of Health overview (components/soh/SohVmTable.vue):
-// its rows, the problems filter, its pages and the open event.
+// its rows, the problems filter, its pages, the open event and its hidden
+// caption.
 import { describe, expect, it } from 'vitest';
 
 import SohVmTable, { VMS_PER_PAGE } from '@/components/soh/SohVmTable.vue';
 import { clockTime } from '@/utils/sohOverview.js';
+import { componentDeclarations } from './helpers/css.js';
 import { sohVmRow, sohVmRows } from './helpers/fixtures.js';
 import {
   mountComponent,
@@ -94,7 +96,27 @@ describe('SohVmTable', () => {
     );
     expect(textOf(tableRows(wrapper)[0]['Last checked'])).not.toBe('—');
     expect(textOf(tableRows(wrapper)[2]['Last checked'])).toBe('—');
-    expect(textOf(wrapper.find('caption'))).toBe('VMs of experiment demo');
+  });
+
+  it('names the table for screen readers only, with no caption in view', async () => {
+    const wrapper = await table({ rows });
+    expect(textOf(wrapper.find('table caption'))).toBe(
+      'VMs of experiment demo',
+    );
+    // happy-dom lays nothing out, so this reads the rule that hides it
+    expect(
+      componentDeclarations(
+        'src/components/soh/SohVmTable.vue',
+        '.soh-vm-table :deep(caption)',
+      ),
+    ).toEqual({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+      'clip-path': 'inset(50%)',
+      'white-space': 'nowrap',
+    });
   });
 
   it('shows only the VMs with problems when asked, and says when there are none', async () => {
