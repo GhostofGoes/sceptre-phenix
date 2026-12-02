@@ -87,7 +87,7 @@ The UI keeps this state only in your browser, not on the server, so it is not sh
 | `phenix.view.experiment.<user>` | The last tab of an experiment page |
 | `phenix.view.vnc-tiles.<user>` | The zoom of an experiment's VNC tab |
 | `phenix.view.soh.<user>` | State of Health search |
-| `phenix.view.soh-graph.<user>` | The status filter of the State of Health graph, for all experiments |
+| `phenix.view.soh-graph.<user>` | The status filter and the `Nodes` display of the State of Health graph, for all experiments |
 | `phenix.soh.graphLayout` | The layout of the State of Health graph, for all users of this browser |
 | `phenix.view.table-<table>.<user>` | The `Paginate` toggle and the sort of the `experiments`, `disks`, `hosts`, `configs`, `users` and `scorch` tables |
 | `phenix.view.table-soh.<user>` | The sort of the State of Health experiments table (this table has no `Paginate` toggle) |

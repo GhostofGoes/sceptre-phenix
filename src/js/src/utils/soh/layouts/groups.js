@@ -5,7 +5,7 @@
 import { Layout } from 'webcola/dist/src/layout';
 import { Rectangle, removeOverlaps } from 'webcola/dist/src/rectangle';
 
-import { adjacency, isVlan } from '../graph.js';
+import { adjacency, boxScale, isVlan } from '../graph.js';
 
 export const kind = 'static';
 
@@ -30,13 +30,18 @@ export function compute(graph) {
   const adj = adjacency(graph);
   const idx = new Map(graph.nodes.map((n, i) => [n.id, i]));
   const rnd = lcg(11);
-  // the drawing grows with the graph, so the cards have room
-  const scale = Math.sqrt(graph.nodes.length);
-  const size = [Math.max(800, 300 * scale), Math.max(560, 210 * scale)];
-  // each box with a gap around it, which cola keeps clear
+  // the drawing grows with the graph and with the boxes, so they have room
+  const unit = boxScale(graph);
+  const scale = Math.sqrt(graph.nodes.length) * unit;
+  const size = [
+    Math.max(800 * unit, 300 * scale),
+    Math.max(560 * unit, 210 * scale),
+  ];
+  // each box with a gap around it, which cola keeps clear; smaller boxes get
+  // smaller gaps and group padding
   const nodes = graph.nodes.map((n) => ({
-    width: n.width + GAP_X,
-    height: n.height + GAP_Y,
+    width: n.width + GAP_X * unit,
+    height: n.height + GAP_Y * unit,
     x: rnd() * size[0],
     y: rnd() * size[1],
   }));
@@ -54,7 +59,7 @@ export function compute(graph) {
     for (const v of adj.get(n.id)) if (adj.get(v).length === 1) members.push(v);
     groups.push({
       leaves: members.map((id) => idx.get(id)),
-      padding: GROUP_PADDING,
+      padding: GROUP_PADDING * unit,
     });
     boxes.push({ id: `vlan-${n.id}`, label: n.label, members, padding: 8 });
   }
@@ -65,7 +70,7 @@ export function compute(graph) {
     .size(size)
     .nodes(nodes)
     .links(links())
-    .linkDistance(160)
+    .linkDistance(160 * unit)
     .handleDisconnected(true)
     .start(10, 0, 0, 0, false);
   new Layout()
@@ -73,7 +78,7 @@ export function compute(graph) {
     .nodes(nodes)
     .links(links())
     .groups(groups)
-    .linkDistance(160)
+    .linkDistance(160 * unit)
     .avoidOverlaps(true)
     .handleDisconnected(true)
     .start(0, 15, 20, 0, false);

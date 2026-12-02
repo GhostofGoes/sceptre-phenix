@@ -5,6 +5,7 @@ import {
   adjacency,
   blockEdges,
   blockGroups,
+  boxScale,
   leafBlocks,
   orientedEdges,
   placeBlock,
@@ -78,6 +79,8 @@ export async function compute(graph) {
   const blocks = leafBlocks(graph, adj);
   const folded = new Set([...blocks.values()].flatMap((b) => b.leaves));
 
+  // smaller boxes, as Simple nodes, sit closer
+  const unit = boxScale(graph);
   const elk = await elkEngine();
   const out = await elk.layout({
     id: 'root',
@@ -85,8 +88,8 @@ export async function compute(graph) {
       'elk.algorithm': 'layered',
       'elk.direction': 'DOWN',
       'elk.edgeRouting': 'POLYLINE',
-      'elk.spacing.nodeNode': '40',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '80',
+      'elk.spacing.nodeNode': String(40 * unit),
+      'elk.layered.spacing.nodeNodeBetweenLayers': String(80 * unit),
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.separateConnectedComponents': 'true',
     },
