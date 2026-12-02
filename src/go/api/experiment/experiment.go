@@ -566,13 +566,7 @@ func Create(ctx context.Context, opts ...CreateOption) error {
 		},
 	}
 
-	specMap := map[string]any{
-		"experimentName": o.name,
-		"baseDir":        o.baseDir,
-		"deployMode":     o.deployMode,
-		"defaultBridge":  o.defaultBridge,
-		"topology":       topo,
-	}
+	specMap := createSpec(&o, topo)
 
 	if len(o.disabledApps) > 0 {
 		plog.Info(plog.TypePhenixApp, fmt.Sprintf("Got disabled applications: %v", o.disabledApps))
@@ -626,6 +620,24 @@ func Create(ctx context.Context, opts ...CreateOption) error {
 	}
 
 	return nil
+}
+
+// createSpec returns the spec of a new experiment config as a map: the create
+// options that the spec holds, and topo as the topology of the experiment.
+func createSpec(o *createOptions, topo ifaces.TopologySpec) map[string]any {
+	specMap := map[string]any{
+		"experimentName": o.name,
+		"baseDir":        o.baseDir,
+		"deployMode":     o.deployMode,
+		"defaultBridge":  o.defaultBridge,
+		"topology":       topo,
+	}
+
+	if len(o.scriptPrepend) > 0 {
+		specMap["scriptPrepend"] = o.scriptPrepend
+	}
+
+	return specMap
 }
 
 func processCreateScenario(

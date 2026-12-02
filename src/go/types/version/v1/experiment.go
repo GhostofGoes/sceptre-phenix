@@ -295,6 +295,12 @@ func (e ExperimentSpec) ScriptPrepend() []string {
 	return e.ScriptPrependF
 }
 
+// SetScriptPrepend sets the scriptPrepend commands of the experiment. It does
+// not check them; [ValidateScriptPrepend] does.
+func (e *ExperimentSpec) SetScriptPrepend(cmds []string) {
+	e.ScriptPrependF = cmds
+}
+
 func (e *ExperimentSpec) SetVLANAlias(a string, i int, f bool) error {
 	if e.VLANsF == nil {
 		e.VLANsF = &VLANSpec{AliasesF: make(map[string]int)} //nolint:exhaustruct // partial initialization
