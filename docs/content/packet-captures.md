@@ -130,7 +130,7 @@ button or the menu item.
 
 ### Captures Tab
 
-![Captures tab of bennu with one running capture expanded to its two hosts, one of them with a skew warning, a stopped capture of the SCADA VLAN, a failed capture with its error, and the Open in WebShark, Stop, Download and Delete buttons, above the VM and VLAN captures table with a running VLAN capture of site-1-hmi and a completed capture of fep. Each table has a Stop all button at the top right, and each file name is a download link.](images/captures_tab.png){: width=800 .center}
+![Captures tab of bennu with one running capture expanded to its two hosts, one of them with a skew warning, a stopped capture of the SCADA VLAN, a failed capture with its error, and the Open in WebShark, Stop, Download and Delete buttons, above the VM and VLAN captures table with a running VLAN capture of site-1-hmi and a completed capture of fep. Each table has a Stop all button at the top right, and the file names that you can download are links.](images/captures_tab.png){: width=800 .center}
 
 The `Captures` tab lists the experiment captures, then the VM and VLAN
 captures. The tab label shows the number of running captures of both kinds.
