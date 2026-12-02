@@ -53,12 +53,10 @@ and host uptime. A host's row opens to list its running VMs.
         </div>
       </div>
     </div>
-    <!-- the Net Interfaces heading shows its tooltip while it has focus, and
-         Escape hides the tooltips (WCAG 1.4.13) -->
+    <!-- the Net Interfaces heading shows its tooltip while it has focus -->
     <div
       @focusin="headerTip($event, true)"
-      @focusout="headerTip($event, false)"
-      @keydown.esc="closeTips">
+      @focusout="headerTip($event, false)">
       <b-table
         :data="filteredHosts"
         custom-row-key="name"
@@ -118,7 +116,6 @@ and host uptime. A host's row opens to list its running VMs.
               <span v-if="props.row.schedulable" class="tag">Schedulable</span>
               <template v-else>
                 <b-tooltip
-                  :ref="(tip) => trackTip(props.row.name, tip)"
                   :label="NOT_SCHEDULABLE_TIP"
                   type="is-dark"
                   position="is-right"
@@ -486,7 +483,6 @@ and host uptime. A host's row opens to list its running VMs.
     },
 
     created() {
-      this.tips = new Map();
       this.loader = createPageLoader({
         key: 'hosts',
         fetch: pageFetchers.hosts,
@@ -634,18 +630,6 @@ and host uptime. A host's row opens to list its running VMs.
         if (!event.target?.closest?.('th.net-header')) return;
         if (shown) this.$refs.netTip?.open();
         else this.$refs.netTip?.close();
-      },
-
-      // the Not schedulable tooltips by host, for Escape to hide
-      trackTip(name, tip) {
-        if (tip) this.tips.set(name, tip);
-        else this.tips.delete(name);
-      },
-
-      closeTips() {
-        for (const tip of [this.$refs.netTip, ...this.tips.values()]) {
-          tip?.close();
-        }
       },
     },
 

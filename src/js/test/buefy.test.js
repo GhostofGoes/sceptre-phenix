@@ -112,6 +112,265 @@ test('keeps a delayed tooltip closed once the pointer leaves after a click', asy
   }
 });
 
+// Presses Escape on `el` as a user does, and gives the events of the press
+// that reached the document (none when the press was stopped).
+async function pressEscape(el) {
+  const reached = [];
+  const note = (event) => reached.push(event.type);
+  document.addEventListener('keydown', note);
+  document.addEventListener('keyup', note);
+  try {
+    for (const type of ['keydown', 'keyup']) {
+      el.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flushPromises();
+    }
+  } finally {
+    document.removeEventListener('keydown', note);
+    document.removeEventListener('keyup', note);
+  }
+  return reached;
+}
+
+// whether the tooltip of this BTooltip wrapper shows
+const tipShown = (tip) =>
+  tip.find('.tooltip-content').element.style.display !== 'none';
+
+test('closes a tooltip opened by focus on Escape, and keeps the focus on its control', async () => {
+  const wrapper = await mountComponent(
+    { template: '<b-tooltip label="Tip"><button>b</button></b-tooltip>' },
+    { attachTo: document.body },
+  );
+  const button = wrapper.find('button').element;
+  button.focus();
+  await flushPromises();
+  expect(tipShown(wrapper)).toBe(true);
+  expect(await pressEscape(button)).toEqual([]);
+  expect(tipShown(wrapper)).toBe(false);
+  expect(document.activeElement).toBe(button);
+});
+
+test('closes a tooltip opened by hover on Escape, with the focus elsewhere', async () => {
+  const wrapper = await mountComponent(
+    {
+      template: `<div>
+        <input class="field" />
+        <b-tooltip label="Tip"><span>hover me</span></b-tooltip>
+      </div>`,
+    },
+    { attachTo: document.body },
+  );
+  const field = wrapper.find('.field').element;
+  const tip = wrapper.findComponent({ name: 'BTooltip' });
+  field.focus();
+  await tip.find('.tooltip-trigger').trigger('mouseenter');
+  expect(tipShown(tip)).toBe(true);
+  expect(await pressEscape(field)).toEqual([]);
+  expect(tipShown(tip)).toBe(false);
+  expect(document.activeElement).toBe(field);
+});
+
+test('stops only the Escape that closes a tooltip: the next one closes the modal around it', async () => {
+  const wrapper = await mountComponent(
+    {
+      template: `<b-modal :model-value="on" @update:model-value="(v) => (on = v)">
+        <b-tooltip label="Tip"><button class="tipped">b</button></b-tooltip>
+      </b-modal>`,
+      data: () => ({ on: true }),
+    },
+    { attachTo: document.body },
+  );
+  const button = wrapper.find('.tipped').element;
+  button.focus();
+  await flushPromises();
+  const tip = wrapper.findComponent({ name: 'BTooltip' });
+  expect(tipShown(tip)).toBe(true);
+  expect(await pressEscape(button)).toEqual([]);
+  expect([tipShown(tip), wrapper.vm.on]).toEqual([false, true]);
+  expect(document.activeElement).toBe(button);
+  expect(await pressEscape(button)).toEqual(['keydown', 'keyup']);
+  expect(wrapper.vm.on).toBe(false);
+});
+
+test('keeps a tooltip shown always, or kept open by its autoClose, on Escape', async () => {
+  const wrapper = await mountComponent(
+    {
+      template: `<div>
+        <b-tooltip label="Always" always><span>a</span></b-tooltip>
+        <b-tooltip label="Kept" :auto-close="['outside']">
+          <button class="kept">k</button>
+        </b-tooltip>
+        <b-tooltip label="Tip"><button class="tipped">b</button></b-tooltip>
+      </div>`,
+    },
+    { attachTo: document.body },
+  );
+  const [always, kept, tipped] = wrapper.findAllComponents({
+    name: 'BTooltip',
+  });
+  wrapper.find('.kept').element.focus();
+  const button = wrapper.find('.tipped').element;
+  button.focus();
+  await flushPromises();
+  expect([always, kept, tipped].map(tipShown)).toEqual([true, true, true]);
+  expect(await pressEscape(button)).toEqual([]);
+  expect([always, kept, tipped].map(tipShown)).toEqual([true, true, false]);
+  expect(await pressEscape(button)).toEqual(['keydown', 'keyup']);
+  expect([always, kept, tipped].map(tipShown)).toEqual([true, true, false]);
+});
+
+test('listens for Escape on the window only while a tooltip is open', async () => {
+  const add = vi.spyOn(window, 'addEventListener');
+  const remove = vi.spyOn(window, 'removeEventListener');
+  const escapeListeners = () =>
+    add.mock.calls.filter(([type]) => type === 'keydown').length -
+    remove.mock.calls.filter(([type]) => type === 'keydown').length;
+  try {
+    const wrapper = await mountComponent(
+      {
+        template: `<div>
+          <b-tooltip label="One"><span class="one">1</span></b-tooltip>
+          <b-tooltip label="Two"><span class="two">2</span></b-tooltip>
+        </div>`,
+      },
+      { attachTo: document.body },
+    );
+    const [one, two] = wrapper
+      .findAllComponents({ name: 'BTooltip' })
+      .map((tip) => tip.find('.tooltip-trigger'));
+    expect(escapeListeners()).toBe(0);
+    await one.trigger('mouseenter');
+    await two.trigger('mouseenter');
+    expect(escapeListeners()).toBe(1);
+    await one.trigger('mouseleave');
+    expect(escapeListeners()).toBe(1);
+    await two.trigger('mouseleave');
+    expect(escapeListeners()).toBe(0);
+    await one.trigger('mouseenter');
+    expect(escapeListeners()).toBe(1);
+    wrapper.unmount();
+    expect(escapeListeners()).toBe(0);
+  } finally {
+    add.mockRestore();
+    remove.mockRestore();
+  }
+});
+
+// Dispatches one key event on `el`, and gives the event and whether it reached
+// the document.
+async function key(el, type, init = {}) {
+  let reached = false;
+  const note = () => (reached = true);
+  document.addEventListener(type, note);
+  const event = new KeyboardEvent(type, {
+    key: 'Escape',
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  try {
+    el.dispatchEvent(event);
+    await flushPromises();
+  } finally {
+    document.removeEventListener(type, note);
+  }
+  return { event, reached };
+}
+
+// a focused control with an open tooltip
+async function focusedTip() {
+  const wrapper = await mountComponent(
+    { template: '<b-tooltip label="Tip"><button>b</button></b-tooltip>' },
+    { attachTo: document.body },
+  );
+  const button = wrapper.find('button').element;
+  button.focus();
+  await flushPromises();
+  expect(tipShown(wrapper)).toBe(true);
+  return { wrapper, button };
+}
+
+test('stops a held Escape while the keyup of the one that closed a tooltip is due', async () => {
+  const { wrapper, button } = await focusedTip();
+  expect((await key(button, 'keydown')).reached).toBe(false);
+  expect(tipShown(wrapper)).toBe(false);
+  const held = await key(button, 'keydown', { repeat: true });
+  expect([held.reached, held.event.defaultPrevented]).toEqual([false, true]);
+  expect((await key(button, 'keyup')).reached).toBe(false);
+  expect(await pressEscape(button)).toEqual(['keydown', 'keyup']);
+});
+
+test('keeps a tooltip open on an Escape that ends an IME composition', async () => {
+  const { wrapper, button } = await focusedTip();
+  const composing = await key(button, 'keydown', { isComposing: true });
+  expect([composing.reached, composing.event.defaultPrevented]).toEqual([
+    true,
+    false,
+  ]);
+  expect(tipShown(wrapper)).toBe(true);
+  expect((await key(button, 'keyup', { isComposing: true })).reached).toBe(
+    true,
+  );
+});
+
+test('prevents the default action only of an Escape that closes a tooltip', async () => {
+  const { button } = await focusedTip();
+  expect((await key(button, 'keydown')).event.defaultPrevented).toBe(true);
+  await key(button, 'keyup');
+  expect((await key(button, 'keydown')).event.defaultPrevented).toBe(false);
+  await key(button, 'keyup');
+});
+
+test('lets an Escape through after another key replaces a keyup that never came', async () => {
+  const { wrapper, button } = await focusedTip();
+  expect((await key(button, 'keydown')).reached).toBe(false);
+  expect(tipShown(wrapper)).toBe(false);
+  expect((await key(button, 'keydown', { key: 'a' })).reached).toBe(true);
+  expect(await pressEscape(button)).toEqual(['keydown', 'keyup']);
+});
+
+test('lets an Escape through when only a tooltip that is not active has the focus', async () => {
+  const wrapper = await mountComponent(
+    {
+      template:
+        '<b-tooltip label="Off" :active="false"><button>b</button></b-tooltip>',
+    },
+    { attachTo: document.body },
+  );
+  const button = wrapper.find('button').element;
+  button.focus();
+  await flushPromises();
+  const tip = wrapper.findComponent({ name: 'BTooltip' });
+  expect([tip.vm.isActive, tipShown(tip)]).toEqual([true, false]);
+  expect(await pressEscape(button)).toEqual(['keydown', 'keyup']);
+});
+
+test('closes a tooltip on an Escape typed into a VM console, and lets the VM have the key', async () => {
+  const wrapper = await mountComponent(
+    {
+      template: `<div>
+        <div class="vnc-console" tabindex="0"><canvas class="screen" /></div>
+        <b-tooltip label="Tip"><span>hover me</span></b-tooltip>
+      </div>`,
+    },
+    { attachTo: document.body },
+  );
+  const screen = wrapper.find('.screen').element;
+  wrapper.find('.vnc-console').element.focus();
+  const tip = wrapper.findComponent({ name: 'BTooltip' });
+  await tip.find('.tooltip-trigger').trigger('mouseenter');
+  expect(tipShown(tip)).toBe(true);
+  const down = await key(screen, 'keydown');
+  expect([down.reached, down.event.defaultPrevented]).toEqual([true, false]);
+  expect(tipShown(tip)).toBe(false);
+  expect((await key(screen, 'keyup')).reached).toBe(true);
+});
+
 test('gives a confirm dialog the alertdialog role, as a modal', async () => {
   const wrapper = await mountComponent({ template: '<p>x</p>' });
   wrapper.vm.$buefy.dialog.confirm({ message: 'Sure?' });
