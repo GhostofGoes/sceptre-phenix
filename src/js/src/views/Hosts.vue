@@ -29,6 +29,19 @@ running VMs.
                 >Paginate</b-switch
               >
             </div>
+            <div v-if="roleAllowed('vms', 'list')" class="control">
+              <button
+                type="button"
+                class="button is-light"
+                :disabled="!openable.length"
+                :title="openable.length ? undefined : NO_ROWS_TIP"
+                :aria-expanded="allOpen ? 'true' : 'false'"
+                :aria-label="`${allOpen ? 'Collapse' : 'Expand'} all VM lists`"
+                @click="toggleAll">
+                <b-icon :icon="allOpen ? 'chevron-up' : 'chevron-down'" />
+                <span>{{ allOpen ? 'Collapse all' : 'Expand all' }}</span>
+              </button>
+            </div>
             <b-field :addons="false" class="has-addons">
               <b-autocomplete
                 v-model="search"
@@ -54,7 +67,7 @@ running VMs.
         </div>
       </div>
     </div>
-    <!-- the Net Interfaces heading shows its tooltip while it has focus -->
+    <!-- the Interfaces heading shows its tooltip while it has focus -->
     <div
       @focusin="headerTip($event, true)"
       @focusout="headerTip($event, false)">
@@ -279,7 +292,7 @@ running VMs.
         </b-table-column>
         <b-table-column
           field="netcommit"
-          label="Net Interfaces"
+          label="Interfaces"
           sortable
           :custom-sort="sorts.netcommit"
           header-class="sort-inline net-header"
@@ -291,7 +304,7 @@ running VMs.
               type="is-dark"
               position="is-bottom"
               append-to-body>
-              Net Interfaces
+              Interfaces
             </b-tooltip>
             <span class="is-sr-only">({{ NET_INTERFACES_TIP }})</span>
             <b-icon
@@ -441,6 +454,7 @@ running VMs.
     'The schedulers place no VMs on this host by default. An experiment ' +
     'with the deploy mode all or only-headnode still runs VMs here.';
   const NET_INTERFACES_TIP = 'Network interfaces of the VMs on this host';
+  const NO_ROWS_TIP = 'No host in the table has VMs to list';
 
   // the columns a user can sort the table on
   const SORT_FIELDS = [
@@ -478,6 +492,7 @@ running VMs.
         sorts: HOST_SORTS,
         NOT_SCHEDULABLE_TIP,
         NET_INTERFACES_TIP,
+        NO_ROWS_TIP,
       };
     },
     beforeUnmount() {
@@ -545,9 +560,25 @@ running VMs.
           if (!this.opened.length) this.stopVmPolling();
           return;
         }
+        this.openRows([name]);
+      },
+
+      // Expand all opens each row the table shows that can open, on every
+      // page; Collapse all closes every row
+      toggleAll() {
+        if (this.allOpen) {
+          this.opened = [];
+          this.stopVmPolling();
+          return;
+        }
+        this.openRows(this.openable.filter((n) => !this.opened.includes(n)));
+      },
+
+      openRows(names) {
+        if (!names.length) return;
         // the first open row reloads a list kept from rows closed earlier
         const first = this.opened.length === 0;
-        this.opened = [...this.opened, name];
+        this.opened = [...this.opened, ...names];
         if (first || this.vmState === 'idle' || this.vmState === 'failed') {
           this.loadVms();
         }
@@ -645,6 +676,18 @@ running VMs.
 
       filteredHosts() {
         return filterHosts(this.hosts, this.search, this.problemsOnly);
+      },
+
+      // the names of the hosts shown whose rows can open
+      openable() {
+        return this.filteredHosts.filter(this.canOpen).map((h) => h.name);
+      },
+
+      allOpen() {
+        return (
+          this.openable.length > 0 &&
+          this.openable.every((n) => this.opened.includes(n))
+        );
       },
 
       // the counts above the table, of every host, not only those shown
