@@ -68,7 +68,7 @@ Click the name of a VM in either tab to open its [VM details](#vm-details).
 
 ![Expanded bennu row on its Problems (5) tab, which lists the problems by node, check type, target, result and check time, with the All VMs (11) tab and the Open topology graph and Run SOH buttons.](images/soh_overview_detail.png){: width=800 .center}
 
-<!-- ![Expanded bennu row on its All VMs (11) tab, with the Only VMs with problems switch and a table of the VMs with their state, passing checks, failing checks and last check time.](images/soh_overview_vms.png){: width=800 .center} -->
+![Expanded bennu row on its All VMs (11) tab, with the Only VMs with problems switch and a table of the VMs with their state, passed checks of the total, the count and kind of failing checks, and the last check time.](images/soh_overview_vms.png){: width=800 .center}
 
 While a run is in progress, the `Last Check` column of the experiment shows
 a progress bar (see [Run Progress](#run-progress)).
@@ -145,7 +145,8 @@ Each VM card shows the following:
 * the first two IP addresses of the VM, and `+N` for the others
 * a chip for each kind of check that has results, with its passing and total
   checks, for example `Svc 2/2`. A chip with a failing check has a warning
-  icon.
+  icon and comes first. When the chips do not fit on the card, a `+N` chip
+  takes the place of the others.
 
 An orange border around a card is indicative of the VM currently having health
 issues (e.g., expected files, services, or processes are missing, or the node
@@ -158,7 +159,7 @@ When phēnix knows the VLAN ID, the heading of a VLAN box links to the VLAN on
 the [VLANs](vlans.md) page.
 
 When you zoom out below 55%, the cards show only the icon, the name, the
-state and the health.
+state and the health. The heading of a VLAN box is then not a link.
 
 To open the [VM details](#vm-details) of a VM, click its card. You can also
 press Tab until the name of the VM has the focus, then press Enter.
@@ -211,7 +212,7 @@ the nodes itself, so it does not keep the positions shown.
 Click a card in the graph, or the name of a VM in the overview, to open the
 SoH details of the VM.
 
-<!-- ![SoH details of site-1-hmi: the head with its state, OS and health tags, host, IP addresses and VLANs; its notes; the check counts; the Configuration list; the Networking, Reachability, Services, Processes and Custom tests tables; and the Run checks, VNC and Close buttons.](images/soh_vm_card.png){: width=800 .center} -->
+![SoH details of site-1-hmi: the head with its state, OS and health tags, host, IP addresses and VLANs; its notes; the check counts; the Configuration list; the Networking, Reachability, Services, Processes and Custom tests tables; and the Run checks, VNC and Close buttons.](images/soh_vm_card.png){: width=800 .center}
 
 The head shows the VM name, its state, its operating system (or `Router` or
 `Firewall`) and its health. Below them are the host that runs the VM, its IP
