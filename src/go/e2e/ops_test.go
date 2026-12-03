@@ -969,14 +969,16 @@ func (o *opsEnv) checkRedeploy(t *testing.T) {
 	row = opsCheckRedeployed(t, row, mem)
 	opsWantK2Snapshot(t, row, "REST with {}")
 
+	// main refuses a request without a body before it touches the VM
+	// (web TestRedeployRefusesABadRequestFirst)
 	code, body := api(t, http.MethodPost, opsVMPath("k2", "/redeploy"), nil)
-	if code != http.StatusOK {
-		t.Fatalf("REST redeploy of k2 with an empty body: status %d: %s", code, body)
+	if code != http.StatusBadRequest {
+		t.Errorf("REST redeploy of k2 with an empty body: status %d, want 400: %s", code, body)
 	}
 
-	row = opsCheckRedeployed(t, row, mem)
-
-	opsWantK2Snapshot(t, row, "REST with an empty body")
+	if after := vmInfo(t, opsExp)["k2"]; after["id"] != row["id"] {
+		t.Errorf("the refused REST redeploy of k2 relaunched it: id %s, was %s", after["id"], row["id"])
+	}
 }
 
 // checkRebooted covers V-02 (b): the guest reset by checkRestart booted again
