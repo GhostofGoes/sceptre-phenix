@@ -236,7 +236,7 @@ func TestNetNetflowRefusals(t *testing.T) {
 
 		// VM operations refuse the stopped experiment before they reach minimega.
 		for _, op := range []string{"pause", "resume", "kill"} {
-			if out := phenixFails(t, "vm", op, exp.name, "h1"); !strings.Contains(out, "experiment not running") {
+			if out := phenixFails(t, "vm", op, exp.name, "h1"); !strings.Contains(out, "experiment is not running") {
 				t.Errorf("phenix vm %s on a stopped experiment failed without saying it is not running:\n%s", op, out)
 			}
 		}
