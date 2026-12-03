@@ -230,8 +230,8 @@ func TestNetNetflowRefusals(t *testing.T) {
 		}
 
 		code, body := api(t, http.MethodPost, "/experiments/"+exp.name+"/captureSubnet", map[string]any{"subnet": netLAN})
-		if code != http.StatusBadRequest || !strings.Contains(string(body), "experiment not running") {
-			t.Errorf("POST captureSubnet on a stopped experiment = %d %q, want 400 saying it is not running", code, body)
+		if code != http.StatusConflict || !strings.Contains(string(body), "experiment is not running") {
+			t.Errorf("POST captureSubnet on a stopped experiment = %d %q, want 409 saying it is not running", code, body)
 		}
 
 		// VM operations refuse the stopped experiment before they reach minimega.
