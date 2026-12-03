@@ -408,8 +408,8 @@ func netCheckBadInterfaces(t *testing.T, ns string) {
 
 	netWantCaptures(t, ns, nil)
 
-	if _, err := os.Stat(netPcapPath(ns, "z.pcap")); !os.IsNotExist(err) {
-		t.Errorf("a refused capture created z.pcap (stat: %v)", err)
+	if _, err := os.Stat(netPcapPath(ns, "z.pcapng")); !os.IsNotExist(err) {
+		t.Errorf("a refused capture created z.pcapng (stat: %v)", err)
 	}
 }
 
@@ -419,9 +419,9 @@ func netCheckPause(t *testing.T, ns string) {
 	// The interface is named case-insensitively, and only the base of the
 	// file name is used, inside the experiment's files directory.
 	phenix(t, "vm", "capture", "start", ns, "h1", "ETH0", "../../h1cap")
-	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcap"})
+	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcapng"})
 
-	if _, err := os.Stat(filepath.Join(cfg.imagesDir, "h1cap.pcap")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cfg.imagesDir, "h1cap.pcapng")); !os.IsNotExist(err) {
 		t.Errorf("a capture file name with ../ escaped the experiment files directory (stat: %v)", err)
 	}
 
@@ -434,7 +434,7 @@ func netCheckPause(t *testing.T, ns string) {
 		t.Errorf("h1 is %q after phenix vm pause, want PAUSED", state)
 	}
 
-	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcap"})
+	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcapng"})
 
 	if out := phenixFails(t, "vm", "capture", "start", ns, "h1", "0", "h1again"); !strings.Contains(out, "VM is not running") {
 		t.Errorf("capture start on paused h1 failed without saying the VM is not running:\n%s", out)
@@ -442,11 +442,11 @@ func netCheckPause(t *testing.T, ns string) {
 
 	phenix(t, "vm", "resume", ns, "h1")
 	netWantState(t, ns, "h1", netStateRun)
-	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcap"})
+	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcapng"})
 
 	phenix(t, "vm", "capture", "stop", ns, "h1")
 	netWantCaptures(t, ns, nil)
-	t.Logf("h1cap.pcap holds %d frames", len(netReadPcap(t, netPcapPath(ns, "h1cap.pcap"))))
+	t.Logf("h1cap.pcapng holds %d frames", len(netReadPcap(t, netPcapPath(ns, "h1cap.pcapng"))))
 }
 
 // netWantNoRequest checks that minimega received no request matching re
@@ -467,7 +467,7 @@ func netCheckShutdown(t *testing.T, ns string) {
 	t.Helper()
 
 	phenix(t, "vm", "capture", "start", ns, "h2", "0", "h2cap.pcap")
-	netWantCaptures(t, ns, map[string]string{"h2:0": "h2cap.pcap"})
+	netWantCaptures(t, ns, map[string]string{"h2:0": "h2cap.pcapng"})
 
 	began := time.Now()
 
@@ -493,7 +493,7 @@ func netCheckShutdown(t *testing.T, ns string) {
 	}
 
 	netWantCaptures(t, ns, nil)
-	netReadPcap(t, netPcapPath(ns, "h2cap.pcap"))
+	netReadPcap(t, netPcapPath(ns, "h2cap.pcapng"))
 }
 
 // netWantRequestOrder checks that minimega received, among the log lines
@@ -571,7 +571,7 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 	phenix(t, "vm", "capture", "start", ns, "k1", "eth0", "a0")
 	phenix(t, "vm", "capture", "start", ns, "k1", "1", "a1.pcap")
 
-	both := map[string]string{"k1:0": "a0.pcap", "k1:1": "a1.pcap"}
+	both := map[string]string{"k1:0": "a0.pcapng", "k1:1": "a1.pcapng"}
 	netWantCaptures(t, ns, both)
 	netWantRESTCaptures(t, "/experiments/"+ns+"/captures", ns, both)
 	netWantRESTCaptures(t, "/experiments/"+ns+"/vms/k1/captures", ns, both)
@@ -583,8 +583,8 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 
 	netWantCaptures(t, ns, both)
 
-	if _, err := os.Stat(netPcapPath(ns, "a0-again.pcap")); !os.IsNotExist(err) {
-		t.Errorf("the refused second capture created a0-again.pcap (stat: %v)", err)
+	if _, err := os.Stat(netPcapPath(ns, "a0-again.pcapng")); !os.IsNotExist(err) {
+		t.Errorf("the refused second capture created a0-again.pcapng (stat: %v)", err)
 	}
 
 	ping := fmt.Sprintf("ping -c %d -i 0.2 -W 2 %s >/dev/null 2>&1 && echo ok || echo fail", netPingsPerProbe, netK2LAN)
@@ -592,15 +592,15 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 		t.Fatalf("k1 cannot ping k2 while captured: %q", out)
 	}
 
-	a0 := netPcapPath(ns, "a0.pcap")
+	a0 := netPcapPath(ns, "a0.pcapng")
 	netWaitFrames(t, a0, "the ICMP echo packets between k1 and k2", 2*netPingsPerProbe, netCountK1K2Echo)
 
 	phenix(t, "vm", "capture", "stop", ns, "k1", "0")
-	netWantCaptures(t, ns, map[string]string{"k1:1": "a1.pcap"})
-	netWantRESTCaptures(t, "/experiments/"+ns+"/vms/k1/captures", ns, map[string]string{"k1:1": "a1.pcap"})
+	netWantCaptures(t, ns, map[string]string{"k1:1": "a1.pcapng"})
+	netWantRESTCaptures(t, "/experiments/"+ns+"/vms/k1/captures", ns, map[string]string{"k1:1": "a1.pcapng"})
 
 	if n := netCountK1K2Echo(netReadPcap(t, a0)); n < 2*netPingsPerProbe {
-		t.Errorf("a0.pcap holds %d ICMP echo packets between k1 and k2, want at least %d", n, 2*netPingsPerProbe)
+		t.Errorf("a0.pcapng holds %d ICMP echo packets between k1 and k2, want at least %d", n, 2*netPingsPerProbe)
 	}
 
 	sizeA0 := netFileSize(t, a0)
@@ -615,10 +615,10 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 	}
 
 	if size := netFileSize(t, a0); size != sizeA0 {
-		t.Errorf("a0.pcap grew from %d to %d bytes after its capture was stopped", sizeA0, size)
+		t.Errorf("a0.pcapng grew from %d to %d bytes after its capture was stopped", sizeA0, size)
 	}
 
-	a1 := netPcapPath(ns, "a1.pcap")
+	a1 := netPcapPath(ns, "a1.pcapng")
 	netWaitFrames(t, a1, "an ARP request for "+netNobody, 1, func(frames [][]byte) int {
 		return netCountARPRequests(frames, netNobody)
 	})
@@ -628,11 +628,11 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 
 	frames := netReadPcap(t, a1)
 	if n := netCountARPRequests(frames, netNobody); n == 0 {
-		t.Errorf("a1.pcap (k1 on LAN2) holds no ARP request for %s, which k1 pinged over LAN2", netNobody)
+		t.Errorf("a1.pcapng (k1 on LAN2) holds no ARP request for %s, which k1 pinged over LAN2", netNobody)
 	}
 
 	if n := netCountK1K2Echo(frames); n != 0 {
-		t.Errorf("a1.pcap (k1 on LAN2) holds %d ICMP echo packets of the LAN ping between k1 and k2", n)
+		t.Errorf("a1.pcapng (k1 on LAN2) holds %d ICMP echo packets of the LAN ping between k1 and k2", n)
 	}
 
 	netCheckStopWithoutCaptures(t, ns)
@@ -670,9 +670,9 @@ func netCheckStopWithoutCaptures(t *testing.T, ns string) {
 func netCheckFiles(t *testing.T, ns string) {
 	t.Helper()
 
-	data, err := os.ReadFile(netPcapPath(ns, "a0.pcap"))
+	data, err := os.ReadFile(netPcapPath(ns, "a0.pcapng"))
 	if err != nil {
-		t.Fatalf("P-01 left no a0.pcap: %v", err)
+		t.Fatalf("P-01 left no a0.pcapng: %v", err)
 	}
 
 	var listing struct {
@@ -686,7 +686,7 @@ func netCheckFiles(t *testing.T, ns string) {
 		files[f.Path] = f
 	}
 
-	for _, name := range []string{"a0.pcap", "a1.pcap", "h1cap.pcap", "h2cap.pcap"} {
+	for _, name := range []string{"a0.pcapng", "a1.pcapng", "h1cap.pcapng", "h2cap.pcapng"} {
 		f, ok := files[name]
 		if !ok {
 			t.Errorf("GET files does not list %s: %v", name, listing.Files)
@@ -699,20 +699,20 @@ func netCheckFiles(t *testing.T, ns string) {
 		}
 	}
 
-	echo := netCountK1K2Echo(netParsePcap(t, "a0.pcap", data))
+	echo := netCountK1K2Echo(netParsePcap(t, "a0.pcapng", data))
 
 	// phenix names the file in the path query; the last path segment only
 	// names the download
-	netWantDownload(t, ns, "a0.pcap?path=a0.pcap", data, echo)
+	netWantDownload(t, ns, "a0.pcapng?path=a0.pcapng", data, echo)
 
 	apiOK(t, http.MethodPost, "/experiments/"+ns+"/vms/k2/captures", map[string]any{"interface": 0, "filename": "b"}, nil)
-	netWantCaptures(t, ns, map[string]string{"k2:0": "b.pcap"})
+	netWantCaptures(t, ns, map[string]string{"k2:0": "b.pcapng"})
 
-	netWantDownload(t, ns, "a0.pcap?path=a0.pcap", data, echo)
+	netWantDownload(t, ns, "a0.pcapng?path=a0.pcapng", data, echo)
 
-	if code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcap?path=b.pcap"); code != http.StatusBadRequest ||
-		!strings.Contains(string(body), "minimega is still writing a capture to b.pcap") {
-		t.Errorf("GET files/b.pcap while b.pcap is captured = %d %q, want 400 capture still in progress", code, body)
+	if code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcapng?path=b.pcapng"); code != http.StatusBadRequest ||
+		!strings.Contains(string(body), "minimega is still writing a capture to b.pcapng") {
+		t.Errorf("GET files/b.pcapng while b.pcapng is captured = %d %q, want 400 capture still in progress", code, body)
 	}
 
 	for file, want := range map[string]struct {
@@ -731,12 +731,12 @@ func netCheckFiles(t *testing.T, ns string) {
 	apiOK(t, http.MethodDelete, "/experiments/"+ns+"/vms/k2/captures?iface=0", nil, nil)
 	netWantCaptures(t, ns, nil)
 
-	code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcap?path=b.pcap")
+	code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcapng?path=b.pcapng")
 	if code != http.StatusOK {
-		t.Fatalf("GET files/b.pcap after its capture stopped = %d %q, want 200", code, body)
+		t.Fatalf("GET files/b.pcapng after its capture stopped = %d %q, want 200", code, body)
 	}
 
-	netParsePcap(t, "the b.pcap download", body)
+	netParsePcap(t, "the b.pcapng download", body)
 }
 
 // netWantDownload downloads files/<file> (which may carry a query) and checks
@@ -751,8 +751,8 @@ func netWantDownload(t *testing.T, ns, file string, want []byte, echo int) {
 		return
 	}
 
-	if got := header.Get("Content-Disposition"); got != "attachment; filename=a0.pcap" {
-		t.Errorf("GET files/%s Content-Disposition = %q, want attachment; filename=a0.pcap", file, got)
+	if got := header.Get("Content-Disposition"); got != "attachment; filename=a0.pcapng" {
+		t.Errorf("GET files/%s Content-Disposition = %q, want attachment; filename=a0.pcapng", file, got)
 	}
 
 	if !bytes.Equal(body, want) {
@@ -865,7 +865,7 @@ func netCheckSubnetCaptures(t *testing.T, ns string) {
 }
 
 // netWantSubnetCaptures checks that minimega lists exactly the given VM
-// interfaces as captured, each into <vm>_<iface>_<timestamp>.pcap in the
+// interfaces as captured, each into <vm>_<iface>_<timestamp>.pcapng in the
 // experiment's files directory (api/vm/vm.go CaptureSubnet), and returns the
 // rows.
 func netWantSubnetCaptures(t *testing.T, ns string, ifaces ...string) map[string]string {
@@ -885,7 +885,7 @@ func netWantSubnetCaptures(t *testing.T, ns string, ifaces ...string) map[string
 		base := filepath.Base(path)
 
 		if m := netSubnetStamp.FindStringSubmatch(base); filepath.Dir(path) != dir || m == nil || base != vm+"_"+idx+m[0] {
-			t.Errorf("subnet capture %s writes %s, want %s/%s_%s_<yyyymmdd>_<hhmmss>[_<n>].pcap", iface, path, dir, vm, idx)
+			t.Errorf("subnet capture %s writes %s, want %s/%s_%s_<yyyymmdd>_<hhmmss>[_<n>].pcapng", iface, path, dir, vm, idx)
 		}
 	}
 
@@ -895,7 +895,7 @@ func netWantSubnetCaptures(t *testing.T, ns string, ifaces ...string) map[string
 // netSubnetStamp matches the timestamp phenix puts at the end of a subnet
 // capture's file name, <yyyymmdd>_<hhmmss>, and the _<n> it adds when a file
 // of that name exists.
-var netSubnetStamp = regexp.MustCompile(`_(\d{8}_\d{6})(?:_\d+)?\.pcap$`)
+var netSubnetStamp = regexp.MustCompile(`_(\d{8}_\d{6})(?:_\d+)?\.pcapng$`)
 
 // netStampLayout is the layout of netSubnetStamp's timestamp.
 const netStampLayout = "20060102_150405"
@@ -944,7 +944,7 @@ func netSubnetDecoys(t *testing.T, ns, vm string, iface int, from time.Time, sec
 
 	for i := range seconds {
 		stamp := from.Add(time.Duration(i) * time.Second).Format(netStampLayout)
-		path := netPcapPath(ns, fmt.Sprintf("%s_%d_%s.pcap", vm, iface, stamp))
+		path := netPcapPath(ns, fmt.Sprintf("%s_%d_%s.pcapng", vm, iface, stamp))
 		data := []byte("e2e: an earlier capture " + stamp + "\n")
 
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // the test's experiment
@@ -1204,6 +1204,10 @@ func netParsePcap(t *testing.T, name string, data []byte) [][]byte {
 func netPcapFrames(t *testing.T, name string, data []byte) ([][]byte, int) {
 	t.Helper()
 
+	if len(data) >= 4 && binary.LittleEndian.Uint32(data) == netPcapngSHB {
+		return netPcapngFrames(t, name, data)
+	}
+
 	if len(data) < netPcapHeaderLen {
 		t.Fatalf("%s is %d bytes, shorter than a pcap file header", name, len(data))
 	}
@@ -1231,6 +1235,66 @@ func netPcapFrames(t *testing.T, name string, data []byte) ([][]byte, int) {
 
 		frames = append(frames, data[begin:begin+incl])
 		off = begin + incl
+	}
+
+	return frames, off
+}
+
+// pcapng block types and fields (draft-ietf-opsawg-pcapng), as minimega 3.4.0
+// writes them by default: a section header, one interface description per
+// interface and an enhanced packet block per frame.
+const (
+	netPcapngSHB       = 0x0a0d0d0a
+	netPcapngIDB       = 1
+	netPcapngSPB       = 3
+	netPcapngEPB       = 6
+	netPcapngByteOrder = 0x1a2b3c4d
+	netPcapngBlockMin  = 12 // type, length, trailing length
+	netPcapngEPBHeader = 20 // interface, timestamp, captured and original lengths
+)
+
+// netPcapngFrames checks the pcapng section header of data, little-endian as
+// minimega writes it, and that each interface is Ethernet, and returns the
+// frames of the complete blocks and where they end.
+func netPcapngFrames(t *testing.T, name string, data []byte) ([][]byte, int) {
+	t.Helper()
+
+	le := binary.LittleEndian
+
+	if len(data) < netPcapngBlockMin+4 || le.Uint32(data[8:]) != netPcapngByteOrder {
+		t.Fatalf("%s starts with % x, want a little-endian pcapng section header", name, data[:min(len(data), 12)])
+	}
+
+	var (
+		frames [][]byte
+		off    int
+	)
+
+	for off+netPcapngBlockMin <= len(data) {
+		kind, size := le.Uint32(data[off:]), int(le.Uint32(data[off+4:]))
+		if size < netPcapngBlockMin || size%4 != 0 {
+			t.Fatalf("%s has a pcapng block of %d bytes at offset %d", name, size, off)
+		}
+
+		if off+size > len(data) {
+			break
+		}
+
+		body := data[off+8 : off+size-4]
+
+		switch kind {
+		case netPcapngIDB:
+			if lt := le.Uint16(body); lt != netLinkTypeEthernet {
+				t.Fatalf("%s has an interface of link type %d, want Ethernet (1)", name, lt)
+			}
+		case netPcapngEPB:
+			incl := int(le.Uint32(body[12:]))
+			frames = append(frames, body[netPcapngEPBHeader:netPcapngEPBHeader+incl])
+		case netPcapngSPB:
+			frames = append(frames, body[4:])
+		}
+
+		off += size
 	}
 
 	return frames, off
