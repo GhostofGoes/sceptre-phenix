@@ -15,6 +15,7 @@ For `phenix image`, read the `phenix-image` skill.
 - [Stored configs as YAML](#stored-configs-as-yaml)
 - [Facts from a topology](#facts-from-a-topology)
 - [VM selection by label](#vm-selection-by-label)
+- [`cc` commands with `phenix mm`](#cc-commands-with-phenix-mm)
 - [`phenix doctor`](#phenix-doctor)
 
 ## Settings
@@ -110,6 +111,15 @@ store, need no server, and take `-o json`:
 - With no match, the command fails: `no VMs matched label(s): <patterns>`.
 - `vm info --host <name>` keeps only the VMs on that cluster host. When none
   is left, it fails with `no VMs matched host(s): <names>`.
+
+## `cc` commands with `phenix mm`
+
+- Do not set a `cc filter` in one `phenix mm` command for use in the next.
+  phenix also sets and clears the `cc filter` of the experiment, so the next
+  command can reach the wrong VMs, with no error.
+- Name the VM in the command itself:
+  `phenix mm -n my-exp cc with-filter name=<vm> exec <command>`. An older
+  minimega does not have `cc with-filter`: look for it in `phenix mm help cc`.
 
 ## `phenix doctor`
 
