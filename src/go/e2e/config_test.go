@@ -2136,20 +2136,22 @@ func (w *configWorkflowDir) checkForce(t *testing.T) {
 	}
 
 	st := configGetDoc(t, w.branch).Status.StartTime
-	if st == "" || st == w.started {
-		t.Fatalf("workflow apply -f did not restart the experiment: start time %q, was %q", st, w.started)
+	if st == "" {
+		t.Fatal("workflow apply -f left the experiment without a start time")
 	}
 
 	w.started = st
 
 	configWaitRunning(t, w.branch, "h1", "o1")
 
-	if got := vmInfo(t, w.branch)["o1"]["memory"]; got != strconv.Itoa(2*configMemory) {
-		t.Errorf("minimega runs o1 with %s MB after the restart, want %d", got, 2*configMemory)
+	// The start time has second granularity, so a quick restart can keep
+	// it; new VM UUIDs show the restart instead
+	if after := vmUUIDs(t, w.branch); after["o1"] == uuids["o1"] {
+		t.Fatalf("workflow apply -f did not restart the experiment: o1 kept UUID %s", after["o1"])
 	}
 
-	if after := vmUUIDs(t, w.branch); after["o1"] == uuids["o1"] {
-		t.Errorf("o1 kept UUID %s across the restart", after["o1"])
+	if got := vmInfo(t, w.branch)["o1"]["memory"]; got != strconv.Itoa(2*configMemory) {
+		t.Errorf("minimega runs o1 with %s MB after the restart, want %d", got, 2*configMemory)
 	}
 }
 
