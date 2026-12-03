@@ -164,7 +164,10 @@ runs:
           fi
         done
         "$GOBIN/pyapigen" -out lib/minimega.py "$GOBIN/minimega"
-        cp README.md VERSION lib/
+        # minimega 3.4.0 ships lib/README.md and version.bash writes the bare
+        # version to lib/VERSION; an older minimega has neither
+        [ -e lib/README.md ] || cp README.md lib/
+        [ -e lib/VERSION ] || cp VERSION lib/
         # Install where sudo's secure_path finds them: phenix runs as root and
         # execs minimega tools, and tests run `sudo minimega -e ...`.
         for b in minimega miniccc minirouter protonuke; do
