@@ -310,8 +310,9 @@ func (o *opsEnv) checkPauseResume(t *testing.T) {
 	phenix(t, "vm", "capture", "start", opsExp, "h1", "0", "v01.pcap")
 
 	rows := opsCaptures(t, "h1")
-	if len(rows) != 1 || rows[0]["path"] != filepath.Join(o.filesDir, "v01.pcap") {
-		t.Fatalf("capture rows for h1 = %v, want one writing %s", rows, filepath.Join(o.filesDir, "v01.pcap"))
+	// minimega 3.4.0 writes pcapng unless asked for pcap, and phenix names the file after the format
+	if len(rows) != 1 || rows[0]["path"] != filepath.Join(o.filesDir, "v01.pcapng") {
+		t.Fatalf("capture rows for h1 = %v, want one writing %s", rows, filepath.Join(o.filesDir, "v01.pcapng"))
 	}
 
 	phenix(t, "vm", "pause", opsExp, "h1")
