@@ -498,6 +498,10 @@ func Create(ctx context.Context, opts ...CreateOption) error {
 		return fmt.Errorf("default bridge name must be %d characters or less", MaxBridgeNameLength)
 	}
 
+	if err := checkCreateVLANRange(o.vlanMin, o.vlanMax); err != nil {
+		return err
+	}
+
 	if err := validateCreateAnnotations(o.annotations, o.nodeAnnotations); err != nil {
 		return err
 	}
@@ -1801,4 +1805,27 @@ func waitedOnC2Clients(pending map[string]map[string]bool) []mm.C2ClientRef {
 	})
 
 	return refs
+}
+
+// The VLAN IDs a range may hold, as in vlan.MinID and vlan.MaxID; package
+// vlan imports this one.
+const (
+	minVLANID = 1
+	maxVLANID = 4094
+)
+
+// checkCreateVLANRange returns an error wrapping ErrInvalidVLANRange unless the
+// range minID–maxID of a new experiment is within 1–4094, lowest first, where
+// 0 leaves an end open, as vlan.CheckRange and the start of an experiment
+// check it.
+func checkCreateVLANRange(minID, maxID int) error {
+	valid := func(id int) bool { return id == 0 || (id >= minVLANID && id <= maxVLANID) }
+
+	if !valid(minID) || !valid(maxID) || (minID != 0 && maxID != 0 && minID > maxID) {
+		return fmt.Errorf(
+			"%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalidVLANRange, minID, maxID, minVLANID, maxVLANID,
+		)
+	}
+
+	return nil
 }
