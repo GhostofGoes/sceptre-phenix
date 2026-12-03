@@ -677,7 +677,7 @@ func TestCoreRESTLifecycle(t *testing.T) {
 	t.Run("F1-07 DELETE of a running experiment is refused", func(t *testing.T) {
 		before := vmUUIDs(t, name)
 
-		coreAPIFails(t, http.MethodDelete, "/experiments/"+name, http.StatusBadRequest, "cannot delete a running experiment")
+		coreAPIFails(t, http.MethodDelete, "/experiments/"+name, http.StatusConflict, "cannot delete a running experiment")
 
 		if !exp.running() {
 			t.Error("the experiment stopped after the refused DELETE")
@@ -1252,8 +1252,9 @@ func coreCheckWSSequence(t *testing.T, ws *wsRecorder, name string) {
 				t.Errorf("progress result %s (%v), want a percent in [0, 1]", m.Result, err)
 			}
 
-			if i < starting || i > start {
-				t.Errorf("progress message at %d outside starting (%d) .. start (%d): %v", i, starting, start, actions)
+			// phenix reports the progress of the start, its post-start apps and the stop
+			if stop := slices.Index(actions, "stop"); i < starting || (stop >= 0 && i > stop) {
+				t.Errorf("progress message at %d outside starting (%d) .. stop (%d): %v", i, starting, stop, actions)
 			}
 		case "errorStarting", "errorStopping":
 			t.Errorf("websocket reported %s: %v", m.Resource.Action, actions)
@@ -1353,7 +1354,7 @@ spec:
 	before := vmUUIDs(t, name)
 
 	t.Run("start of a running experiment", func(t *testing.T) {
-		coreAPIFails(t, http.MethodPost, "/experiments/"+name+"/start", http.StatusBadRequest, "experiment already running")
+		coreAPIFails(t, http.MethodPost, "/experiments/"+name+"/start", http.StatusConflict, "experiment already running")
 
 		out, err := phenixRun("experiment", "start", name)
 		t.Logf("phenix experiment start of a running experiment: err %v", err)
@@ -1373,9 +1374,9 @@ spec:
 		var resp coreAPIError
 
 		code, body := api(t, http.MethodPost, "/experiments/"+name+"/stop", nil)
-		if json.Unmarshal(body, &resp) != nil || code != http.StatusBadRequest || resp.Message == "" ||
+		if json.Unmarshal(body, &resp) != nil || code != http.StatusConflict || resp.Message == "" ||
 			!strings.Contains(resp.Cause, "experiment isn't running") {
-			t.Errorf("POST stop of a stopped experiment = %d %s, want 400 with cause \"experiment isn't running\"", code, body)
+			t.Errorf("POST stop of a stopped experiment = %d %s, want 409 with cause \"experiment isn't running\"", code, body)
 		}
 	})
 }
@@ -1454,7 +1455,7 @@ func coreLaunchFailure(t *testing.T, name string, perVM bool) {
 	}
 
 	exp := coreExperiment(t, name, topology(nodes...), "")
-	failedVM := regexp.MustCompile(`\bVM f1\b`)
+	failedVM := regexp.MustCompile(`\bVMs? f1\b`)
 	qemu := coreQEMUBaseline(t)
 
 	out := phenixFails(t, "experiment", "start", name)
@@ -1466,7 +1467,7 @@ func coreLaunchFailure(t *testing.T, name string, perVM bool) {
 	// Started one by one, f1 fails its own `vm start` (util/mm startEach);
 	// `vm start all` skips a VM in the ERROR state, so only phenix's launch
 	// check names it.
-	switch perVMErr := strings.Contains(out, "starting VM f1:"); {
+	switch perVMErr := regexp.MustCompile(`starting VMs? f1\b`).MatchString(out); {
 	case perVM && !perVMErr:
 		t.Errorf("failed start lacks the error of `vm start f1`, so phenix did not start the VMs one by one:\n%s", out)
 	case !perVM && perVMErr:
@@ -1804,7 +1805,7 @@ func TestCoreCreateValidation(t *testing.T) {
 			// Never `experiment delete all`, which deletes every experiment.
 			t.Cleanup(func() { _, _ = phenixRun("config", "delete", "experiment/"+name) })
 
-			if out := phenixFails(t, "experiment", "create", name, "--topology", topo); !strings.Contains(out, "cannot use 'all'") {
+			if out := phenixFails(t, "experiment", "create", name, "--topology", topo); !strings.Contains(out, "reserved experiment name") {
 				t.Errorf("experiment create %s failed without naming the reserved name:\n%s", name, out)
 			}
 
@@ -1814,8 +1815,8 @@ func TestCoreCreateValidation(t *testing.T) {
 		t.Cleanup(func() { _, _ = phenixRun("config", "delete", "experiment/All") })
 
 		code, body := api(t, http.MethodPost, "/experiments", map[string]any{"name": "All", "topology": topo})
-		if code != http.StatusBadRequest || !strings.Contains(string(body), "cannot use 'all'") {
-			t.Errorf("POST /experiments named All = %d %s, want 400", code, body)
+		if code != http.StatusBadRequest || !strings.Contains(string(body), "reserved experiment name") {
+			t.Errorf("POST /experiments named All = %d %s, want 400 naming the reserved name", code, body)
 		}
 	})
 
