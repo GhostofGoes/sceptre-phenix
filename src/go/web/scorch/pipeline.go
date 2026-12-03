@@ -127,8 +127,14 @@ func (p *pipeline) addNode(stage string, node *node) {
 	}
 }
 
+// addComponentToStage links node to stage's node. node is a component of
+// stage, or, when stage has no components, the stage node that follows it,
+// which keeps its empty Stage: clients find a stage's status by its stage node,
+// the node without a stage.
 func (p *pipeline) addComponentToStage(stage string, node *node) {
-	node.Stage = stage
+	if !p.isStageNode(node) {
+		node.Stage = stage
+	}
 
 	switch stage {
 	case stageConfigure:
@@ -140,6 +146,12 @@ func (p *pipeline) addComponentToStage(stage string, node *node) {
 	case stageCleanup:
 		p.cleanup.addEdge(node, 0)
 	}
+}
+
+// isStageNode reports whether n is one of the pipeline's stage nodes,
+// the loop node included.
+func (p *pipeline) isStageNode(n *node) bool {
+	return n == p.config || n == p.start || n == p.stop || n == p.cleanup || n == p.done || (p.loop != nil && n == p.loop)
 }
 
 func (p *pipeline) setStageStatus(stage, status string) bool {
