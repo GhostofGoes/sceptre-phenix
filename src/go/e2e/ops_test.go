@@ -422,7 +422,7 @@ func (o *opsEnv) checkLabels(t *testing.T) {
 		"tag_update_mode": "ADD",
 		"tags":            map[string]string{"quote": `a"b`},
 	})
-	if code != http.StatusBadRequest || !strings.Contains(string(body), `contains '"'`) {
+	if code != http.StatusBadRequest || !strings.Contains(opsMessage(body), `contains '"'`) {
 		t.Errorf("PATCH label quote=a\"b of h2: status %d %q, want 400 refusing the quote", code, bytes.TrimSpace(body))
 	}
 
@@ -435,7 +435,7 @@ func (o *opsEnv) checkLabels(t *testing.T) {
 	}
 
 	out := phenixFails(t, "vm", "set", opsExp, "h2", "--cpu", "2")
-	if !strings.Contains(out, "only interface connections and tags can be updated while experiment is running") {
+	if !strings.Contains(out, "while the experiment is running, you can update only interface connections, tags and annotations") {
 		t.Errorf("phenix vm set --cpu on a running VM failed for another reason:\n%s", out)
 	}
 
@@ -497,7 +497,7 @@ func (o *opsEnv) checkCdrom(t *testing.T) {
 	// namespaced command again; phenix refuses both before minimega sees them.
 	for refused, want := range map[string]string{"/etc/hostname": "VM h2", `a"b.iso`: `contains '"'`} {
 		code, body := api(t, http.MethodPost, path+"?isoPath="+url.QueryEscape(refused), nil)
-		if code != http.StatusBadRequest || !strings.Contains(string(body), want) {
+		if code != http.StatusBadRequest || !strings.Contains(opsMessage(body), want) {
 			t.Errorf("inserting %q: status %d: %s, want 400 saying %s", refused, code, bytes.TrimSpace(body), want)
 		}
 	}
@@ -577,15 +577,25 @@ func (o *opsEnv) checkScreenshots(t *testing.T) {
 func (o *opsEnv) checkVNC(t *testing.T) {
 	path := opsVMPath("h2", "/vnc")
 
+	// main answers the VM's VNC session as JSON, which the UI's viewer reads
+	// (web/vnc.go GetVNC)
 	code, hdr, page := apiGet(t, path)
-	if code != http.StatusOK || !strings.HasPrefix(hdr.Get("Content-Type"), "text/html") {
+	if code != http.StatusOK || !strings.HasPrefix(hdr.Get("Content-Type"), "application/json") {
 		t.Fatalf("GET %s: status %d, Content-Type %q", path, code, hdr.Get("Content-Type"))
 	}
 
-	for _, want := range []string{"<title>h2 - " + opsExp + "</title>", "EXP: " + opsExp + " - VM: h2"} {
-		if !strings.Contains(string(page), want) {
-			t.Errorf("VNC page of h2 lacks %q", want)
-		}
+	var session struct {
+		Experiment string `json:"experiment"`
+		VM         string `json:"vm"`
+		WebSocket  string `json:"websocket"`
+	}
+
+	if err := json.Unmarshal(page, &session); err != nil {
+		t.Fatalf("GET %s: %v: %s", path, err, page)
+	}
+
+	if session.Experiment != opsExp || session.VM != "h2" || !strings.HasSuffix(session.WebSocket, "/vms/h2/vnc/ws") {
+		t.Errorf("VNC session of h2 = %+v, want experiment %s, VM h2 and its vnc/ws path", session, opsExp)
 	}
 
 	if code, _, _ := apiGet(t, opsVMPath("nosuchvm", "/vnc")); code != http.StatusNotFound {
@@ -2060,4 +2070,18 @@ func opsInOrder(events []string, want ...string) bool {
 	}
 
 	return i == len(want)
+}
+
+// opsMessage returns the message of a phenix error answer, unescaped from its
+// JSON, or the body as it is when it is not one.
+func opsMessage(body []byte) string {
+	var answer struct {
+		Message string `json:"message"`
+	}
+
+	if err := json.Unmarshal(body, &answer); err != nil || answer.Message == "" {
+		return string(body)
+	}
+
+	return answer.Message
 }
