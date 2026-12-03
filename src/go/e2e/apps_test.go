@@ -146,8 +146,9 @@ func appsCheckDiscovery(t *testing.T) {
 		}
 	}
 
-	if schedulers := appsListed(phenix(t, "experiment", "schedulers"), "Schedulers:"); !slices.Contains(schedulers, "single-node") {
-		t.Errorf("phenix experiment schedulers lists %v, which lacks the installed single-node scheduler", schedulers)
+	// phenix lists each scheduler as "<name> (<kind>)" above what it does.
+	if out := phenix(t, "experiment", "schedulers"); !appsHasLine(out, "single-node (user)") {
+		t.Errorf("phenix experiment schedulers lacks the installed single-node scheduler:\n%s", out)
 	}
 }
 
@@ -252,8 +253,9 @@ func (c *appsContract) checkScript(t *testing.T) {
 		for _, line := range []string{
 			fmt.Sprintf("vm config memory %d", memory),
 			"vm config schedule " + c.host,
-			`vm config tags "e2e-configure" "1"`,
-			`vm config tags "e2e-pre-start" "2"`,
+			// phenix turns off preprocessing so minimega keeps the values as written
+			`.preprocess false vm config tags "e2e-configure" "1"`,
+			`.preprocess false vm config tags "e2e-pre-start" "2"`,
 			"vm launch kvm " + vm,
 		} {
 			if !appsHasLine(block, line) {

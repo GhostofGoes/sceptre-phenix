@@ -321,11 +321,12 @@ func (o *opsEnv) checkPauseResume(t *testing.T) {
 		t.Errorf("h1 is %s after phenix vm pause, want PAUSED", state)
 	}
 
-	if rows := opsCaptures(t, "h1"); len(rows) != 0 {
-		t.Errorf("pausing h1 left its captures running: %v", rows)
+	// minimega keeps a paused VM's taps, so phenix leaves its captures running.
+	if rows := opsCaptures(t, "h1"); len(rows) != 1 {
+		t.Errorf("pausing h1 changed its captures: %v", rows)
 	}
 
-	if v := opsGetVM(t, "h1"); v.Running || v.State != opsPaused || len(v.Captures) != 0 {
+	if v := opsGetVM(t, "h1"); v.Running || v.State != opsPaused || len(v.Captures) != 1 {
 		t.Errorf("REST reports paused h1 as running %v, state %q, %d captures", v.Running, v.State, len(v.Captures))
 	}
 
@@ -337,6 +338,12 @@ func (o *opsEnv) checkPauseResume(t *testing.T) {
 
 	if v := opsGetVM(t, "h1"); !v.Running || v.State != opsRunning {
 		t.Errorf("REST reports resumed h1 as running %v, state %q", v.Running, v.State)
+	}
+
+	phenix(t, "vm", "capture", "stop", opsExp, "h1")
+
+	if rows := opsCaptures(t, "h1"); len(rows) != 0 {
+		t.Errorf("phenix vm capture stop left captures of h1: %v", rows)
 	}
 }
 
@@ -390,7 +397,11 @@ func (o *opsEnv) checkLabels(t *testing.T) {
 		t.Errorf("minimega tags of h2 = %v after appending tier=2, want role=web and tier=2", tags)
 	}
 
-	note := `say "hi" twice`
+	// minimega cannot take a quote in a tag value as one argument, so phenix refuses it.
+	quoted := phenixFails(t, "vm", "set", opsExp, "h2", "--append-labels", "--label-changes", `note=say "hi" twice`)
+	wantContains(t, "phenix vm set with a quoted label value", quoted, `value of tag "note"`, `contains '"'`)
+
+	note := "say hi twice"
 
 	phenix(t, "vm", "set", opsExp, "h2", "--append-labels", "--label-changes", "note="+note)
 
@@ -410,8 +421,8 @@ func (o *opsEnv) checkLabels(t *testing.T) {
 		"tag_update_mode": "ADD",
 		"tags":            map[string]string{"quote": `a"b`},
 	})
-	if code != http.StatusBadRequest || !strings.Contains(string(body), `label "quote" of VM h2`) {
-		t.Errorf("PATCH label quote=a\"b of h2: status %d %q, want 400 naming h2 and the label", code, bytes.TrimSpace(body))
+	if code != http.StatusBadRequest || !strings.Contains(string(body), `contains '"'`) {
+		t.Errorf("PATCH label quote=a\"b of h2: status %d %q, want 400 refusing the quote", code, bytes.TrimSpace(body))
 	}
 
 	if tags := opsH2Tags(t); tags["note"] != note || tags["quote"] != "" {
@@ -483,16 +494,23 @@ func (o *opsEnv) checkCdrom(t *testing.T) {
 
 	// A host file would be attached by QEMU as root, and a quote made minimega exit when it parsed the
 	// namespaced command again; phenix refuses both before minimega sees them.
-	for _, refused := range []string{"/etc/hostname", `a"b.iso`} {
+	for refused, want := range map[string]string{"/etc/hostname": "VM h2", `a"b.iso`: `contains '"'`} {
 		code, body := api(t, http.MethodPost, path+"?isoPath="+url.QueryEscape(refused), nil)
-		if code != http.StatusBadRequest || !strings.Contains(string(body), "VM h2") {
-			t.Errorf("inserting %q: status %d: %s, want 400 naming h2", refused, code, bytes.TrimSpace(body))
+		if code != http.StatusBadRequest || !strings.Contains(string(body), want) {
+			t.Errorf("inserting %q: status %d: %s, want 400 saying %s", refused, code, bytes.TrimSpace(body), want)
 		}
 	}
 
 	if got := vmInfo(t, opsExp)["h2"]["cdrom"]; got != "" {
 		t.Errorf("minimega cdrom of h2 = %q after the refused discs, want none", got)
 	}
+}
+
+// opsShotWidth is the width phenix takes a screenshot of the given size at.
+func opsShotWidth(size int) int {
+	const step = 200
+
+	return (size + step - 1) / step * step
 }
 
 // checkScreenshots covers W-01 (a) to (d) and the size of cached
@@ -505,13 +523,14 @@ func (o *opsEnv) checkScreenshots(t *testing.T) {
 		t.Fatalf("GET %s: status %d, Content-Type %q: %.200s", path, code, hdr.Get("Content-Type"), data)
 	}
 
-	if w, h := opsPNGSize(t, data); max(w, h) > opsScreenshotSize {
-		t.Errorf("screenshot of h2 is %dx%d, want at most %d on its longer side", w, h, opsScreenshotSize)
+	// phenix rounds the size up to a multiple of 200 pixels, so screenshots share a few cached widths
+	if w, h := opsPNGSize(t, data); max(w, h) > opsShotWidth(opsScreenshotSize) {
+		t.Errorf("screenshot of h2 is %dx%d, want at most %d on its longer side", w, h, opsShotWidth(opsScreenshotSize))
 	}
 
 	if code, _, small := apiGet(t, path+"?size="+strconv.Itoa(opsSmallShot)); code != http.StatusOK {
 		t.Errorf("GET %s?size=%d: status %d", path, opsSmallShot, code)
-	} else if w, h := opsPNGSize(t, small); max(w, h) > opsSmallShot {
+	} else if w, h := opsPNGSize(t, small); max(w, h) > opsShotWidth(opsSmallShot) {
 		t.Errorf("screenshot of h2 at size %d is %dx%d", opsSmallShot, w, h)
 	}
 
@@ -547,7 +566,7 @@ func (o *opsEnv) checkScreenshots(t *testing.T) {
 		return code != http.StatusOK, fmt.Sprintf("status %d", code)
 	})
 
-	if code != http.StatusConflict || !strings.Contains(string(body), "VM is not running") {
+	if code != http.StatusConflict || !strings.Contains(string(body), "VM h2 is not running") {
 		t.Errorf("screenshot of paused h2: status %d %q, want 409 saying the VM is not running", code, bytes.TrimSpace(body))
 	}
 }
@@ -771,8 +790,8 @@ func (o *opsEnv) checkSnapshotNoDiskSnapshot(t *testing.T) {
 		t.Fatal("snapshot of hn, which has snapshot: false, succeeded")
 	}
 
-	if code != http.StatusBadRequest || !strings.Contains(string(body), "cannot snapshot VM hn: it runs with snapshot: false") {
-		t.Errorf("snapshot of hn: status %d %q, want 400 naming hn and its snapshot: false", code, bytes.TrimSpace(body))
+	if code != http.StatusConflict || !strings.Contains(string(body), "VM hn: snapshot flag is not set") {
+		t.Errorf("snapshot of hn: status %d %q, want 409 naming hn and its snapshot flag", code, bytes.TrimSpace(body))
 	}
 
 	opsWaitState(t, "hn", opsRunning)
@@ -800,7 +819,7 @@ func (o *opsEnv) checkSnapshotPaused(t *testing.T) {
 	defer opsResume(t, "h1")
 
 	code, body := api(t, http.MethodPost, opsVMPath("h1", "/snapshots"), map[string]string{"filename": "s2c"})
-	if code == http.StatusNoContent || !strings.Contains(string(body), "VM is not running") {
+	if code == http.StatusNoContent || !strings.Contains(string(body), "VM h1 is not running") {
 		t.Errorf("snapshot of paused h1: status %d: %s", code, bytes.TrimSpace(body))
 	}
 
@@ -1262,8 +1281,8 @@ func (o *opsEnv) checkCommit(t *testing.T) {
 	}
 
 	for filename, want := range map[string]string{
-		"../e2e-ops-commit.qc2": "invalid file name",
-		iso:                     "invalid file name",
+		"../e2e-ops-commit.qc2": "is not a bare file name",
+		iso:                     "is not a bare file name",
 		opsISOImage:             "disk image already exists",
 	} {
 		code, body := api(t, http.MethodPost, path, map[string]string{"filename": filename})

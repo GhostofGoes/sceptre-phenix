@@ -171,7 +171,7 @@ func TestNetCapturesAndNetflow(t *testing.T) {
 
 	t.Run("VMs run on the experiment's default bridge", func(t *testing.T) { netCheckBridge(t, exp) })
 	t.Run("P-02 capture start rejects unknown interfaces", func(t *testing.T) { netCheckBadInterfaces(t, ns) })
-	t.Run("P-04 pause stops a VM's captures first", func(t *testing.T) { netCheckPause(t, ns) })
+	t.Run("P-04 pause leaves a VM's captures running", func(t *testing.T) { netCheckPause(t, ns) })
 	t.Run("P-04 shutdown stops a VM's captures first", func(t *testing.T) { netCheckShutdown(t, ns) })
 
 	if !t.Run("guests register with C2 and reach each other", func(t *testing.T) {
@@ -198,7 +198,7 @@ func TestNetNetflowRefusals(t *testing.T) {
 	netCleanupHost(t, netPhxExp, "")
 
 	t.Run("an unknown experiment", func(t *testing.T) {
-		netWantStatus(t, http.MethodPost, "/experiments/"+netMissingExp+"/netflow", http.StatusBadRequest, "unable to find experiment")
+		netWantStatus(t, http.MethodPost, "/experiments/"+netMissingExp+"/netflow", http.StatusNotFound, "unable to find experiment")
 
 		if _, ok := mmNamespaces(t)[netMissingExp]; ok {
 			t.Errorf("a netflow request for the unknown experiment %s created its minimega namespace", netMissingExp)
@@ -213,7 +213,7 @@ func TestNetNetflowRefusals(t *testing.T) {
 
 		netWantStatus(t, http.MethodPost, flow, http.StatusConflict, "cannot start netflow on stopped experiment")
 		netWantStatus(t, http.MethodGet, flow, http.StatusNotFound, "")
-		netWantStatus(t, http.MethodDelete, flow, http.StatusNotFound, "not found")
+		netWantStatus(t, http.MethodDelete, flow, http.StatusNotFound, "no netflow capture is running")
 		netWantStatus(t, http.MethodGet, flow+"/ws", http.StatusNotFound, "not found")
 
 		for _, c := range []struct {
@@ -241,9 +241,9 @@ func TestNetNetflowRefusals(t *testing.T) {
 			}
 		}
 
-		if code, body := api(t, http.MethodPost, "/experiments/"+exp.name+"/vms/h1/start", nil); code != http.StatusBadRequest ||
-			!strings.Contains(string(body), "experiment not running") {
-			t.Errorf("POST vms/h1/start on a stopped experiment = %d %q, want 400 saying it is not running", code, body)
+		if code, body := api(t, http.MethodPost, "/experiments/"+exp.name+"/vms/h1/start", nil); code != http.StatusConflict ||
+			!strings.Contains(string(body), "experiment "+exp.name+" is not running") {
+			t.Errorf("POST vms/h1/start on a stopped experiment = %d %q, want 409 saying it is not running", code, body)
 		}
 
 		if _, ok := mmNamespaces(t)[exp.name]; ok && !hadNamespace {
@@ -425,21 +425,16 @@ func netCheckPause(t *testing.T, ns string) {
 		t.Errorf("a capture file name with ../ escaped the experiment files directory (stat: %v)", err)
 	}
 
-	// Pause sends the capture delete and `vm stop` back to back, too close
-	// together for a sampler to see them overlap, so the order is read from
-	// the requests minimega logged.
+	// phenix leaves a paused VM's captures running: minimega keeps its taps,
+	// so a capture goes on when the VM resumes.
 	requests := coreMMDebugLog(t, func() { phenix(t, "vm", "pause", ns, "h1") })
-	netWantRequestOrder(t, requests,
-		`namespace "`+regexp.QuoteMeta(ns)+`" capture pcap delete vm h1\b`,
-		`namespace "`+regexp.QuoteMeta(ns)+`" vm stop h1\b`,
-	)
+	netWantNoRequest(t, requests, `namespace "`+regexp.QuoteMeta(ns)+`" capture pcap delete vm h1\b`)
 
 	if state := vmInfo(t, ns)["h1"]["state"]; state != "PAUSED" {
 		t.Errorf("h1 is %q after phenix vm pause, want PAUSED", state)
 	}
 
-	netWantCaptures(t, ns, nil)
-	t.Logf("h1cap.pcap holds %d frames", len(netReadPcap(t, netPcapPath(ns, "h1cap.pcap"))))
+	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcap"})
 
 	if out := phenixFails(t, "vm", "capture", "start", ns, "h1", "0", "h1again"); !strings.Contains(out, "VM is not running") {
 		t.Errorf("capture start on paused h1 failed without saying the VM is not running:\n%s", out)
@@ -447,9 +442,25 @@ func netCheckPause(t *testing.T, ns string) {
 
 	phenix(t, "vm", "resume", ns, "h1")
 	netWantState(t, ns, "h1", netStateRun)
+	netWantCaptures(t, ns, map[string]string{"h1:0": "h1cap.pcap"})
 
-	// Resuming a VM does not resume the captures pausing it stopped.
+	phenix(t, "vm", "capture", "stop", ns, "h1")
 	netWantCaptures(t, ns, nil)
+	t.Logf("h1cap.pcap holds %d frames", len(netReadPcap(t, netPcapPath(ns, "h1cap.pcap"))))
+}
+
+// netWantNoRequest checks that minimega received no request matching re
+// among the log lines.
+func netWantNoRequest(t *testing.T, lines []string, re string) {
+	t.Helper()
+
+	match := regexp.MustCompile(re)
+
+	for _, line := range lines {
+		if m := coreRequestLine.FindStringSubmatch(line); m != nil && match.MatchString(m[1]) {
+			t.Errorf("minimega received %q", m[1])
+		}
+	}
 }
 
 func netCheckShutdown(t *testing.T, ns string) {
@@ -627,6 +638,9 @@ func netCheckVMCaptures(t *testing.T, ns string) {
 	netCheckStopWithoutCaptures(t, ns)
 }
 
+// netNoCaptures matches phenix's refusal to stop captures k1 does not run.
+var netNoCaptures = regexp.MustCompile(`no captures? runs? on (interface \d+ of )?VM k1\b`)
+
 // netCheckStopWithoutCaptures checks that stopping captures k1 does not have
 // fails and says so, through the CLI and REST.
 func netCheckStopWithoutCaptures(t *testing.T, ns string) {
@@ -642,8 +656,9 @@ func netCheckStopWithoutCaptures(t *testing.T, ns string) {
 	path := "/experiments/" + ns + "/vms/k1/captures"
 
 	for _, query := range []string{"", "?iface=0"} {
-		if code, body := api(t, http.MethodDelete, path+query, nil); code < 400 || !strings.Contains(string(body), "no captures exist") {
-			t.Errorf("DELETE %s%s without captures = %d %q, want an error saying no captures exist", path, query, code, body)
+		// "no captures run on VM k1", or "no capture runs on interface 0 of VM k1"
+		if code, body := api(t, http.MethodDelete, path+query, nil); code != http.StatusNotFound || !netNoCaptures.Match(body) {
+			t.Errorf("DELETE %s%s without captures = %d %q, want 404 saying no captures run on k1", path, query, code, body)
 		}
 	}
 
@@ -686,33 +701,37 @@ func netCheckFiles(t *testing.T, ns string) {
 
 	echo := netCountK1K2Echo(netParsePcap(t, "a0.pcap", data))
 
-	for _, query := range []string{"?path=a0.pcap", ""} {
-		netWantDownload(t, ns, "a0.pcap"+query, data, echo)
-	}
+	// phenix names the file in the path query; the last path segment only
+	// names the download
+	netWantDownload(t, ns, "a0.pcap?path=a0.pcap", data, echo)
 
 	apiOK(t, http.MethodPost, "/experiments/"+ns+"/vms/k2/captures", map[string]any{"interface": 0, "filename": "b"}, nil)
 	netWantCaptures(t, ns, map[string]string{"k2:0": "b.pcap"})
 
-	netWantDownload(t, ns, "a0.pcap", data, echo)
+	netWantDownload(t, ns, "a0.pcap?path=a0.pcap", data, echo)
 
-	for _, file := range []string{"b.pcap", "b.pcap?path=b.pcap"} {
-		code, _, body := apiGet(t, "/experiments/"+ns+"/files/"+file)
-		if code != http.StatusBadRequest || !strings.Contains(string(body), "capture still in progress") {
-			t.Errorf("GET files/%s while b.pcap is captured = %d %q, want 400 capture still in progress", file, code, body)
-		}
+	if code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcap?path=b.pcap"); code != http.StatusBadRequest ||
+		!strings.Contains(string(body), "minimega is still writing a capture to b.pcap") {
+		t.Errorf("GET files/b.pcap while b.pcap is captured = %d %q, want 400 capture still in progress", code, body)
 	}
 
-	for _, file := range []string{"missing.pcap", "x?path=" + url.QueryEscape("../../../../etc/hostname")} {
+	for file, want := range map[string]struct {
+		code int
+		text string
+	}{
+		"missing.pcap?path=missing.pcap":                        {http.StatusNotFound, "file not found"},
+		"x?path=" + url.QueryEscape("../../../../etc/hostname"): {http.StatusBadRequest, "invalid file path"},
+	} {
 		code, _, body := apiGet(t, "/experiments/"+ns+"/files/"+file)
-		if code < 400 || !strings.Contains(string(body), "file not found") {
-			t.Errorf("GET files/%s = %d %q, want file not found", file, code, body)
+		if code != want.code || !strings.Contains(string(body), want.text) {
+			t.Errorf("GET files/%s = %d %q, want %d %s", file, code, body, want.code, want.text)
 		}
 	}
 
 	apiOK(t, http.MethodDelete, "/experiments/"+ns+"/vms/k2/captures?iface=0", nil, nil)
 	netWantCaptures(t, ns, nil)
 
-	code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcap")
+	code, _, body := apiGet(t, "/experiments/"+ns+"/files/b.pcap?path=b.pcap")
 	if code != http.StatusOK {
 		t.Fatalf("GET files/b.pcap after its capture stopped = %d %q, want 200", code, body)
 	}
@@ -999,7 +1018,7 @@ func netCheckNetflow(t *testing.T, ns string) {
 		t.Errorf("minimega netflow capture %v, want bridge %s, mode ascii, path udp:%s:<port>", row, netBridge, headnode(t))
 	}
 
-	netWantStatus(t, http.MethodPost, flow, http.StatusBadRequest, "neflow already started for experiment")
+	netWantStatus(t, http.MethodPost, flow, http.StatusConflict, "netflow already started for experiment")
 
 	ws := netOpenFlowWS(t, ns)
 
@@ -1019,7 +1038,7 @@ func netCheckNetflow(t *testing.T, ns string) {
 	netWantStatus(t, http.MethodDelete, flow, http.StatusNoContent, "")
 	ws.waitClosed(t, netWSCloseWait)
 
-	netWantStatus(t, http.MethodDelete, flow, http.StatusNotFound, "not found")
+	netWantStatus(t, http.MethodDelete, flow, http.StatusNotFound, "no netflow capture is running")
 	netWantStatus(t, http.MethodGet, flow, http.StatusNotFound, "")
 	netWantStatus(t, http.MethodGet, flow+"/ws", http.StatusNotFound, "not found")
 

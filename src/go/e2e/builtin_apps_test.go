@@ -1291,7 +1291,7 @@ func TestBuiltinGuestApps(t *testing.T) {
 
 	t.Run("SC-05 an unknown run ID is refused", func(t *testing.T) {
 		out := phenixFails(t, "experiment", "scorch", name, "--run", "9")
-		wantContains(t, "phenix experiment scorch -r 9", out, "invalid Scorch run ID")
+		wantContains(t, "phenix experiment scorch -r 9", out, "has no Scorch run 9")
 	})
 
 	t.Run("SC-04 REST run 3 and component output", func(t *testing.T) { builtinCheckScorchREST(t, name) })
@@ -1989,7 +1989,13 @@ func builtinCheckScorchBreak(t *testing.T, name string) {
 
 	// phenix ui refuses a second run of a running experiment with 409, as
 	// scorchexe.Check refuses it (web/scorch/handlers.go StartPipeline).
-	if code, body := api(t, http.MethodPost, path, nil); code != http.StatusConflict || !strings.Contains(string(body), "already running") {
+	if code, body := api(
+		t,
+		http.MethodPost,
+		path,
+		nil,
+	); code != http.StatusConflict ||
+		!strings.Contains(string(body), "Scorch run already executing") {
 		t.Errorf("second POST %s: status %d %s, want 409 saying SCORCH is already running", path, code, body)
 	}
 
@@ -2795,7 +2801,7 @@ func builtinCheckVyatta(t *testing.T, name string) {
 		t.Errorf("y1.boot does not start with #!/bin/vbash:\n%s", y1)
 	}
 
-	builtinWantLines(t, "y1.boot", y1, "set system host-name y1", "set interface ethernet eth0 address 10.60.0.253/24")
+	builtinWantLines(t, "y1.boot", y1, "set system host-name y1", "set interfaces ethernet eth0 address 10.60.0.253/24")
 
 	mountDisk(t, builtinSnapshot(t, name, "v1"), 1, "-r", "ro,noload", func(root string) {
 		if got, _ := guestFile(root, "opt/vyatta/etc/config/config.boot"); got != v1 {
@@ -3174,7 +3180,7 @@ func builtinCheckTapValidation(t *testing.T) {
 
 		wantLacks(t, "experiment start "+name, out, "panic:")
 		wantContains(t, "experiment start "+name, out,
-			`external access for the tap on VLAN LAN needs an IP address with a prefix length`, `got "10.10.0.201"`)
+			`tap ip is not an address in CIDR form: tap for VLAN LAN has ip "10.10.0.201"`)
 
 		builtinWantNoNamespace(t, name)
 
@@ -3232,11 +3238,11 @@ func builtinCheckTapValidation(t *testing.T) {
             ip: 10.0.0.1/24 dev lo`))
 		exp.with(t).start()
 
-		const noMask = `external access for the tap on VLAN LAN needs an IP address with a prefix length`
+		const noMask = `tap ip is not an address in CIDR form: tap for VLAN LAN has ip `
 
 		for run, wants := range [][]string{
-			{noMask, `got "10.10.0.221"`},
-			{noMask, `got "10.10.0.222"`},
+			{noMask + `"10.10.0.221"`},
+			{noMask + `"10.10.0.222"`},
 			{`the VLAN of a tap must be one word`, `got "LAN bridge x"`},
 			{`the tap on VLAN LAN needs an IP address, optionally with a prefix length`, `got "10.0.0.1/24 dev lo"`},
 		} {
