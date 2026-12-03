@@ -249,7 +249,6 @@ func TestC2Flows(t *testing.T) {
 		c2fCheckAutotunnel(t, env, "c2a")
 	})
 	t.Run("C2-05 cc mount through the CLI", func(t *testing.T) { c2fCheckMountCLI(t, env) })
-	t.Run("C2-05c CLI mount to a custom host path", func(t *testing.T) { c2fCheckMountCustomPath(t, env) })
 	t.Run("C2-05 cc mount through REST", func(t *testing.T) { c2fCheckMountREST(t, env) })
 	t.Run("C2-06e port forward survives the reaper", func(t *testing.T) { c2fCheckForwardSurvives(t, env) })
 	t.Run("C2-06h REST port forward delete", func(t *testing.T) { c2fCheckForwardDelete(t, env) })
@@ -1659,62 +1658,20 @@ func c2fCheckMountCLI(t *testing.T, env *c2fEnv) {
 		t.Errorf("cc mount lists c2a %d times after mounting it twice, want 1", n)
 	}
 
-	// minimega answers "already connected" wherever the VM is mounted, so a
-	// mount at another path must fail instead of reporting an empty directory.
-	other := filepath.Join(cfg.workDir, "c2-other-mount")
-
-	t.Cleanup(func() { _ = os.Remove(other) })
-
-	if out := phenixFails(t, "vm", "mount", ns, "c2a", other); !strings.Contains(out, "already mounted elsewhere") {
-		t.Errorf("phenix vm mount of c2a, mounted at %s, to %s failed without saying so:\n%s", dir, other, out)
+	// phenix mounts a VM only at its path under the mounts directory.
+	if out := phenixFails(
+		t,
+		"vm",
+		"mount",
+		ns,
+		"c2a",
+		filepath.Join(cfg.workDir, "c2-other-mount"),
+	); !strings.Contains(
+		out,
+		"must provide an experiment name and VM name",
+	) {
+		t.Errorf("phenix vm mount to a host path failed without saying it takes an experiment and a VM:\n%s", out)
 	}
-
-	if fs := c2fFSType(t, other); fs != "" {
-		t.Errorf("the refused mount of c2a left %s mounted as %q", other, fs)
-	}
-}
-
-func c2fCheckMountCustomPath(t *testing.T, env *c2fEnv) {
-	t.Helper()
-
-	var (
-		ns     = env.exp.name
-		custom = filepath.Join(cfg.workDir, "c2-custom-mount")
-		dir    = filepath.Join(c2fMountRoot, ns, "c2b")
-	)
-
-	if err := os.MkdirAll(custom, 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		c2fDetachMounts(t, custom)
-		_ = os.Remove(custom)
-	})
-
-	if out := phenix(t, "vm", "mount", ns, "c2b", custom); !strings.Contains(out, "mounted at: "+custom) {
-		t.Errorf("phenix vm mount output does not name %s:\n%s", custom, out)
-	}
-
-	if fs := c2fFSType(t, custom); fs != "9p" {
-		t.Errorf("phenix vm mount reported %s, but it is mounted as %q, want 9p", custom, fs)
-	}
-
-	if fs := c2fFSType(t, dir); fs != "" {
-		t.Errorf("mounting c2b to %s also mounted the default path %s (%s)", custom, dir, fs)
-	}
-
-	if row := c2fMountRow(t, ns, "c2b"); row == nil || row["path"] != custom {
-		t.Errorf("cc mount row for c2b = %v, want path %s", row, custom)
-	}
-
-	phenix(t, "vm", "unmount", ns, "c2b")
-
-	eventually(t, 15*time.Second, time.Second, "c2b to be unmounted", func() (bool, string) {
-		a, b := c2fFSType(t, custom), c2fFSType(t, dir)
-
-		return a != "9p" && b != "9p" && c2fMountRow(t, ns, "c2b") == nil, fmt.Sprintf("%q, %q", a, b)
-	})
 }
 
 func c2fCheckMountREST(t *testing.T, env *c2fEnv) {

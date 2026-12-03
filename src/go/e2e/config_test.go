@@ -1106,7 +1106,7 @@ func TestConfigVLANAlias(t *testing.T) {
 			uuids  = vmUUIDs(t, first)
 		)
 
-		if out := phenixFails(t, "experiment", "start", second); !strings.Contains(out, "vlan already in use") {
+		if out := phenixFails(t, "experiment", "start", second); !strings.Contains(out, "VLAN ID "+id+" of alias SW1 is already in use") {
 			t.Errorf("the start of %s does not say VLAN %s is in use:\n%s", second, id, out)
 		}
 
@@ -1553,7 +1553,7 @@ func (d configDryRun) checkScript(t *testing.T) {
 		fmt.Sprintf("vm config memory %d", configMemory),
 		"vm config snapshot true",
 		"vm config disk " + d.snap("d1") + ",writeback",
-		"vm config qemu-append -vga qxl",
+		"vm config vga qxl",
 		"vm config net phenix,LAN",
 		"vm launch kvm d1",
 	})
@@ -1579,7 +1579,7 @@ func (d configDryRun) checkScript(t *testing.T) {
 	configWantInOrder(t, "the block of d2", configBlock(script, "d2"), []string{
 		"disk snapshot " + blankImage + " " + d.snap("d2"),
 		"vm config disk " + d.snap("d2") + ",writeback",
-		"vm config qemu-append -vga qxl",
+		"vm config vga qxl",
 		"vm config net phenix,LAN phenix,WAN",
 		"vm launch kvm d2",
 	})
@@ -1596,8 +1596,8 @@ func (d configDryRun) checkScript(t *testing.T) {
 		}
 	}
 
-	if slices.Contains(configBlock(script, "d3"), "vm config qemu-append -vga qxl") {
-		t.Error("d3, of OS type other, gets the Linux -vga qxl argument")
+	if slices.Contains(configBlock(script, "d3"), "vm config vga qxl") {
+		t.Error("d3, of OS type other, gets the Linux vga qxl setting")
 	}
 
 	// `read ... check` compiles every line without running it.

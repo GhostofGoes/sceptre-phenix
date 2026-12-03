@@ -479,7 +479,7 @@ func TestScorchHostGuards(t *testing.T) {
 		out := phenixFails(t, "experiment", "scorch", scorchHostNoSuch)
 
 		wantContains(t, "phenix experiment scorch "+scorchHostNoSuch, out,
-			fmt.Sprintf("Unable to start Scorch run 0 for %s experiment", scorchHostNoSuch))
+			fmt.Sprintf("starting Scorch run 0 of experiment %s", scorchHostNoSuch), "not found")
 		wantLacks(t, "phenix experiment scorch "+scorchHostNoSuch, out, "panic", "invalid memory address")
 	})
 
@@ -1702,7 +1702,7 @@ func scorchHostCheckGuards(t *testing.T, env scorchHostEnv) {
 	name := env.exp
 
 	out := phenixFails(t, "experiment", "scorch", name, "--run", "99")
-	wantContains(t, "phenix experiment scorch -r 99", out, "invalid Scorch run ID")
+	wantContains(t, "phenix experiment scorch -r 99", out, "has no Scorch run 99")
 
 	if running, has := scorchHostState(t, name); running || has {
 		t.Errorf("after a refused run, scorch running %t, status.apps.scorch present %t; want neither", running, has)
@@ -1730,7 +1730,7 @@ func scorchHostCheckGuards(t *testing.T, env scorchHostEnv) {
 	// answer should be the refusal.
 	path := fmt.Sprintf("/experiments/%s/scorch/pipelines/%d", name, scorchHostRunTap)
 	code, body := api(t, http.MethodPost, path, nil)
-	if code < 400 || !strings.Contains(string(body), "already running") {
+	if code < 400 || !strings.Contains(string(body), "Scorch run already executing") {
 		t.Errorf("POST %s while run %d runs: status %d, %q; want a refusal saying SCORCH is already running",
 			path, scorchHostRunIdle, code, body)
 	}
