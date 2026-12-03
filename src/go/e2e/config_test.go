@@ -944,38 +944,24 @@ func TestConfigVLANRange(t *testing.T) {
 		configCreateTopology(t, name, configSwitchTopology("10.50.2"))
 		adopt(t, name)
 
-		// The minimega script renders a range only when both ends are set, so
-		// one end alone would be ignored.
+		// phenix takes an open end as the lowest or highest VLAN ID, as its
+		// VLAN view does, so minimega gets the range the view shows.
 		for _, c := range []struct {
 			flags []string
 			want  string
 		}{
-			{flags: []string{"--vlan-min", "320"}, want: "max VLAN ID is unset while min VLAN ID is 320"},
-			{flags: []string{"--vlan-max", "330"}, want: "min VLAN ID is unset while max VLAN ID is 330"},
+			{flags: []string{"--vlan-min", "320"}, want: "vlans range 320 4094"},
+			{flags: []string{"--vlan-max", "330"}, want: "vlans range 1 330"},
 		} {
-			args := append([]string{"experiment", "create", name, "--topology", name}, c.flags...)
+			phenix(t, append([]string{"experiment", "create", name, "--topology", name}, c.flags...)...)
+			phenix(t, "experiment", "start", name, "--dry-run")
 
-			if out := phenixFails(t, args...); !strings.Contains(out, c.want) {
-				t.Errorf("phenix %s was refused for another reason, want %q:\n%s", strings.Join(args, " "), c.want, out)
+			if script := configScript(t, name); !configHasLine(script, c.want) {
+				t.Errorf("the dry run of %s with %v renders no %q:\n%s", name, c.flags, c.want, script)
 			}
 
-			phenixFails(t, "config", "get", "experiment/"+name)
-		}
-
-		// A start refuses one end too, before minimega hears of the experiment.
-		phenix(t, "experiment", "create", name, "--topology", name)
-
-		if out := phenixFails(t, "experiment", "start", name, "--vlan-min", "320"); !strings.Contains(
-			out, "max VLAN ID is unset while min VLAN ID is 320",
-		) {
-			t.Errorf("the start with only --vlan-min failed for another reason:\n%s", out)
-		}
-
-		configWantNoNamespace(t, name)
-
-		if doc := configGetDoc(t, name); doc.Status.StartTime != "" || doc.Spec.VLANs.Min != 0 || doc.Spec.VLANs.Max != 0 {
-			t.Errorf("status.startTime %q, spec.vlans range %d-%d after the refused start, want none",
-				doc.Status.StartTime, doc.Spec.VLANs.Min, doc.Spec.VLANs.Max)
+			phenix(t, "experiment", "stop", name)
+			phenix(t, "experiment", "delete", name)
 		}
 	})
 
@@ -988,15 +974,25 @@ func TestConfigVLANRange(t *testing.T) {
 		configCreateTopology(t, name, configSwitchTopology("10.50.4"))
 		adopt(t, name)
 
-		if out := phenixFails(t, "experiment", "create", name, "--topology", name,
-			"--vlan-min", strconv.Itoa(lo), "--vlan-max", strconv.Itoa(hi)); !strings.Contains(out, "must be less than max") {
+		if out := phenixFails(
+			t,
+			"experiment",
+			"create",
+			name,
+			"--topology",
+			name,
+			"--vlan-min",
+			strconv.Itoa(lo),
+			"--vlan-max",
+			strconv.Itoa(hi),
+		); !strings.Contains(out, "the range 360–350 is not within 1–4094, lowest first") {
 			t.Errorf("experiment create refused the VLAN range %d-%d for another reason:\n%s", lo, hi, out)
 		}
 
 		phenixFails(t, "config", "get", "experiment/"+name)
 
 		if out := phenixFails(t, "vlan", "range", name, strconv.Itoa(lo), strconv.Itoa(hi)); !strings.Contains(
-			out, "must be less than max",
+			out, "the VLAN range minimum 360 is greater than the maximum 350",
 		) {
 			t.Errorf("phenix vlan range refused the inverted range for another reason:\n%s", out)
 		}
@@ -1008,15 +1004,16 @@ func TestConfigVLANRange(t *testing.T) {
 		configCreateTopology(t, name, configSwitchTopology("10.50.5"))
 		adopt(t, name)
 
-		// minimega takes VLAN IDs below 4096, so a range's max is 4096 at most,
-		// and refuses a range whose max is not above its min.
+		// phenix takes VLAN IDs 1-4094, and minimega allocates from [min, max),
+		// so a range whose max is not above its min holds no VLAN.
 		for _, c := range []struct {
 			flags []string
 			want  string
 		}{
-			{flags: []string{"--vlan-min", "4096", "--vlan-max", "4096"}, want: "min VLAN ID 4096 is outside 1-4095"},
-			{flags: []string{"--vlan-min", "300", "--vlan-max", "4097"}, want: "max VLAN ID 4097 is outside 2-4096"},
-			{flags: []string{"--vlan-min", "350", "--vlan-max", "350"}, want: "min VLAN ID must be less than max VLAN ID"},
+			{flags: []string{"--vlan-min", "4096", "--vlan-max", "4096"}, want: "the range 4096–4096 is not within 1–4094"},
+			{flags: []string{"--vlan-min", "300", "--vlan-max", "4097"}, want: "the range 300–4097 is not within 1–4094"},
+			// minimega allocates from [min, max), so this range holds no VLAN
+			{flags: []string{"--vlan-min", "350", "--vlan-max", "350"}, want: "the range 350–350"},
 		} {
 			args := append([]string{"experiment", "create", name, "--topology", name}, c.flags...)
 
