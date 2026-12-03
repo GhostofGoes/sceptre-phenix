@@ -1730,7 +1730,10 @@ func scorchHostCheckGuards(t *testing.T, env scorchHostEnv) {
 	// answer should be the refusal.
 	path := fmt.Sprintf("/experiments/%s/scorch/pipelines/%d", name, scorchHostRunTap)
 	code, body := api(t, http.MethodPost, path, nil)
-	if code < 400 || !strings.Contains(string(body), "Scorch run already executing") {
+	// main refuses a pipeline while any run of the experiment runs ("the Scorch
+	// app is already running") or this run ("Scorch run already executing")
+	if code != http.StatusConflict ||
+		!strings.Contains(string(body), "already running") && !strings.Contains(string(body), "already executing") {
 		t.Errorf("POST %s while run %d runs: status %d, %q; want a refusal saying SCORCH is already running",
 			path, scorchHostRunIdle, code, body)
 	}
