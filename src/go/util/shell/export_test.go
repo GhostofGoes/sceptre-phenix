@@ -1,8 +1,6 @@
 package shell
 
-import (
-	"time"
-)
+import "time"
 
 // WithKillDelay returns a Shell that waits d, not killDelay, before it sends
 // SIGKILL and before it stops the read of the output.
