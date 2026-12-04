@@ -437,10 +437,38 @@ func vmTargetNamesForCommand(cmd *cobra.Command, args []string) (string, []strin
 	return expName, names, nil
 }
 
+// runningVMTargetNames is vmTargetNamesForCommand for a command that changes VMs in minimega. It refuses an
+// experiment that does not run before it asks minimega anything, as minimega would create the stopped experiment's
+// namespace and answer only that it has no such VM.
+func runningVMTargetNames(cmd *cobra.Command, args []string) (string, []string, error) {
+	if len(args) >= 1 {
+		if err := checkExperimentRunning(args[0]); err != nil {
+			return "", nil, err
+		}
+	}
+
+	return vmTargetNamesForCommand(cmd, args)
+}
+
+// checkExperimentRunning returns an error wrapping vm.ErrExperimentNotRunning unless the experiment expName runs, or
+// the error of reading it.
+func checkExperimentRunning(expName string) error {
+	exp, err := experiment.Get(expName)
+	if err != nil {
+		return fmt.Errorf("getting experiment %s: %w", expName, err)
+	}
+
+	if !exp.Running() {
+		return fmt.Errorf("experiment %s: %w", expName, vm.ErrExperimentNotRunning)
+	}
+
+	return nil
+}
+
 // Calls the appropriate VM API function for a command with one or more VMs specified by the user and handles error humanization and logging for the command
 // This function assumes that the function passed to fn accepts two string arguments for the experiment name and VM name and returns an error if the operation was unsuccessful.
 func processVariableVMsArgument(fn func(expName, vmName string) error, cmd *cobra.Command, args []string, opDesc, opPast string) error {
-	expName, vmNames, err := vmTargetNamesForCommand(cmd, args)
+	expName, vmNames, err := runningVMTargetNames(cmd, args)
 	if err != nil {
 		return err
 	}
@@ -477,7 +505,7 @@ func processVMChange(cmd *cobra.Command, args []string, dry dryRun, c vmChange) 
 		return processVariableVMsArgument(withoutContext(c.change), cmd, args, c.desc, c.past)
 	}
 
-	expName, vmNames, err := vmTargetNamesForCommand(cmd, args)
+	expName, vmNames, err := runningVMTargetNames(cmd, args)
 	if err != nil {
 		return err
 	}
