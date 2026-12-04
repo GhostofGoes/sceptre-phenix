@@ -3147,7 +3147,7 @@ func builtinCheckTapValidation(t *testing.T) {
 		)
 
 		out := phenixFails(t, "experiment", "start", name)
-		wantContains(t, "experiment start "+name, out, "tap already created for VLAN LAN")
+		wantContains(t, "experiment start "+name, out, "more than one tap for VLAN LAN")
 		builtinWantNoNamespace(t, name)
 
 		if left := builtinNewTaps(t, before, "-tapapp"); len(left) > 0 {
