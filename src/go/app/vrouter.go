@@ -966,12 +966,23 @@ func generateSecret(n int) string {
 	return string(b)
 }
 
+// noSuchRouter starts minimega's error for clearing the config of a VM that has none staged yet.
+const noSuchRouter = "no such router "
+
 // configureRouter sends the minimega router commands that configure node, a
 // minirouter in namespace ns, with run. app is the vrouter app of the scenario, or nil.
 //
 //nolint:cyclop,funlen,gocyclo,maintidx // complex logic
 func configureRouter(run func(*mmcli.Command) error, ns string, node ifaces.NodeSpec, app ifaces.ScenarioApp) error {
 	cmd := mmcli.NewNamespacedCommand(ns)
+
+	// drop what an earlier post-start staged, so that a re-run adds each value once rather than failing on an
+	// interface address the router already has
+	cmd.Command = "clear router " + node.General().Hostname()
+
+	if err := run(cmd); err != nil && !strings.Contains(err.Error(), noSuchRouter) {
+		return fmt.Errorf("clearing config for router %s: %w", node.General().Hostname(), err)
+	}
 
 	for idx, iface := range node.Network().Interfaces() {
 		switch strings.ToLower(iface.Proto()) {
