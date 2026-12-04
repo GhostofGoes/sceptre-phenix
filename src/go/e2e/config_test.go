@@ -1550,7 +1550,6 @@ func (d configDryRun) checkScript(t *testing.T) {
 		fmt.Sprintf("vm config memory %d", configMemory),
 		"vm config snapshot true",
 		"vm config disk " + d.snap("d1") + ",writeback",
-		"vm config vga qxl",
 		"vm config net phenix,LAN",
 		"vm launch kvm d1",
 	})
@@ -1576,7 +1575,6 @@ func (d configDryRun) checkScript(t *testing.T) {
 	configWantInOrder(t, "the block of d2", configBlock(script, "d2"), []string{
 		"disk snapshot " + blankImage + " " + d.snap("d2"),
 		"vm config disk " + d.snap("d2") + ",writeback",
-		"vm config vga qxl",
 		"vm config net phenix,LAN phenix,WAN",
 		"vm launch kvm d2",
 	})
@@ -1593,8 +1591,11 @@ func (d configDryRun) checkScript(t *testing.T) {
 		}
 	}
 
-	if slices.Contains(configBlock(script, "d3"), "vm config vga qxl") {
-		t.Error("d3, of OS type other, gets the Linux vga qxl setting")
+	// A VM whose topology sets no vga gets minimega's default video card.
+	for _, vm := range []string{"d1", "d2", "d3"} {
+		if vga := configLinesWithPrefix(strings.Join(configBlock(script, vm), "\n"), "vm config vga"); len(vga) > 0 {
+			t.Errorf("%s sets a video card, but its topology sets no vga: %q", vm, vga)
+		}
 	}
 
 	// `read ... check` compiles every line without running it.
