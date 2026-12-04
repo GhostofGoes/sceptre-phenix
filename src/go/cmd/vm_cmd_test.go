@@ -188,8 +188,10 @@ func (f vmCmdMinimega) handle(cmd mmtest.Command) []*minicli.Response {
 // state, with the time in capture file names replaced by TIME.
 func vmCmdChanges(cmds []mmtest.Command) []string {
 	var (
-		reads     = regexp.MustCompile(`^(cc client|vm info|vm info summary|capture|host|args|version|mesh send head disk info .*)$`)
-		timestamp = regexp.MustCompile(`_\d{8}_\d{4}\.pcap`)
+		reads = regexp.MustCompile(
+			`^(cc client|vm info|vm info summary|capture|host|args|version|mesh send head disk info .*|file list .*|mesh send all file list .*)$`,
+		)
+		timestamp = regexp.MustCompile(`_\d{8}_\d{6}\.pcap`)
 		changes   []string
 	)
 

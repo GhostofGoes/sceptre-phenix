@@ -14,6 +14,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/util/file"
 	"phenix/util/mm"
+	"phenix/util/plog"
 )
 
 var (
@@ -469,6 +470,7 @@ func startMatchingCaptures(
 		matchedVMs []string
 		started    = make(map[string]struct{})
 		committed  = context.WithoutCancel(ctx)
+		taken      = takenCaptureNames(ctx, expName)
 	)
 
 	for _, v := range vms {
@@ -479,7 +481,7 @@ func startMatchingCaptures(
 				continue
 			}
 
-			filename := fmt.Sprintf("%s_%d_%s.pcap", v.Name, iface, getTimestamp(time.Now()))
+			filename := captureName(v.Name, iface, time.Now(), taken)
 
 			// once one is started, start the rest
 			run := ctx
@@ -509,6 +511,54 @@ func startMatchingCaptures(
 	file.InvalidateExperimentFiles(expName)
 
 	return matchedVMs, started, nil
+}
+
+// captureName is the file name of a capture of interface iface of VM vmName started at now:
+// <vm>_<iface>_<timestamp>.pcap, with _<n> after the timestamp for the lowest n that taken does not report, when
+// taken reports the name without it. minimega truncates a capture file that exists.
+func captureName(vmName string, iface int, now time.Time, taken func(string) bool) string {
+	base := fmt.Sprintf("%s_%d_%s", vmName, iface, getTimestamp(now))
+
+	name := base
+	for n := 1; taken(name); n++ {
+		name = fmt.Sprintf("%s_%d", base, n)
+	}
+
+	return name + ".pcap"
+}
+
+// takenCaptureNames reports whether a capture of the experiment named name, without its extension, would write over
+// a capture file in the experiment's files directory, as listed now. When the listing fails it reports no name taken.
+func takenCaptureNames(ctx context.Context, expName string) func(string) bool {
+	// a capture started a moment ago may not be in the cached listing yet
+	file.InvalidateExperimentFiles(expName)
+
+	files, _, err := file.GetExperimentFilesObserved(ctx, expName, "")
+	if err != nil {
+		plog.Warn(plog.TypeSystem, "listing experiment files to name captures", "exp", expName, "err", err)
+
+		return func(string) bool { return false }
+	}
+
+	names := make(map[string]struct{}, len(files))
+
+	for _, f := range files {
+		// captures write to the top of the files directory
+		if f.IsDir || strings.Contains(f.Path, "/") {
+			continue
+		}
+
+		ext := filepath.Ext(f.Name)
+		if strings.EqualFold(ext, "."+mm.CaptureFormatPcap) || strings.EqualFold(ext, "."+mm.CaptureFormatPcapng) {
+			names[strings.TrimSuffix(f.Name, ext)] = struct{}{}
+		}
+	}
+
+	return func(name string) bool {
+		_, ok := names[name]
+
+		return ok
+	}
 }
 
 // vlanAlias is the alias of the VLAN that minimega reports for an interface, such as EXP_1 for "EXP_1 (101)". A
