@@ -20,7 +20,7 @@
       
       
       <link rel="icon" href="../images/favicon.ico">
-      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.1">
     
     
       
@@ -5357,7 +5357,8 @@ and these controls:</p>
   screen, but sends no keyboard or mouse input to the VM.
   <code>Resize VM</code> needs a VM with <code>vga</code> <code>virtio</code>.
   To set it, add <code>vga: virtio</code> to the <code>advanced</code> settings of the VM in the
-  topology. Linux VMs use <code>qxl</code> by default.</li>
+  topology. VMs use the minimega default, <code>std</code>, unless the topology sets
+  <code>vga</code>.</li>
 <li>The layout buttons, <code>Add VM</code> and <code>Full screen</code> for the page. In full
   screen, the same button is <code>Exit full screen</code>. <code>Add VM</code> shows the list of
   running VMs that it read the last time, and reads the list again. The
@@ -5489,17 +5490,13 @@ or a console pane of a VM is open, the tile of that VM in the same tab
 disconnects and shows its last screen.</p>
 </div>
 <h4 id="vm-settings-for-vnc">VM Settings for VNC<a class="headerlink" href="#vm-settings-for-vnc" title="Permanent link">¶</a></h4>
-<p>phēnix adds two settings to the minimega script of an experiment:</p>
+<p>phēnix adds one setting to the minimega script of an experiment:</p>
 <ul>
 <li>For each KVM VM, <code>vm config qemu-override "-vnc unix:" "-vnc
   lossy=on,vnc=unix:"</code>, before the <code>overrides</code> of the topology. With lossy
   updates, the quality level of a console or a tile selects JPEG for regions
   that look like photos. A topology override that matches <code>-vnc unix:</code> no
   longer matches, because this override changes that text first.</li>
-<li>For each Linux VM, <code>vm config vga qxl</code>, in place of
-  <code>vm config qemu-append -vga qxl</code>. phēnix does not add it when the <code>advanced</code>
-  settings of the VM set <code>vga</code>. minimega then shows the video card in the
-  <code>vga</code> column of <code>vm info</code>.</li>
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
@@ -6106,7 +6103,7 @@ actions to multiple VMs at once.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   
