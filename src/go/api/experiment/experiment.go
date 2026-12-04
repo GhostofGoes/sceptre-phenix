@@ -22,6 +22,7 @@ import (
 	"phenix/types"
 	ifaces "phenix/types/interfaces"
 	"phenix/types/version"
+	v1 "phenix/types/version/v1"
 	"phenix/util/common"
 	"phenix/util/file"
 	"phenix/util/freshness"
@@ -72,6 +73,8 @@ func experimentConfigHook(ctx context.Context, stage string, c *store.Config) er
 		return hookStartup(exp, c)
 	case "create":
 		return hookCreate(ctx, exp, c)
+	case config.StageValidate:
+		return hookValidate(ctx, exp, c)
 	case "update":
 		return hookUpdate(exp, c)
 	case "delete":
@@ -125,6 +128,36 @@ func bridgeCheckExperiments() ([]*types.Experiment, error) {
 // hookCreate checks and initializes a new experiment, and runs the configure
 // stage of its apps, which stops when ctx is done.
 func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
+	if err := checkCreate(ctx, exp, c); err != nil {
+		return err
+	}
+
+	err := app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
+	if err != nil {
+		return fmt.Errorf("applying apps to experiment: %w", err)
+	}
+
+	recordVMDefaults(c, exp.Spec)
+
+	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
+	return nil
+}
+
+// hookValidate runs the checks of hookCreate without the apps, and gives c
+// the initialized spec, as config.Check needs.
+func hookValidate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
+	if err := checkCreate(ctx, exp, c); err != nil {
+		return err
+	}
+
+	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
+	return nil
+}
+
+// checkCreate checks and initializes exp, a new experiment of config c. It
+// reads the stored experiments, and adds the scenario warnings to the notes of
+// ctx. It changes nothing outside exp.
+func checkCreate(ctx context.Context, exp *types.Experiment, c *store.Config) error {
 	if err := CheckReservedName(c.Metadata.Name); err != nil {
 		return err
 	}
@@ -134,6 +167,7 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 	}
 
 	exp.Spec.SetExperimentName(c.Metadata.Name)
+	setDefaultDeployMode(exp.Spec)
 
 	err := exp.Spec.Init()
 	if err != nil {
@@ -184,19 +218,10 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 		}
 	}
 
-	err = exp.Spec.VerifyScenario(ctx)
-	if err != nil {
+	if err := exp.Spec.VerifyScenario(ctx); err != nil {
 		return fmt.Errorf("verifying experiment scenario: %w", err)
 	}
 
-	err = app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
-	if err != nil {
-		return fmt.Errorf("applying apps to experiment: %w", err)
-	}
-
-	recordVMDefaults(c, exp.Spec)
-
-	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
 	return nil
 }
 
@@ -211,6 +236,8 @@ func hookUpdate(exp *types.Experiment, c *store.Config) error {
 	if err := checkSpecBaseDir(exp.Spec.BaseDir(), c.FilesRoot, stored); err != nil {
 		return err
 	}
+
+	setDefaultDeployMode(exp.Spec)
 
 	err := exp.Spec.Init()
 	if err != nil {
@@ -272,6 +299,14 @@ func hookUpdate(exp *types.Experiment, c *store.Config) error {
 
 	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
 	return nil
+}
+
+// setDefaultDeployMode gives spec the deploy mode of the server when it has
+// none, as [Create] does, so that every stored experiment names its mode.
+func setDefaultDeployMode(spec ifaces.ExperimentSpec) {
+	if spec.DeployMode() == "" {
+		spec.SetDeployMode(string(common.DeployMode))
+	}
 }
 
 // checkSpecBaseDir checks the base directory dir of an experiment spec when
@@ -531,6 +566,10 @@ func Create(ctx context.Context, opts ...CreateOption) error {
 		"topology":       topo,
 	}
 
+	if len(o.scriptPrepend) > 0 {
+		specMap["scriptPrepend"] = o.scriptPrepend
+	}
+
 	if len(o.disabledApps) > 0 {
 		plog.Info(plog.TypePhenixApp, fmt.Sprintf("Got disabled applications: %v", o.disabledApps))
 	}
@@ -779,6 +818,15 @@ func Start(ctx context.Context, opts ...StartOption) error {
 			exp.Spec.ExperimentName(),
 		)
 	)
+
+	// apps can change the spec after the config was validated
+	if err = v1.ValidateScriptPrepend(exp.Spec.ScriptPrepend()); err != nil {
+		return fmt.Errorf("generating minimega script: %w", err)
+	}
+
+	if err = v1.ValidateTopologyAdvanced(exp.Spec.Topology()); err != nil {
+		return fmt.Errorf("generating minimega script: %w", err)
+	}
 
 	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", exp.Spec, mmScript)
 	if err != nil {

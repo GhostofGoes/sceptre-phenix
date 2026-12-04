@@ -12,7 +12,8 @@ available in two places:
 
 * **On this documentation site**: [swagger.html](/swagger.html) (linked from
   the gear icon in the footer) is a static snapshot of the API docs, rendered
-  from the `openapi.yml` spec at the time the docs were published.
+  from the `openapi.yml` spec at the time the docs were published. The `API`
+  button in the header also links to it.
 * **On a running phēnix server**: every phēnix instance also hosts its own
   copy of the same interactive API docs at the `/docs/` path:
 
@@ -208,6 +209,24 @@ The server closes a `/ws` client that falls too far behind with close code
 does. When `phenix ui` [shuts down](settings.md#stopping-the-server), it
 closes every websocket with close code 1001, and new websockets, consoles and
 jobs get `503` with `Retry-After` until it stops.
+
+## App Progress
+
+The `/ws` websocket reports each app that a trigger runs as an `apps/<app>`
+message, named after the experiment (see
+[Triggering App Lifecycle Stages](experiments.md#triggering-app-lifecycle-stages)).
+A [State of Health](state-of-health.md#run-progress) run also sends
+`apps/soh` messages with the action `progress`. Each one gives the check that
+runs in `phase`, the commands of that check in `done` and `total`, and the part
+of the run that is done in `percent`, from 0 to 1. `hosts` names the VMs of a
+run of some VMs. A run that completes ends with the phase `done`.
+
+While a run is in progress, `GET /api/v1/soh`,
+`GET /api/v1/experiments/{name}/soh` and
+`GET /api/v1/experiments/{name}/soh/vms/{vm}` give the same fields in
+`soh_progress`, as stored at the last new check. A run that
+`phenix experiment trigger` starts sends no `progress` messages to the
+websocket. The API reference gives each field in `SoHRunProgress`.
 
 ## Background Jobs
 

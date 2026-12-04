@@ -4,7 +4,7 @@ What each subcommand is for, with the command lines common workflows need. The
 [skill body](../SKILL.md) covers the concepts.
 
 The generated CLI reference owns every command's flags and their defaults:
-[phenix.sceptre.dev/latest/cli](https://phenix.sceptre.dev/latest/cli/), built
+[phenix.sceptre.dev/cli](https://phenix.sceptre.dev/cli/), built
 from `docs/content/cli/` in the phēnix repository, one page per top-level
 command. `make cli-docs` regenerates it from the Cobra command tree, and CI
 fails when it is out of date. The command lines below are a summary; read the
@@ -13,7 +13,7 @@ generated page for a command's complete flags.
 ## Global flags and configuration precedence
 
 The options of `phenix` itself, listed on the reference's
-[overview page](https://phenix.sceptre.dev/latest/cli/#options), are
+[overview page](https://phenix.sceptre.dev/cli/#options), are
 persistent flags every subcommand accepts. Each is bound to viper: its
 config-file key is the flag name, and its environment variable is `PHENIX_`
 followed by the name in upper case with `.` and `-` as `_`, so
@@ -32,7 +32,7 @@ mode over `--unix-socket` uses `auto` whatever its own setting. In `auto`
 mode, a stop deletes the experiment's own bridge (named after the experiment,
 never `phenix`) on each experiment host, unless another running experiment
 uses it; `manual` mode never deletes a bridge. See
-[Bridge Mode](https://phenix.sceptre.dev/latest/bridge-mode/).
+[Bridge Mode](https://phenix.sceptre.dev/bridge-mode/).
 
 `--color` (`auto` default, `on`, `off`) sets when phenix colors its
 text output: doctor statuses, the summary and hints, the `Error:` label,
@@ -48,7 +48,7 @@ in the file phenix read and keep its comments; `set` refuses a value that does n
 the type of the setting's flag, and a string setting keeps text such as `0123`; `log.*`, `ui.logs.level`, `ui.users`, `experiment.disk-check` and `minimega.read-connections` are hot-reloaded, other keys
 need a `phenix ui` restart) → **4. built-in default**. A `PHENIX_*` variable hides
 what `settings set` writes; `phenix doctor` warns about each such override. See
-[Settings & Configuration](https://phenix.sceptre.dev/latest/settings/) for the
+[Settings & Configuration](https://phenix.sceptre.dev/settings/) for the
 full settings reference, including UI-only settings (`ui.logs.level`,
 `ui.features`, `ui.file-server-endpoint`, `ui.shutdown-grace-period`,
 `ui.netflow.max-size`, `ui.captures.max-size`) not
@@ -84,7 +84,7 @@ The deprecated `unix-socket-gid` key (`PHENIX_UNIX_SOCKET_GID`) still works
 when `ui.unix-socket-gid` is not set, and `phenix ui` then writes a
 deprecation warning to stderr. The flag `phenix ui --unix-socket-gid` sets
 `ui.unix-socket-gid`. Every deprecated part of the CLI is in
-[Deprecations](https://phenix.sceptre.dev/latest/deprecations/).
+[Deprecations](https://phenix.sceptre.dev/deprecations/).
 
 ## Output formats, dry runs and output files
 
@@ -148,7 +148,8 @@ phenix config create </path/to/file.yaml> ...       # create from file(s); a dir
 phenix config create --skip-validation <file>       # skip schema validation
 phenix config apply <file>... [-f <file>] [--dry-run]  # create new configs, update changed ones, keep equal ones; files only
 phenix config diff <file>...                        # unified diff from each stored config to the file; exit 0 same, 1 differs, 2 error; files only
-phenix config create|apply|diff ... -e <NAME=value> --env-file <file>  # variables for the ${NAME} placeholders (see workflow.md, Variables)
+phenix config validate <file>... [-f <file>]        # the checks of a create (schema, name, kind hooks) plus the workflow-apply topology node checks that create skips, no store write, no app configure stage; "would update <kind>/<name>" note for a stored config; exit 1 if one fails
+phenix config create|apply|diff|validate ... -e <NAME=value> --env-file <file>  # variables for the ${NAME} placeholders (see workflow.md, Variables)
 phenix config edit <kind>/<name> [--force]          # open in $EDITOR
 phenix config delete <kind>/<name> ... [--dry-run]  # delete one or more specific configs by kind/name
 phenix config delete 'topology/cm-*' [--dry-run]    # delete each topology whose name matches; quote the pattern
@@ -212,9 +213,11 @@ phenix experiment restart <exp> [flags]              # the flags of stop (-f, -K
 phenix experiment reconfigure <exp>
 phenix experiment trigger <exp> <lifecycle> [app ...]  # re-fire a lifecycle stage for app(s)
 phenix experiment trigger <exp> --cancel [app ...]   # stop the triggers that phenix ui runs (needs phenix ui)
+phenix experiment trigger <exp> running soh --vm web [--vm db]  # soh checks of only those VMs
 phenix experiment scorch <exp> [-r|--run <id>]      # run SCORCH run <id> (default 0) and wait until it ends
 phenix experiment scorch <exp> -r <id> --status|--cancel|--cleanup|--clear  # needs phenix ui
 phenix experiment soh [exp] [--status S]            # state of health summary, or one experiment's VMs and failing checks
+phenix experiment soh <exp> --vm <vm> [-o json]      # one VM: its state, configured checks and latest results
 phenix experiment captures <exp>                    # running packet captures, as vm capture list
 phenix experiment files list|get|checksum|delete|archive <exp> ...  # the experiment's files, as its Files tab
 phenix experiment netflow start|stop|status|captures|download <exp> ...  # netflow capture (needs phenix ui)
@@ -291,7 +294,11 @@ validate the experiment config, run config hooks, or guard against running
 experiments. The command runs the stage in its own process, and Ctrl+C stops
 it. `--cancel` (no lifecycle) stops the triggers that `phenix ui` runs for
 the experiment. Without app names, it also ends the experiment's
-`experiments.periodic` job (see [`jobs.md`](jobs.md)).
+`experiments.periodic` job (see [`jobs.md`](jobs.md)). `--vm` (repeatable or
+comma-separated) runs the soh checks of only those VMs: only with `running
+soh` and one running experiment, and only after one run of every VM. It
+validates as `POST /experiments/{name}/trigger?hosts=` does. `--vm` and
+`--cancel` cannot be used together.
 
 ```bash
 phenix experiment trigger my-exp running             # every app's running stage
@@ -353,7 +360,7 @@ phenix vm exec <exp> <vm> [--timeout D] [--] <command> [args...]  # run a comman
 phenix vm cp <exp> <src> <dst> [--timeout D]         # copy one file in or out; the VM side is <vm>:<absolute path>
 phenix vm net connect <exp> <vm> <iface index> <vlan id>
 phenix vm net disconnect <exp> <vm> <iface index>
-phenix vm capture list <exp> [vm]                    # running captures (also phenix experiment captures <exp>)
+phenix vm capture list <exp> [vm]                    # running captures only (also phenix experiment captures <exp>); the UI Captures tab and GET .../captures also list completed ones
 phenix vm capture start <exp> <vm> <iface index> <output file> [--format pcapng|pcap]  # extension follows the format
 phenix vm capture start-subnet <exp> <subnet> [-f filter] [--format pcapng|pcap]
 phenix vm capture start-vlan <exp> <vlan alias> [-f filter] [--format pcapng|pcap]   # every running VM's interfaces on the VLAN, e.g. EXP_1

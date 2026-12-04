@@ -148,3 +148,122 @@ func TestApplyAppsPublishesTheStage(t *testing.T) {
 		t.Errorf("ApplyApps(post-start) publications mismatch (-want +got):\n%s", diff)
 	}
 }
+
+// progressApp is a user app whose stages report report through the progress hook of their context.
+type progressApp struct {
+	stubApp
+
+	report app.RunProgress
+}
+
+func (a *progressApp) Configure(ctx context.Context, _ *types.Experiment) error {
+	app.ContextProgress(ctx)(a.report)
+
+	return nil
+}
+
+func (a *progressApp) PreStart(ctx context.Context, _ *types.Experiment) error {
+	app.ContextProgress(ctx)(a.report)
+
+	return nil
+}
+
+func (a *progressApp) PostStart(ctx context.Context, _ *types.Experiment) error {
+	app.ContextProgress(ctx)(a.report)
+
+	return nil
+}
+
+func (a *progressApp) Running(ctx context.Context, _ *types.Experiment) error {
+	app.ContextProgress(ctx)(a.report)
+
+	return nil
+}
+
+func (a *progressApp) Cleanup(ctx context.Context, _ *types.Experiment) error {
+	app.ContextProgress(ctx)(a.report)
+
+	return nil
+}
+
+// collectTriggers returns the trigger-app publications of experiment exp that run publishes.
+func collectTriggers(t *testing.T, exp string, run func()) []app.TriggerPublication {
+	t.Helper()
+
+	ch := pubsub.Subscribe("trigger-app")
+
+	var (
+		got        []app.TriggerPublication
+		stop, done = make(chan struct{}), make(chan struct{})
+	)
+
+	go func() {
+		defer close(done)
+
+		for {
+			select {
+			case <-stop:
+				return
+			case pub := <-ch:
+				if p, ok := pub.(app.TriggerPublication); ok && p.Experiment == exp {
+					got = append(got, p)
+				}
+			}
+		}
+	}()
+
+	run()
+
+	pubsub.Unsubscribe("trigger-app", ch)
+	close(stop)
+	<-done
+
+	return got
+}
+
+// A progress report of a scenario app goes out as a publication with the state progress, the stage and the report.
+func TestApplyAppsPublishesProgress(t *testing.T) {
+	const name = "test-progress-report"
+
+	report := app.RunProgress{Operation: "soh", Percent: 0.5, Phase: "files", Done: 1, Total: 2, Hosts: []string{"web"}}
+
+	if err := registerUserApp(t, name, func() app.App { return &progressApp{stubApp: stubApp{name: name}, report: report} }); err != nil {
+		t.Fatalf("registering user app %s: %v", name, err)
+	}
+
+	tests := []struct {
+		name  string
+		stage app.Action
+	}{
+		{"configure", app.ActionConfigure},
+		{"pre-start", app.ActionPreStart},
+		{"post-start", app.ActionPostStart},
+		{"running", app.ActionRunning},
+		{"cleanup", app.ActionCleanup},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			exp := progressExperiment(t, name, "test-progress-report-off")
+
+			var err error
+
+			got := collectTriggers(t, "progress-test", func() {
+				err = app.ApplyApps(context.Background(), exp, app.Stage(tc.stage), app.FilterApp(name))
+			})
+			if err != nil {
+				t.Fatalf("ApplyApps(%s) error = %v", tc.stage, err)
+			}
+
+			want := []app.TriggerPublication{
+				{Experiment: "progress-test", App: name, Stage: string(tc.stage), State: "start"},
+				{Experiment: "progress-test", App: name, Stage: string(tc.stage), State: "progress", Progress: &report},
+				{Experiment: "progress-test", App: name, Stage: string(tc.stage), State: "success"},
+			}
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("ApplyApps(%s) publications mismatch (-want +got):\n%s", tc.stage, diff)
+			}
+		})
+	}
+}

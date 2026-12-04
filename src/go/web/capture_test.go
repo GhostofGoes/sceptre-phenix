@@ -2,16 +2,20 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/testing/protocmp"
 
+	expcapture "phenix/api/capture"
+	"phenix/store"
 	"phenix/util/mm"
 	"phenix/web/proto"
 	"phenix/web/rbac"
@@ -164,6 +168,182 @@ func TestGetExperimentCaptures(t *testing.T) {
 					n, tt.wantListings)
 			}
 		})
+	}
+}
+
+// The list gives what the server recorded of each running VM interface capture, and the completed ones, both of the
+// VMs the role names only; it does so without experiment capture support, and an experiment stop drops them.
+func TestGetExperimentCapturesCompleted(t *testing.T) {
+	const path = "/api/v1/experiments/test-experiment/captures"
+
+	useCaptureSupport(t, false)
+	useTestStore(t, testExperiment(t, "2024-01-01T00:00:00Z"))
+	useExperimentFilesDir(t, map[string]string{"a.pcap": "", "b.pcap": ""})
+
+	running := mm.Capture{VM: "vm-a", Interface: 1, Filepath: "/phenix/images/test-experiment/files/run.pcap"}
+	useTestMM(t, &testMM{captures: []mm.Capture{running}})
+
+	var (
+		start = time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC)
+		stop  = start.Add(time.Minute)
+	)
+
+	record := func(vm string, iface int, file, kind string) {
+		expcapture.RecordVMCaptureStart("test-experiment", expcapture.VMCapture{
+			Capture: mm.Capture{VM: vm, Interface: iface, Filepath: "test-experiment/files/" + file, Format: "pcap"},
+			Kind:    kind, VLAN: "EXP_1", Host: "headnode", Start: start,
+		})
+	}
+
+	record("vm-a", 1, "run.pcap", expcapture.KindVLAN)
+	record("vm-a", 0, "a.pcap", expcapture.KindVM)
+	record("vm-b", 0, "b.pcap", expcapture.KindSubnet)
+	expcapture.RecordVMCaptureStop("test-experiment", "vm-a", new(int), nil, stop)
+	expcapture.RecordVMCaptureStop("test-experiment", "vm-b", nil, nil, stop)
+
+	server := serveAs(t, "alice", testRole("experiments/captures", "list", "test-experiment", "test-experiment/vm-a")).URL
+
+	get := func() *proto.CaptureList {
+		t.Helper()
+
+		resp := do(t, http.MethodGet, server+path, "")
+		wantDocumentedBody(t, http.MethodGet, path, resp)
+
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want %d: %s", path, resp.StatusCode, http.StatusOK, body)
+		}
+
+		list := new(proto.CaptureList)
+		if err := protojson.Unmarshal([]byte(body), list); err != nil {
+			t.Fatalf("GET %s = %s, not a capture list: %v", path, body, err)
+		}
+
+		return list
+	}
+
+	list := get()
+
+	wantRunning := []*proto.Capture{{
+		Vm: "vm-a", Interface: 1, Filepath: running.Filepath, Kind: "vlan", Vlan: "EXP_1", Start: "2026-11-30T14:00:00Z",
+		File: "run.pcap",
+	}}
+	if diff := cmp.Diff(wantRunning, list.GetCaptures(), protocmp.Transform()); diff != "" {
+		t.Errorf("GET %s captures mismatch (-want +got):\n%s", path, diff)
+	}
+
+	wantCompleted := []*proto.Capture{{
+		Vm: "vm-a", Filepath: "test-experiment/files/a.pcap", State: "stopped", Format: "pcap", Kind: "vm",
+		Vlan: "EXP_1", Start: "2026-11-30T14:00:00Z", Stop: "2026-11-30T14:01:00Z", File: "a.pcap",
+	}}
+	if diff := cmp.Diff(wantCompleted, list.GetCompletedCaptures(), protocmp.Transform()); diff != "" {
+		t.Errorf("GET %s completedCaptures mismatch (-want +got):\n%s", path, diff)
+	}
+
+	experimentCapturesStopped("stop", "test-experiment")
+
+	if got := get().GetCompletedCaptures(); len(got) != 0 {
+		t.Errorf("GET %s after the experiment's stop hook completedCaptures = %v, want none", path, got)
+	}
+}
+
+// A failed listing of the VM interface captures is logged, and it completes no recorded capture that it leaves out.
+func TestGetExperimentCapturesFailedListing(t *testing.T) {
+	const path = "/api/v1/experiments/test-experiment/captures"
+
+	useCaptureSupport(t, false)
+	useTestStore(t, testExperiment(t, "2024-01-01T00:00:00Z"))
+	useExperimentFilesDir(t, map[string]string{"a.pcap": ""})
+	useTestMM(t, &testMM{listErr: errors.New("compute2: no answer")})
+	t.Cleanup(func() { expcapture.Forget("test-experiment") })
+
+	warnings := captureWarnings(t)
+
+	expcapture.RecordVMCaptureStart("test-experiment", expcapture.VMCapture{
+		Capture: mm.Capture{VM: "vm-a", Filepath: "test-experiment/files/a.pcap"},
+		Kind:    expcapture.KindVM, Host: "headnode", Start: time.Now(),
+	})
+
+	server := serveAs(t, "alice", testRole("experiments/captures", "list", "test-experiment", "test-experiment/vm-a")).URL
+
+	resp := do(t, http.MethodGet, server+path, "")
+
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d, want %d: %s", path, resp.StatusCode, http.StatusOK, body)
+	}
+
+	list := new(proto.CaptureList)
+	if err := protojson.Unmarshal([]byte(body), list); err != nil {
+		t.Fatalf("GET %s = %s, not a capture list: %v", path, body, err)
+	}
+
+	if got := list.GetCompletedCaptures(); len(got) != 0 {
+		t.Errorf("GET %s after a failed listing completedCaptures = %v, want none", path, got)
+	}
+
+	logged := false
+
+	for _, w := range warnings() {
+		if w["msg"] == "listing VM captures" {
+			logged = true
+		}
+	}
+
+	if !logged {
+		t.Errorf("GET %s after a failed listing logged %v, want the warning \"listing VM captures\"", path, warnings())
+	}
+}
+
+// A delete of the experiment drops what the server recorded of its VM interface captures: the experiment that runs
+// again under the name with the same start time has none.
+func TestDeleteExperimentForgetsVMCaptures(t *testing.T) { //nolint:paralleltest // replaces package globals
+	const started = "2026-11-30T14:00:00Z"
+
+	useBaseDirTest(t)
+	t.Cleanup(func() { expcapture.Forget("lab") })
+
+	running := func() *store.Config {
+		t.Helper()
+
+		c, err := store.DecodeConfigJSON([]byte(baseDirExperimentJSON("")))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		c.Status = map[string]any{"startTime": started}
+
+		return c
+	}
+
+	exp := running()
+	if err := store.Create(exp); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := []mm.Capture{{VM: "vm-a", Interface: 0, Filepath: "lab/files/a.pcap"}}
+	expcapture.RecordVMCaptureStop("lab", "vm-a", nil, listed, time.Now())
+
+	if _, completed := expcapture.VMCaptures("lab", nil, time.Time{}); len(completed) != 1 {
+		t.Fatalf("VMCaptures(lab) before the delete completed = %v, want the stopped capture", completed)
+	}
+
+	exp.Status = nil
+	if err := store.Update(exp); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := serveBaseDirTest(DeleteExperiment, http.MethodDelete, "/api/v1/experiments/lab", map[string]string{"name": "lab"}, "")
+	if rec.Code >= http.StatusBadRequest {
+		t.Fatalf("DELETE /experiments/lab = %d, want success: %s", rec.Code, rec.Body)
+	}
+
+	if err := store.Create(running()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, completed := expcapture.VMCaptures("lab", nil, time.Time{}); len(completed) != 0 {
+		t.Errorf("VMCaptures(lab) after the delete completed = %v, want none", completed)
 	}
 }
 

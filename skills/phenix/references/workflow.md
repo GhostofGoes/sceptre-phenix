@@ -6,7 +6,7 @@ applies its workflow config. This file holds the command, its workflow config,
 its REST endpoints, gotchas, and troubleshooting. The
 [skill body](../SKILL.md) covers the Topology, Scenario, and Experiment
 configs it deploys, and the
-[Workflow docs page](https://phenix.sceptre.dev/latest/workflow/) has the
+[Workflow docs page](https://phenix.sceptre.dev/workflow/) has the
 validation error format and the curl walkthrough.
 
 ## `phenix workflow` — deploy a topology directory through the running server
@@ -173,6 +173,8 @@ spec:                              # required; {} applies every default
     min: 100                       # 0 leaves that end of the range unset
     max: 200
   defaultBridge: phenix            # at most 15 of a-z A-Z 0-9 _ @ . - (the Linux interface-name limit)
+  scriptPrepend:                   # the experiment's spec.scriptPrepend; an update sets it, so empty or omitted clears it
+  - cc auto-update true            # one minimega command per entry: one line, no $, no control characters
 ```
 
 Experiments are mapped to a branch by their `phenix.workflow/branch`

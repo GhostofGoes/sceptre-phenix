@@ -67,6 +67,11 @@ for a complete, copyable two-node topology):
   `status.interrupted` when it cannot
 - `annotations`: free-form hints for apps; the ones the default apps read are in
   [`references/annotations.md`](references/annotations.md)
+- `advanced`: each `key: value` becomes the script line `vm config <key> <value>`.
+  Topology create and update refuse a bad key or value. Experiment create, update,
+  and start also refuse it. A key must be one ASCII word (letters, digits, `.`, `_`,
+  `-`; a letter first). A value must not have a control character, a `$`, or a
+  `file:`, `http:`, `https:`, or `tar:` word. The error names the node and the key.
 - An `external` node represents a physical/non-minimega host in the topology (not scheduled/booted).
 - `includeTopologies`: a top-level (spec-level, not per-node) list of other topology
   configs to merge into this one — entries can be a stored config name or a file path
@@ -75,7 +80,7 @@ for a complete, copyable two-node topology):
 
 For the full topology field-by-field reference (defaults, required values, delay
 start, NAT, external node schema, hostname constraints), pull in
-[Sceptre Phenix Topology Configuration](https://phenix.sceptre.dev/latest/configuration/#topology)
+[Sceptre Phenix Topology Configuration](https://phenix.sceptre.dev/configuration/#topology)
 as needed rather than relying on the summary above.
 
 ### Scenario
@@ -132,7 +137,13 @@ spec:
   schedules: {server-00: compute-01}    # phenix experiment schedule <exp> <algorithm>
   deployMode: all                       # inherited from --deploy-mode / config.yaml
   useGREMesh: false                     # inherited from --use-gre-mesh
+  scriptPrepend: [cc auto-update true]  # config only; minimega commands after `ns queueing true` in mm_files/<exp>.mm
 ```
+
+`scriptPrepend` entries are one minimega command each: create, update, and
+start refuse an entry that is blank, holds a control character (a line break,
+for example) or a `$`, or starts a word with `file:`, `http:`, `https:` or
+`tar:`. The error names the index, for example `scriptPrepend[1]`.
 
 Lifecycle: `create` → `schedule` (assign VMs to cluster hosts) → `start`
 (deploy VMs via minimega) → `stop` → `restart`/`reconfigure` → `delete`.
@@ -272,7 +283,7 @@ The other gotchas of `phenix workflow apply` are in
 | `expects the configuration kind to be one of [...]` | Kind in `<kind>/<name>` is misspelled or unsupported. Kinds are case-insensitive but must be one of `topology, scenario, experiment, image, user, role` (plus `all` where supported). |
 | `Unable to create configuration from <path>` | File isn't valid YAML/JSON, fails schema validation, or path doesn't exist. Schema failures are followed by explained lines naming the item, its hostname or name, and the line. Try `--skip-validation` to isolate schema vs. parse errors. |
 | Experiment `create` succeeds but `start` fails to boot VMs | Re-run with `phenix experiment start --dry-run <exp>` to see what would be sent to minimega, check `phenix vm info <exp>` and minimega directly via `phenix mm <cmd>`, and verify the disk images referenced in the topology exist (`phenix image list` for image configs, `GET /api/v1/disks` for disk files present on the headnode). |
-| `unable to start the <exp> experiment: qemu cannot open N disks on M VMs` | A VM disk image, a file in its qcow2 backing chain, or its CD-ROM image (`advanced.cdrom`) is missing on the head node, the chain loops, or qemu cannot open an image of the chain (old AES or LUKS encryption, an unknown qcow2 version or feature bit, a corrupt mark on an image a `snapshot: false` VM writes). phenix checks this before minimega launches anything, so the experiment stays stopped (a restart refuses before it stops). Restore the file the error names, point the image at a copy of it (`Rebase` with `Change reference only` on the Disks page, or minimega `disk set-backing`; a normal rebase must read the missing file and fails), or change the topology; for a file only on compute nodes, set `experiment.disk-check: warn` (`off` skips the check). REST answers 400 with code `broken_disks` and `details.disks`. A qcow version 1 image or a dirty qcow2 image only warns; qcow2 version 2 passes (`phenix doctor` `disk-formats` warns). Fixes per format: [Image Format Versions](https://phenix.sceptre.dev/latest/disks/#image-format-versions). See [Disk Check Before a Start](https://phenix.sceptre.dev/latest/experiments/#disk-check-before-a-start). |
+| `unable to start the <exp> experiment: qemu cannot open N disks on M VMs` | A VM disk image, a file in its qcow2 backing chain, or its CD-ROM image (`advanced.cdrom`) is missing on the head node, the chain loops, or qemu cannot open an image of the chain (old AES or LUKS encryption, an unknown qcow2 version or feature bit, a corrupt mark on an image a `snapshot: false` VM writes). phenix checks this before minimega launches anything, so the experiment stays stopped (a restart refuses before it stops). Restore the file the error names, point the image at a copy of it (`Rebase` with `Change reference only` on the Disks page, or minimega `disk set-backing`; a normal rebase must read the missing file and fails), or change the topology; for a file only on compute nodes, set `experiment.disk-check: warn` (`off` skips the check). REST answers 400 with code `broken_disks` and `details.disks`. A qcow version 1 image or a dirty qcow2 image only warns; qcow2 version 2 passes (`phenix doctor` `disk-formats` warns). Fixes per format: [Image Format Versions](https://phenix.sceptre.dev/disks/#image-format-versions). See [Disk Check Before a Start](https://phenix.sceptre.dev/experiments/#disk-check-before-a-start). |
 | Web API calls return 401 | That server has a JWT signing key configured, so auth is on: send a current token as `X-Phenix-Auth-Token: Bearer <jwt>` (or `?token=`), not in `Authorization` — standard bearer-token tooling silently 401s. Re-login if the token expired. A server started without a signing key never returns 401. |
 | `configuration not updated` after `phenix config edit` | No changes were saved in the editor — this is expected, not an error. |
 | `phenix ui` exits at startup, serves HTTP despite a TLS setting, or lacks an initial user | Run `phenix doctor --skip minimega` with the same settings and user: the `auth`, `tls` and `socket` checks catch a half-set TLS pair, a malformed `ui.users` entry (skipped silently), a unitless `ui.jwt-lifetime`, a bad `dev\|<user>\|<role>` key, and a socket directory or `unix-socket-gid` phenix ui cannot use. |

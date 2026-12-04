@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +77,15 @@ type SOH struct {
 
 	// The clock of the retry deadlines
 	now func() time.Time
+
+	// The hosts that a run checks; nil checks every host
+	scope map[string]struct{}
+	// The results stored before a run of scope, by host
+	previous map[string]HostState
+	// Reports how far the run is; nil reports nothing
+	progress *progressReporter
+	// The least time between two progress reports of one phase
+	progressGap time.Duration
 }
 
 // option configures the soh app that newSOH returns.
@@ -88,6 +99,11 @@ func withRetryDelay(d time.Duration) option {
 // withClock reads the time of the retry deadlines from now, in place of [time.Now].
 func withClock(now func() time.Time) option {
 	return func(s *SOH) { s.now = now }
+}
+
+// withProgressGap sends the progress reports of one phase at most every d, in place of progressMinGap.
+func withProgressGap(d time.Duration) option {
+	return func(s *SOH) { s.progressGap = d }
 }
 
 func newSOH(opts ...option) *SOH {
@@ -104,6 +120,7 @@ func newSOH(opts ...option) *SOH {
 		packetCapture:     make(map[string]any),
 		retryDelay:        c2RetryDelay,
 		now:               time.Now,
+		progressGap:       progressMinGap,
 	}
 
 	for _, opt := range opts {
@@ -266,6 +283,29 @@ func (s *SOH) runChecks(ctx context.Context, exp *types.Experiment) error {
 		s.md.c2Concurrency = n
 	}
 
+	hosts := ScopeHosts(md["hosts"])
+	if len(hosts) > 0 {
+		if err := ValidateScope(exp, hosts); err != nil {
+			return fmt.Errorf("checking the VMs of the run: %w", err)
+		}
+
+		s.scope = make(map[string]struct{}, len(hosts))
+		for _, host := range hosts {
+			s.scope[host] = struct{}{}
+		}
+
+		s.previous = make(map[string]HostState)
+
+		states, err := hostStates(exp)
+		if err != nil {
+			logger.Warn("replacing unreadable SoH results of the VMs that the run does not check", "err", err)
+		}
+
+		for _, state := range states {
+			s.previous[state.Hostname] = *state
+		}
+	}
+
 	s.limiter = mm.NewC2Limiter(s.md.c2Concurrency)
 
 	var checks map[string]bool
@@ -280,19 +320,55 @@ func (s *SOH) runChecks(ctx context.Context, exp *types.Experiment) error {
 
 	if checks == nil { // default to all checks
 		checks = map[string]bool{
-			"network-config":      true,
-			"reachability":        true,
+			phaseNetworkConfig:    true,
+			phaseReachability:     true,
 			"custom-reachability": true,
-			"files":               true,
-			"files-absent":        true,
-			"services":            true,
-			"processes":           true,
-			"ports":               true,
-			"docker":              true,
-			"custom":              true,
-			"cpu-load":            true,
-			"flows":               true,
+			phaseFiles:            true,
+			phaseFilesAbsent:      true,
+			phaseServices:         true,
+			phaseProcesses:        true,
+			phasePorts:            true,
+			phaseDocker:           true,
+			phaseCustom:           true,
+			phaseCPULoad:          true,
+			phaseFlows:            true,
 		}
+	}
+
+	// the flows are of the whole experiment
+	if s.scope != nil {
+		checks[phaseFlows] = false
+	}
+
+	steps := s.checkSteps(ctx, exp, checks)
+
+	var phases []string
+
+	if checks[phaseNetworkConfig] && !s.md.SkipNetworkConfig {
+		phases = append(phases, phaseNetworkConfig)
+	}
+
+	for _, step := range steps {
+		if step.enabled {
+			phases = append(phases, step.phase)
+		}
+	}
+
+	s.progress = newProgressReporter(
+		app.ContextProgress(ctx), func(p app.RunProgress) { writeProgress(exp, p) }, phases, hosts,
+	)
+	s.progress.minGap = s.progressGap
+
+	writeProgress(exp, s.progress.snapshot())
+
+	defer func() {
+		if !s.progress.isFinished() {
+			clearProgress(exp)
+		}
+	}()
+
+	if checks[phaseNetworkConfig] && !s.md.SkipNetworkConfig {
+		s.progress.begin(phaseNetworkConfig, 0)
 	}
 
 	if !checks["network-config"] && (checks["reachability"] || checks["custom-reachability"]) {
@@ -321,6 +397,15 @@ func (s *SOH) runChecks(ctx context.Context, exp *types.Experiment) error {
 		host := node.General().Hostname()
 
 		s.nodes[host] = node
+
+		if !s.inScope(host) {
+			// its static addresses are reachability targets, as in a run of every host
+			ipsMu.Lock()
+			s.gatherNodeIPs(node, !skip(node, s.md.SkipHosts))
+			ipsMu.Unlock()
+
+			continue
+		}
 
 		if skip(node, s.md.SkipHosts) {
 			logger.Debug("skipping host per config", hostKey, host)
@@ -443,31 +528,14 @@ func (s *SOH) runChecks(ctx context.Context, exp *types.Experiment) error {
 
 	// *** RUN ACTUAL STATE OF HEALTH CHECKS *** //
 
-	steps := []struct {
-		enabled bool
-		run     func() bool
-	}{
-		{
-			checks["network-config"] && (checks["reachability"] || checks["custom-reachability"]),
-			func() bool { return s.waitForReachabilityTest(ctx, ns, checks) },
-		},
-		{checks["files"], func() bool { return s.waitForFileTest(ctx, ns) }},
-		{checks["files-absent"], func() bool { return s.waitForFileAbsentTest(ctx, ns) }},
-		{checks["services"], func() bool { return s.waitForServiceTest(ctx, ns) }},
-		{checks["processes"], func() bool { return s.waitForProcTest(ctx, ns) }},
-		{checks["ports"], func() bool { return s.waitForPortTest(ctx, ns) }},
-		{checks["docker"], func() bool { return s.waitForContainerTest(ctx, ns) }},
-		{checks["custom"], func() bool { return s.waitForCustomTest(ctx, ns) }},
-		{checks["cpu-load"], func() bool { return s.waitForCPULoad(ctx, ns) }},
-		{checks["flows"], func() bool { s.getFlows(ctx, exp); return false }},
-	}
-
 	var errs bool
 
 	for _, step := range steps {
 		if !step.enabled {
 			continue
 		}
+
+		s.progress.begin(step.phase, step.total())
 
 		if step.run() {
 			errs = true
@@ -487,6 +555,55 @@ func (s *SOH) runChecks(ctx context.Context, exp *types.Experiment) error {
 	}
 
 	return nil
+}
+
+// checkStep is one step of the checks of a run, after the network-config
+// check.
+type checkStep struct {
+	phase   string
+	enabled bool
+	// total is the count of units of work of the step, 0 when its commands
+	// count themselves
+	total func() int
+	run   func() bool
+}
+
+// checkSteps returns the steps of the checks of a run of exp, in run order,
+// enabled by checks.
+func (s *SOH) checkSteps(ctx context.Context, exp *types.Experiment, checks map[string]bool) []checkStep {
+	ns := exp.Spec.ExperimentName()
+	none := func() int { return 0 }
+
+	return []checkStep{
+		{
+			phaseReachability,
+			checks[phaseNetworkConfig] && (checks[phaseReachability] || checks["custom-reachability"]),
+			none,
+			func() bool { return s.waitForReachabilityTest(ctx, ns, checks) },
+		},
+		{phaseFiles, checks[phaseFiles], none, func() bool { return s.waitForFileTest(ctx, ns) }},
+		{phaseFilesAbsent, checks[phaseFilesAbsent], none, func() bool { return s.waitForFileAbsentTest(ctx, ns) }},
+		{phaseServices, checks[phaseServices], none, func() bool { return s.waitForServiceTest(ctx, ns) }},
+		{phaseProcesses, checks[phaseProcesses], none, func() bool { return s.waitForProcTest(ctx, ns) }},
+		{phasePorts, checks[phasePorts], none, func() bool { return s.waitForPortTest(ctx, ns) }},
+		{phaseDocker, checks[phaseDocker], none, func() bool { return s.waitForContainerTest(ctx, ns) }},
+		{phaseCustom, checks[phaseCustom], none, func() bool { return s.waitForCustomTest(ctx, ns) }},
+		{
+			phaseCPULoad, checks[phaseCPULoad],
+			func() int { return len(s.c2Hosts) },
+			func() bool { return s.waitForCPULoad(ctx, ns) },
+		},
+		{
+			phaseFlows, checks[phaseFlows],
+			func() int { return 1 },
+			func() bool {
+				s.getFlows(ctx, exp)
+				s.progress.add(1)
+
+				return false
+			},
+		},
+	}
 }
 
 func (s *SOH) getFlows(ctx context.Context, exp *types.Experiment) { //nolint:funlen // complex logic
@@ -640,7 +757,11 @@ func (s *SOH) waitForDHCP(
 
 	for range pending {
 		logger.Debug("waiting for DHCP address", hostKey, host)
+		s.progress.started()
 	}
+
+	// each address still pending ends with the wait
+	defer func() { s.progress.add(len(pending)) }()
 
 	timer := time.After(s.md.c2Timeout)
 
@@ -684,6 +805,7 @@ func (s *SOH) waitForDHCP(
 
 			addr := addrs[d.idx]
 
+			s.progress.add(1)
 			ipsMu.Lock()
 
 			s.addrHosts[addr] = host
@@ -705,11 +827,11 @@ func (s *SOH) waitForDHCP(
 			)
 		}
 
-		if len(waiting) == 0 {
+		pending = waiting
+
+		if len(pending) == 0 {
 			return
 		}
-
-		pending = waiting
 
 		time.Sleep(poll)
 	}
@@ -795,10 +917,12 @@ func (s SOH) writeResults(exp *types.Experiment) {
 	status := make(map[string]any)
 	_ = exp.Status.ParseAppStatus("soh", &status)
 
-	if len(s.status) > 0 {
-		states := make([]map[string]any, 0, len(s.status))
+	results := s.results()
 
-		for _, state := range s.status {
+	if len(results) > 0 || s.scope != nil {
+		states := make([]map[string]any, 0, len(results))
+
+		for _, state := range results {
 			states = append(states, structs.Map(state))
 		}
 
@@ -809,23 +933,84 @@ func (s SOH) writeResults(exp *types.Experiment) {
 		status["packetCapture"] = s.packetCapture
 	}
 
+	if s.progress != nil && !s.progress.isFinished() {
+		status[statusProgress] = structs.Map(s.progress.snapshot())
+	}
+
+	exp.Status.SetAppStatus("soh", status)
+	_ = exp.WriteToStore(true)
+}
+
+// results are the results of each host to store: those of the run, merged
+// with those stored before it for a run of some hosts.
+func (s SOH) results() map[string]HostState {
+	if s.scope == nil {
+		return s.status
+	}
+
+	return mergeScoped(s.previous, s.status, s.scope)
+}
+
+// writeProgress stores p as the progress of the soh run of exp.
+func writeProgress(exp *types.Experiment, p app.RunProgress) {
+	status := make(map[string]any)
+	_ = exp.Status.ParseAppStatus("soh", &status)
+
+	status[statusProgress] = structs.Map(p)
+
+	exp.Status.SetAppStatus("soh", status)
+	_ = exp.WriteToStore(true)
+}
+
+// clearProgress removes the stored progress of the soh run of exp.
+func clearProgress(exp *types.Experiment) {
+	status := make(map[string]any)
+	_ = exp.Status.ParseAppStatus("soh", &status)
+
+	if _, ok := status[statusProgress]; !ok {
+		return
+	}
+
+	delete(status, statusProgress)
+
 	exp.Status.SetAppStatus("soh", status)
 	_ = exp.WriteToStore(true)
 }
 
 // writeRunFinished marks the app initialized and records the finished run:
-// its time and duration, and its summary in the run history.
+// its time and duration, and its summary in the run history. A run of some
+// hosts only adds its summary, over those hosts, to the history.
 func (s SOH) writeRunFinished(ctx context.Context, exp *types.Experiment, started time.Time) {
+	s.progress.finish()
+
 	// we do this to make sure we don't overwrite the existing app status
 	status := make(map[string]any)
 	_ = exp.Status.ParseAppStatus("soh", &status)
 
-	finished := time.Now()
-	run := summarizeRun(s.status, finished, finished.Sub(started))
+	delete(status, statusProgress)
 
-	status["initialized"] = true
-	status[statusLastRun] = run.Time
-	status[statusLastRunDuration] = run.Duration
+	finished := time.Now()
+
+	var run RunSummary
+
+	if s.scope == nil {
+		run = summarizeRun(s.status, finished, finished.Sub(started))
+
+		status["initialized"] = true
+		status[statusLastRun] = run.Time
+		status[statusLastRunDuration] = run.Duration
+	} else {
+		scoped := make(map[string]HostState, len(s.scope))
+
+		for host, state := range s.results() {
+			if s.inScope(host) {
+				scoped[host] = state
+			}
+		}
+
+		run = summarizeRun(scoped, finished, finished.Sub(started))
+		run.Scope = slices.Sorted(maps.Keys(s.scope))
+	}
 
 	history, err := appendRunHistory(status[statusHistory], run)
 	if err != nil {
