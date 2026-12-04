@@ -1,7 +1,8 @@
 ns queueing true
 
-{{- if and (ne .VLANs.Min 0) (ne .VLANs.Max 0) }}
-vlans range {{ .VLANs.Min }} {{ .VLANs.Max }}
+{{- /* an open end of the range is the lowest or highest VLAN ID, as phenix's VLAN view takes it */}}
+{{- if or (ne .VLANs.Min 0) (ne .VLANs.Max 0) }}
+vlans range {{ if eq .VLANs.Min 0 }}1{{ else }}{{ .VLANs.Min }}{{ end }} {{ if eq .VLANs.Max 0 }}4094{{ else }}{{ .VLANs.Max }}{{ end }}
 {{- end }}
 
 {{- range $alias, $id := .VLANs.Aliases }}
