@@ -10608,8 +10608,10 @@ paths:
                 $ref: "#/components/schemas/Credentials"
         "400":
           description: >-
-            a malformed body, a username that is not valid, or a password that
-            does not meet the password rules (no user is stored)
+            a malformed body, a username that is not valid, a password that
+            does not meet the password rules, or sign-in is disabled: with no
+            JWT signing key or a development key, requests need no token (no
+            user is stored)
           content:
             application/json:
               schema:
@@ -10666,7 +10668,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Credentials"
         "400":
-          description: no username or password given
+          description: >-
+            no username or password given, or sign-in is disabled: with no JWT
+            signing key or a development key, requests need no token
           content:
             application/json:
               schema:
@@ -10732,8 +10736,9 @@ paths:
                 $ref: "#/components/schemas/Credentials"
         "400":
           description: >-
-            no username or password given, a body that cannot be parsed, or
-            proxy auth is on (use GET)
+            no username or password given, a body that cannot be parsed,
+            proxy auth is on (use GET), or sign-in is disabled: with no JWT
+            signing key or a development key, requests need no token
           content:
             application/json:
               schema:
