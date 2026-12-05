@@ -30,6 +30,9 @@ jobs:
           "$claude" plugin marketplace add "$GITHUB_WORKSPACE" || echo "A_ADD_FAILED $?"
           "$claude" plugin marketplace list || echo "A_MLIST_FAILED $?"
           "$claude" plugin install phenix@sceptre-phenix || echo "A_INSTALL_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix || echo "A_DETAILS_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix --json || echo "A_DETAILS_JSON_FAILED $?"
+          "$claude" plugin details phenix || echo "A_DETAILS_BARE_FAILED $?"
           "$claude" plugin list || echo "A_LIST_FAILED $?"
           "$claude" plugin list --json || true
           du -sh "$CLAUDE_CONFIG_DIR"/plugins/* || true
@@ -56,6 +59,9 @@ jobs:
           "$claude" plugin validate . --strict || echo "B_VALIDATE_FAILED $?"
           "$claude" plugin marketplace add "$RUNNER_TEMP/repo-b" || echo "B_ADD_FAILED $?"
           "$claude" plugin install phenix@sceptre-phenix-b || echo "B_INSTALL_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix-b || echo "B_DETAILS_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix-b --json || echo "B_DETAILS_JSON_FAILED $?"
+          "$claude" plugin details phenix || echo "B_DETAILS_BARE_FAILED $?"
           "$claude" plugin list || echo "B_LIST_FAILED $?"
           "$claude" plugin list --json || true
           du -sh "$CLAUDE_CONFIG_DIR"/plugins/* || true
@@ -81,5 +87,8 @@ jobs:
           "$claude" plugin validate . --strict || echo "C_VALIDATE_FAILED $?"
           "$claude" plugin marketplace add "$RUNNER_TEMP/repo-c" || echo "C_ADD_FAILED $?"
           "$claude" plugin install phenix@sceptre-phenix-c || echo "C_INSTALL_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix-c || echo "C_DETAILS_FAILED $?"
+          "$claude" plugin details phenix@sceptre-phenix-c --json || echo "C_DETAILS_JSON_FAILED $?"
+          "$claude" plugin details phenix || echo "C_DETAILS_BARE_FAILED $?"
           "$claude" plugin list --json || true
           find "$CLAUDE_CONFIG_DIR" -name SKILL.md | head -20
