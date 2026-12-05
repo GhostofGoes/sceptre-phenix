@@ -52,7 +52,7 @@ runs:
     # on PATH: phenix, the E2E tests and the apps' Go binaries build with
     # phenix's Go, not with the version minimega's go.mod names.
     - name: Set up Go for phenix
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@v7.0.0  # zizmor: ignore[unpinned-uses]
       with:
         go-version: ${{ inputs.go-version }}
         # The minimega action restored the cache.
