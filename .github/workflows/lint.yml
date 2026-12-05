@@ -1,126 +1,85 @@
 name: Lint
 
+# EXPERIMENT ONLY, DO NOT MERGE: tests a real `claude plugin install` of the
+# marketplace manifest with three layouts. The other workflows are removed on
+# this branch so that a push starts nothing.
 on:
-  # Branches other than main run through pull_request only, so a push to an
-  # open pull request starts one run, not two. workflow_dispatch runs a
-  # branch that has no pull request.
-  push:
-    branches: [main]
-  pull_request:
-    # closed: only to cancel this PR's runs (see concurrency); jobs skip it
-    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: true
-
-env:
-  GO_VERSION: '1.24'
-  NODE_VERSION: '24'
-
 jobs:
-  actions-lock:
-    if: github.event.action != 'closed'
-    name: Actions lockfile
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      # Runs `gh actions-lock --verify`: every `uses:` has a lockfile entry, and
-      # each locked commit is still the commit of its tag.
-      - uses: github/gh-actions-lock@verify/v0.5.1
-
-  # The checks of the two ways to install the skills (see docs/content/ai-agents.md).
-  skills:
-    if: github.event.action != 'closed'
-    name: Agent skills
+  experiment:
+    name: Plugin install experiment
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # Pinned: change it by hand, with a run of this job.
       CLAUDE_CODE_VERSION: '2.1.337'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # What `gh skill install` reads: the directory, name and frontmatter of
-      # each skill. Only an error fails the dry run: its advice about
-      # repository settings is a warning. Needs GitHub CLI 2.90 or later.
-      - name: Validate the skills for gh skill
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh skill publish --dry-run
-      # What `/plugin install` reads: the marketplace manifest, and the
-      # frontmatter of each skill. The validator needs no sign-in.
-      - name: Validate the Claude Code plugin marketplace
+      - name: Install Claude Code
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+      - name: Layout A, source is the repository root
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
-          "$HOME/.local/bin/claude" plugin validate . --strict
-          "$HOME/.local/bin/claude" plugin validate skills --strict
-
-  prek:
-    if: github.event.action != 'closed'
-    name: prek
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          # fetch-depth: 2 includes HEAD^1 on pull_request merge commits for no-changelog-edit
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
-        id: python
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: src/go/go.sum
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: src/js/package-lock.json
-      - name: Install system dependencies
-        # protoc: the go-generate hook runs `make generate` before golangci-lint
-        run: sudo apt-get update -q && sudo apt-get install -y protobuf-compiler
-      - name: Install frontend dependencies
-        # node_modules: the prettier and eslint hooks run this project's npm scripts
-        working-directory: src/js
-        run: npm ci
-      # Only main saves this cache, so pull requests do not fill the cache quota.
-      - name: Restore prek and golangci-lint caches
-        uses: actions/cache/restore@v6.1.0
-        id: lint-cache
-        with:
-          path: |
-            ~/.cache/prek
-            ~/.cache/golangci-lint
-          key: lint-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('prek.toml', 'src/go/prek.toml', 'src/js/prek.toml', 'examples/go/prek.toml', 'src/go/go.sum', 'examples/go/go.sum', 'src/go/.golangci.yml') }}
-          restore-keys: lint-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-
-      - name: Install prek
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/cfg-a"
+          claude="$HOME/.local/bin/claude"
+          set -x
+          "$claude" plugin marketplace add "$GITHUB_WORKSPACE" || echo "A_ADD_FAILED $?"
+          "$claude" plugin marketplace list || echo "A_MLIST_FAILED $?"
+          "$claude" plugin install phenix@sceptre-phenix || echo "A_INSTALL_FAILED $?"
+          "$claude" plugin list || echo "A_LIST_FAILED $?"
+          "$claude" plugin list --json || true
+          du -sh "$CLAUDE_CONFIG_DIR"/plugins/* || true
+          du -sh "$CLAUDE_CONFIG_DIR"/plugins/cache/*/* || true
+          find "$CLAUDE_CONFIG_DIR" -name SKILL.md | head -20
+          find "$CLAUDE_CONFIG_DIR/plugins" -maxdepth 5 -type d | grep -v '/\.git' | head -60
+      - name: Layout B, source is the skills directory
         run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/j178/prek/releases/download/v0.4.14/prek-installer.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Validate prek config
-        run: prek validate-config prek.toml
-      - name: Run prek
-        env:
-          # The hook guards local commits; code on main has already landed.
-          PREK_SKIP: ${{ (github.ref == 'refs/heads/main') && 'no-commit-to-branch' || '' }}
-        run: prek run --all-files --show-diff-on-failure
-      - name: Save prek and golangci-lint caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.lint-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: |
-            ~/.cache/prek
-            ~/.cache/golangci-lint
-          key: ${{ steps.lint-cache.outputs.cache-primary-key }}
+          cp -r "$GITHUB_WORKSPACE" "$RUNNER_TEMP/repo-b"
+          cd "$RUNNER_TEMP/repo-b"
+          python3 -c "
+          import json
+          p = '.claude-plugin/marketplace.json'
+          d = json.load(open(p))
+          d['name'] = 'sceptre-phenix-b'
+          d['plugins'][0]['source'] = './skills'
+          d['plugins'][0]['skills'] = ['./phenix', './phenix-image']
+          json.dump(d, open(p, 'w'), indent=2)
+          "
+          cat .claude-plugin/marketplace.json
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/cfg-b"
+          claude="$HOME/.local/bin/claude"
+          set -x
+          "$claude" plugin validate . --strict || echo "B_VALIDATE_FAILED $?"
+          "$claude" plugin marketplace add "$RUNNER_TEMP/repo-b" || echo "B_ADD_FAILED $?"
+          "$claude" plugin install phenix@sceptre-phenix-b || echo "B_INSTALL_FAILED $?"
+          "$claude" plugin list || echo "B_LIST_FAILED $?"
+          "$claude" plugin list --json || true
+          du -sh "$CLAUDE_CONFIG_DIR"/plugins/* || true
+          du -sh "$CLAUDE_CONFIG_DIR"/plugins/cache/*/* || true
+          find "$CLAUDE_CONFIG_DIR" -name SKILL.md | head -20
+          find "$CLAUDE_CONFIG_DIR/plugins" -maxdepth 6 -type d | grep -v '/\.git' | head -60
+      - name: Layout C, source is the skills directory and the skills path is its root
+        run: |
+          cp -r "$GITHUB_WORKSPACE" "$RUNNER_TEMP/repo-c"
+          cd "$RUNNER_TEMP/repo-c"
+          python3 -c "
+          import json
+          p = '.claude-plugin/marketplace.json'
+          d = json.load(open(p))
+          d['name'] = 'sceptre-phenix-c'
+          d['plugins'][0]['source'] = './skills'
+          d['plugins'][0]['skills'] = ['./']
+          json.dump(d, open(p, 'w'), indent=2)
+          "
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/cfg-c"
+          claude="$HOME/.local/bin/claude"
+          set -x
+          "$claude" plugin validate . --strict || echo "C_VALIDATE_FAILED $?"
+          "$claude" plugin marketplace add "$RUNNER_TEMP/repo-c" || echo "C_ADD_FAILED $?"
+          "$claude" plugin install phenix@sceptre-phenix-c || echo "C_INSTALL_FAILED $?"
+          "$claude" plugin list --json || true
+          find "$CLAUDE_CONFIG_DIR" -name SKILL.md | head -20
