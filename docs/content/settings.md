@@ -80,7 +80,7 @@ phenix settings set log.level debug
 # Revert a setting to default
 phenix settings unset log.level
 
-# Reset all settings
+# Reset all settings (deletes the config file)
 phenix settings unset --all
 ```
 
@@ -97,7 +97,9 @@ when you set a key in it. When you unset a key that is not in the file, the
 file does not change.
 
 Both commands write to the config file that phēnix read, and refuse to change
-one that isn't YAML.
+one that isn't YAML. `phenix settings unset --all` deletes that file. Before
+you run it while `phenix ui` runs, see
+[Do Not Delete `config.yaml`](troubleshooting.md#do-not-delete-configyaml).
 
 ## Checking the Configuration
 
