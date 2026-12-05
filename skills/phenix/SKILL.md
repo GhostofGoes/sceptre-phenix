@@ -61,10 +61,20 @@ for a complete, copyable two-node topology):
   (router/firewall interfaces also accept `ospf`), `address`, `mask`, `gateway`, `bridge`
 - `network.rulesets[]`: firewall rules with `action: accept|drop|reject`
 - `injections[]` / `deletions[]`: files to inject into or remove from the disk image before boot;
-  on `windows` nodes paths match regardless of case
-- `delay`: boot delay (timer, user-ack, or C2/miniccc-based); a restarted
-  `phenix ui` resumes pending timer and C2 starts, or marks the experiment's
-  `status.interrupted` when it cannot
+  on `windows` nodes paths match regardless of case;
+  an injection needs a non-empty `src` (a relative one is under the experiment's base directory);
+  paths with a control character or `$`, an injection path with `:`, a deletion path with `,`,
+  and a `dst` or deletion path with a `..` element are refused; `permissions` (octal, at most
+  `0777`) are set on a `src` in the experiment's base directory, and on a copy of any other regular
+  file; a directory outside the base directory cannot carry `permissions`, and two injections
+  may not give one base-directory `src` different `permissions`
+- the minimega script writes `hostname`, `vm_type`, `cpu`, drive and interface fields, VLAN
+  aliases and schedule hosts unquoted, so phenix refuses one with whitespace, a quote, `\`, `#`
+  or a control character, and a `commands` entry or `advanced` setting with a control character
+  other than trailing whitespace
+- `delay`: boot delay (timer, user-ack, or C2/miniccc-based; `timer` needs a unit
+  such as `30s` or `5m`); a restarted `phenix ui` resumes pending timer and C2
+  starts, or marks the experiment's `status.interrupted` when it cannot
 - `annotations`: free-form hints for apps; the ones the default apps read are in
   [`references/annotations.md`](references/annotations.md)
 - An `external` node represents a physical/non-minimega host in the topology (not scheduled/booted).
@@ -242,8 +252,9 @@ the JSON VNC session (`GET .../vms/{name}/vnc`) that the web UI's console uses.
   file outright, so it has the same effect as removing it by hand and any running phenix
   process needs a restart afterwards.
 - **Scenario `apiVersion` differs from Topology/Experiment** — Scenario currently uses
-  `phenix.sandia.gov/v2` while Topology/Image typically use `v1`; mixing them up in a
-  hand-written config causes schema validation failures.
+  `phenix.sandia.gov/v2` while Topology/Image typically use `v1`. Each kind validates only
+  at its stored version, so validation refuses any other `apiVersion`, such as a v1
+  Scenario, whatever its `apps`, with `kind Scenario is not valid at apiVersion v1`.
 - **`phenix config edit` on a running experiment's config requires `--force`** — edits are
   normally blocked once an experiment exists to avoid drift between the stored config and
   the deployed state.
@@ -295,13 +306,22 @@ it at all, it must meet three requirements (`src/go/app/doc.go`):
 2. Be executable.
 3. Be named `phenix-app-<name>`, where `<name>` is the app name used in the
    scenario's `apps[].name` field — a scenario app named `foo` resolves to the
-   executable `phenix-app-foo`. A missing executable fails the stage with
-   `external user app phenix-app-<name> does not exist in your path`.
+   executable `phenix-app-foo`. A missing executable does not fail the
+   stage: phenix logs the warning `[?] '<name>' user app (<stage>)` and goes
+   on with the next app.
 
 Apps receive experiment JSON on stdin and one lifecycle argument, emit
 experiment JSON on stdout and JSON logs on stderr, and exit 0 on success. A
 non-zero exit fails the stage, except exit code 101, which reschedules the
-experiment using the scheduler named on stdout and re-runs the app. Apps read
+experiment using the scheduler named on stdout and re-runs the app. phenix
+takes the `spec` an app returns from `configure`, `pre-start` and `cleanup`,
+and only `status.apps.<name>` from `post-start`, `running` and `cleanup`. A
+`configure` or `pre-start` spec whose injections, deletions or `advanced`
+settings experiment create would refuse, on any node that is not external
+(`do_not_boot` ones included), fails the stage and is not taken, for example
+`user app <name> returned an experiment phenix refuses: node <hostname>: injection to "<dst>" has no source`
+for an empty or `null` `src`; a `cleanup` spec is taken with a warning, so the
+cleanup of later apps still runs. Apps read
 their configuration from the environment variables listed in
 [`references/app-environment.md`](references/app-environment.md).
 

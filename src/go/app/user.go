@@ -11,6 +11,8 @@ import (
 
 	"phenix/scheduler"
 	"phenix/types"
+	ifaces "phenix/types/interfaces"
+	v1 "phenix/types/version/v1"
 	"phenix/util"
 	"phenix/util/common"
 	"phenix/util/plog"
@@ -129,6 +131,8 @@ func (u UserApp) shellOut(ctx context.Context, action Action, exp *types.Experim
 			"PHENIX_LOG_FILE=stderr",
 			"PHENIX_DRYRUN="+strconv.FormatBool(u.options.DryRun),
 			"PHENIX_STORE_ENDPOINT="+common.StoreEndpoint,
+			// The suffixes core trims from host names to tell the headnode.
+			"PHENIX_HOSTNAME_SUFFIXES="+common.HostnameSuffixes,
 		),
 		shell.StreamStderr(stderrChan),
 	}
@@ -172,18 +176,70 @@ func (u UserApp) shellOut(ctx context.Context, action Action, exp *types.Experim
 		return fmt.Errorf("unmarshaling experiment from JSON: %w", err)
 	}
 
+	return u.adoptResult(action, exp, result)
+}
+
+// adoptResult takes into exp what the app's stage may change of the
+// experiment it returned.
+func (u UserApp) adoptResult(action Action, exp, result *types.Experiment) error {
 	switch action {
 	case ActionConfigure, ActionPreStart:
+		if err := checkInjections(result.Spec); err != nil {
+			return fmt.Errorf("user app %s returned an experiment phenix refuses: %w", u.options.Name, err)
+		}
+
 		exp.SetSpec(result.Spec)
 	case ActionPostStart, ActionRunning:
 		if metadata, ok := result.Status.AppStatus()[u.options.Name]; ok {
 			exp.Status.SetAppStatus(u.options.Name, metadata)
 		}
 	case ActionCleanup:
+		// Nothing renders the spec of a stopping experiment, and failing here
+		// would skip the cleanup of every app after this one; the next
+		// configure or start refuses the spec instead.
+		if err := checkInjections(result.Spec); err != nil {
+			plog.Warn(
+				plog.TypePhenixApp,
+				"user app returned an experiment the next configure or start refuses",
+				"app", u.options.Name, "exp", exp.Metadata.Name, "err", err,
+			)
+		}
+
 		exp.SetSpec(result.Spec)
 
 		if metadata, ok := result.Status.AppStatus()[u.options.Name]; ok {
 			exp.Status.SetAppStatus(u.options.Name, metadata)
+		}
+	}
+
+	return nil
+}
+
+// checkInjections refuses an experiment spec a user app returned when a node
+// minimega launches has an injection, a deletion or an advanced setting
+// phenix refuses, such as an injection that names no source, which the
+// minimega script would render as the experiment's base directory. External
+// nodes are never injected into or launched.
+func checkInjections(spec ifaces.ExperimentSpec) error {
+	if spec == nil {
+		return nil
+	}
+
+	for _, node := range spec.Topology().Nodes() {
+		if node.External() {
+			continue
+		}
+
+		if err := v1.CheckInjections(node.Injections()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
+		}
+
+		if err := v1.CheckDeletions(node.Deletions()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
+		}
+
+		if err := v1.CheckAdvanced(node.Advanced()); err != nil {
+			return fmt.Errorf("node %s: %w", node.General().Hostname(), err)
 		}
 	}
 

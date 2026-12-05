@@ -27,9 +27,10 @@ const killDelay = 10 * time.Second
 const groupPoll = 50 * time.Millisecond
 
 // maxLineSize is the length, in bytes, of the longest line that ExecCommand
-// reads from the output of a command. A longer line stops the read of that
-// stream with [bufio.ErrTooLong].
-const maxLineSize = 1 << 20
+// reads from the output of a command, far above bufio's default of 64 KiB: a
+// scheduler prints the experiment it returns as one line. A longer line stops
+// the read of that stream with [bufio.ErrTooLong].
+var maxLineSize = 64 << 20 //nolint:gochecknoglobals // lowered by tests
 
 type shell struct {
 	// killDelay replaces the package killDelay when it is more than zero.
@@ -140,14 +141,15 @@ func (s shell) ExecCommand(ctx context.Context, opts ...Option) ([]byte, []byte,
 		stderrBytes []byte
 	)
 
-	if o.stdin == nil {
-		stdIn = os.Stdin
-	} else {
+	stdIn = os.Stdin
+	if o.stdin != nil {
 		stdIn = bytes.NewBuffer(o.stdin)
 	}
 
 	pipes, err := newOutputPipes()
 	if err != nil {
+		closeStreams(o)
+
 		return nil, nil, err
 	}
 
@@ -170,14 +172,15 @@ func (s shell) ExecCommand(ctx context.Context, opts ...Option) ([]byte, []byte,
 	cmd.Stdout = pipes.stdoutW
 	cmd.Stderr = pipes.stderrW
 
-	cmd.Env = os.Environ()
-	cmd.Env = append(cmd.Env, o.env...)
+	cmd.Env = append(os.Environ(), o.env...)
 
 	err = cmd.Start()
 
 	pipes.closeWriters()
 
 	if err != nil {
+		closeStreams(o) // the callers read the streams until they are closed
+
 		return nil, nil, fmt.Errorf("starting command: %w", err)
 	}
 
@@ -323,6 +326,16 @@ func newStoppedTimer() *time.Timer {
 	t.Stop()
 
 	return t
+}
+
+// closeStreams closes the stream channels of o, for a command that does not
+// start: readStream closes them only for a started command.
+func closeStreams(o options) {
+	for _, stream := range []chan []byte{o.stdout, o.stderr} {
+		if stream != nil {
+			close(stream)
+		}
+	}
 }
 
 // signalGroup sends sig to the process group of pid. It returns
