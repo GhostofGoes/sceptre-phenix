@@ -110,6 +110,10 @@ jobs:
       shard-images: ${{ steps.matrix.outputs.shard-images }}
       shards: ${{ steps.matrix.outputs.shards }}
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          egress-policy: audit
       - name: Check out phenix
         uses: actions/checkout@v7.0.1
         with:
@@ -274,6 +278,10 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          egress-policy: audit
       - name: Check out phenix
         uses: actions/checkout@v7.0.1
         with:
@@ -446,6 +454,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          egress-policy: audit
       - name: Check out phenix
         uses: actions/checkout@v7.0.1
         with:
