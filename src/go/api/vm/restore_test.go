@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 
+	"phenix/api/disk"
 	"phenix/api/vm"
 	"phenix/util/file"
 	"phenix/util/mm"
@@ -74,6 +75,12 @@ func TestRestore(t *testing.T) {
 			wantErr: vm.ErrSnapshotNotFound,
 		},
 		{
+			// QEMU reads the memory state with a shell command that holds the name
+			name:    "rejects a snapshot whose name a shell would run before it sends anything",
+			snap:    "vm1__a;reboot",
+			wantErr: disk.ErrUnsafeName,
+		},
+		{
 			name: "rejects a VM with more than one disk before it changes anything",
 			snap: "vm1__snap",
 			disks: []*minicli.Response{mmtest.Tabular("compute1", []string{"disks"},
@@ -98,8 +105,10 @@ func TestRestore(t *testing.T) {
 		},
 	}
 
+	snapshots := []string{"vm1__snap", "vm2__snap", "vm1__a;reboot"}
+
 	originalFiles := file.DefaultClusterFiles
-	file.DefaultClusterFiles = snapshotFiles{snapshots: []string{"vm1__snap", "vm2__snap"}} //nolint:reassign // install test double
+	file.DefaultClusterFiles = snapshotFiles{snapshots: snapshots} //nolint:reassign // install test double
 
 	t.Cleanup(func() { file.DefaultClusterFiles = originalFiles }) //nolint:reassign // restore test double
 

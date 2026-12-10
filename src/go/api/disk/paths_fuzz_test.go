@@ -88,7 +88,7 @@ func FuzzResolve(f *testing.F) {
 
 // ValidateFileName accepts a name only when it is a bare file name, with no folder, that minimega takes written bare
 // as one literal argument; it refuses every other name with ErrUnsafeName. A name it accepts stays accepted with less
-// of its end or with an extension added, as the snapshot commands use it.
+// of its end or with an extension added.
 func FuzzValidateFileName(f *testing.F) {
 	for _, seed := range []string{
 		"web.SNAP", "web-new.qc2", "a", ".", "..", "...", "a/b", "/a", "a b", "a\tb", "a,b", "$HOME", "a$b", "a#b",

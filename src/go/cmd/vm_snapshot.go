@@ -122,9 +122,10 @@ func newVMSnapshotCreateCmd() *cobra.Command {
 	desc := `Create a snapshot of a running VM
 
   Saves the disk and the memory state of the VM as a snapshot. The snapshot
-  name must be a bare file name, with no folder. phenix removes an extension
-  from the name, and names the snapshot <vm name>__<snapshot name>. The
-  command prints that name.
+  name can hold only ASCII letters, digits, ".", "_" and "-", must start with
+  a letter or digit, and can be up to 128 characters long. phenix removes an
+  extension from the name, and names the snapshot <vm name>__<snapshot name>.
+  The command prints that name.
 
   minimega pauses the VM while it saves the snapshot, and then resumes the VM.
   The command waits up to one hour for the save. The experiment and the VM
@@ -143,14 +144,12 @@ func newVMSnapshotCreateCmd() *cobra.Command {
 
 			expName, vmName, name := args[0], args[1], args[2]
 
-			base := strings.TrimSuffix(name, filepath.Ext(name))
-
-			// the name without its extension names the snapshot, so it must not be empty
-			for _, n := range []string{name, base} {
-				if err := disk.ValidateFileName(n); err != nil {
-					return fmt.Errorf("invalid snapshot name: %w", err)
-				}
+			// a name it accepts starts with a letter or digit, so base, which names the snapshot, is not empty
+			if err := disk.ValidateSnapshotName(name); err != nil {
+				return fmt.Errorf("invalid snapshot name: %w", err)
 			}
+
+			base := strings.TrimSuffix(name, filepath.Ext(name))
 
 			if _, err := vm.CheckTarget(expName, vmName, true); err != nil {
 				return vmDiskError("create a snapshot of", vmName, err)
@@ -176,7 +175,8 @@ func newVMSnapshotRestoreCmd() *cobra.Command {
   Relaunches the VM from the disk and the memory state of the snapshot. The
   VM keeps its UUID. The VM loses all changes made after the snapshot. Give
   the snapshot name as phenix vm snapshot list prints it. The experiment must
-  run.`
+  run. phenix refuses a snapshot whose name phenix vm snapshot create would
+  not accept.`
 
 	return &cobra.Command{
 		Use:               "restore <experiment name> <vm name> <snapshot name>",

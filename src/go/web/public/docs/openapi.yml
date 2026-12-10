@@ -8152,9 +8152,9 @@ paths:
                 filename:
                   title: "Filename"
                   description: >-
-                    Name of the snapshot: a bare file name, with no folder,
-                    that minimega can take as one argument (see the 400
-                    response).
+                    Name of the snapshot: 1 to 128 ASCII letters, digits, `.`,
+                    `_` and `-`, starting with a letter or digit. phenix removes
+                    an extension from the name.
                   example: before-update
                   type: string
             example:
@@ -8164,10 +8164,10 @@ paths:
           description: successful operation
         "400":
           description: >-
-            a malformed body, no filename, a filename that is not a bare file
-            name (a folder, `.` or `..`), or a filename that minimega cannot
-            take as one argument (white space, quotes, a backslash, `#`, `$`,
-            `,`, glob characters or a control character)
+            a malformed body, no filename, or a filename with a character
+            other than an ASCII letter, a digit, `.`, `_` or `-`, that does
+            not start with a letter or digit, or that is longer than 128
+            characters
           content:
             application/json:
               schema:
@@ -8249,7 +8249,9 @@ paths:
         "409":
           description: >-
             another action holds the VM, the experiment is not running, the VM's
-            snapshot flag is not set, or the VM has more than one disk
+            snapshot flag is not set, the VM has more than one disk, or the
+            snapshot has a name that a new snapshot cannot have (see `POST
+            /experiments/{exp}/vms/{name}/snapshots`)
           content:
             application/json:
               schema:

@@ -180,6 +180,10 @@ func TestVMCmdSnapshotArguments(t *testing.T) { //nolint:paralleltest // replace
 		{name: "create with only an extension", args: []string{"snapshot", "create", "exp", "web", ".SNAP"}, wantIs: disk.ErrUnsafeName},
 		{name: "create with a space", args: []string{"snapshot", "create", "exp", "web", "a b"}, wantIs: disk.ErrUnsafeName},
 		{
+			name: "create with a character that a shell runs", args: []string{"snapshot", "create", "exp", "web", "a;reboot"},
+			wantIs: disk.ErrUnsafeName,
+		},
+		{
 			name: "restore without a name", args: []string{"snapshot", "restore", "exp", "web"},
 			wantErr: "must provide an experiment name, VM name, and snapshot name",
 		},
@@ -264,6 +268,12 @@ func TestVMCmdSnapshotState(t *testing.T) { //nolint:paralleltest // replaces th
 			mm: twoDisks, wantIs: vm.ErrMultipleDisks,
 		},
 		{
+			name:   "restore of a snapshot whose name a shell would run",
+			args:   []string{"snapshot", "restore", "exp", "web", "web__s;reboot"},
+			mm:     vmSnapshotCmdRunningVM(),
+			wantIs: disk.ErrUnsafeName,
+		},
+		{
 			name: "commit in a stopped experiment", args: []string{"commit", "exp", "web", "new.qc2"},
 			stopped: true, wantIs: vm.ErrExperimentNotRunning,
 		},
@@ -275,7 +285,7 @@ func TestVMCmdSnapshotState(t *testing.T) { //nolint:paralleltest // replaces th
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			vmSnapshotCmdUse(t, !tt.stopped, &vmSnapshotCmdFiles{snapshots: []string{"web__s1"}})
+			vmSnapshotCmdUse(t, !tt.stopped, &vmSnapshotCmdFiles{snapshots: []string{"web__s1", "web__s;reboot"}})
 			vmSnapshotCmdUseImages(t)
 
 			fake := tt.mm

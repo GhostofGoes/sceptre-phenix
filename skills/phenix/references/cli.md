@@ -369,7 +369,7 @@ phenix vm cdrom eject <exp> <vm>
 phenix vm forward list|add|remove <exp> <vm> [port|vnc] [--host H] [--source-port P]  # port forwards (needs phenix ui)
 phenix vm memory-snapshot <exp> <vm> <path>        # relative to the experiment files; a VM off the headnode needs a path in them
 phenix vm snapshot list <exp> <vm>                   # disk+memory snapshots, one name per line (e.g. web__before-update)
-phenix vm snapshot create <exp> <vm> <name>          # bare file name; prints <vm>__<name>; VM must run with snapshot flag and one disk
+phenix vm snapshot create <exp> <vm> <name>          # name of letters, digits, . _ -; prints <vm>__<name>; VM must run with snapshot flag and one disk
 phenix vm snapshot restore <exp> <vm> <snapshot>     # name as list prints it; VM off the headnode can fail with minimega -headnode (#153)
 phenix vm snapshot delete <exp> <vm> <snapshot>      # from every node; the experiment does not have to run
 phenix vm commit <exp> <vm> [image name]             # new backing image from the first disk only; default <base>_<time>.qc2; prints the name
