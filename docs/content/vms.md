@@ -199,7 +199,9 @@ dump, see [create a memory snapshot](#create-a-memory-snapshot). To save and res
 running VM, do the steps that follow.
 
 1. Create a snapshot of the VM. The command prints the name of the snapshot,
-    for example `web__before-update`.
+    for example `web__before-update`. The snapshot name can hold only ASCII
+    letters, digits, `.`, `_` and `-`, must start with a letter or digit, and
+    can be up to 128 characters long.
 
     ```shell
     phenix vm snapshot create <experiment-name> <vm-name> <snapshot-name>

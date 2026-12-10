@@ -217,7 +217,8 @@ func vmTarget(expName, name string, running bool) (*types.Experiment, error) {
 
 // vmStateError is the error that a handler answers for err, from an action on the VM name of the experiment expName,
 // when err is about the state of the VM: 404 for a VM or snapshot that does not exist, and 409 for a VM that does
-// not run, whose snapshot flag is not set, or whose disks a snapshot cannot hold. It returns nil for other errors.
+// not run, whose snapshot flag is not set, or whose disks a snapshot cannot hold, and for a snapshot whose name phenix
+// does not give to QEMU. It returns nil for other errors.
 func vmStateError(expName, name string, err error) *weberror.WebError {
 	switch {
 	case errors.Is(err, vm.ErrSnapshotNotFound):
@@ -228,7 +229,7 @@ func vmStateError(expName, name string, err error) *weberror.WebError {
 		return experimentError(expName, err)
 	case errors.Is(err, vm.ErrVMNotRunning):
 		return weberror.New(http.StatusConflict, fmt.Sprintf("VM %s is not running", name))
-	case errors.Is(err, vm.ErrSnapshotDisabled), errors.Is(err, vm.ErrMultipleDisks):
+	case errors.Is(err, vm.ErrSnapshotDisabled), errors.Is(err, vm.ErrMultipleDisks), errors.Is(err, disk.ErrUnsafeName):
 		return weberror.New(http.StatusConflict, err.Error())
 	}
 
