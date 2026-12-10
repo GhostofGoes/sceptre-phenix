@@ -6625,8 +6625,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: >-
+            the experiment does not exist, or its topology does not have a VM
+            with this exact name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "409":
-          description: the VM is not running, such as a paused VM
+          description: >-
+            the experiment is not running, or the VM is not running, such as a
+            paused VM
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: the experiment could not be read
           content:
             application/json:
               schema:

@@ -855,6 +855,11 @@ func GetScreenshot(w http.ResponseWriter, r *http.Request) error {
 		size = defaultScreenshotSize
 	}
 
+	// minimega reads the name as a VM target, which can be a list, a range or all VMs
+	if _, err := vmTarget(exp, name, true); err != nil {
+		return err
+	}
+
 	screenshot, err := util.GetScreenshot(exp, name, size)
 	if errors.Is(err, mm.ErrVMNotRunning) {
 		return weberror.New(http.StatusConflict, fmt.Sprintf("VM %s is not running", name))
