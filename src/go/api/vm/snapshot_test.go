@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 
+	"phenix/api/disk"
 	"phenix/api/vm"
 	"phenix/util/mm"
 	"phenix/util/mm/mmtest"
@@ -112,6 +113,49 @@ func TestSnapshot(t *testing.T) {
 
 			if diff := cmp.Diff([]string{"completed"}, progress); diff != "" {
 				t.Errorf("Snapshot progress mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// QEMU writes the memory snapshot with a shell command that holds the snapshot's name, so Snapshot refuses, before
+// any minimega command, a name with a character that a shell reads as more than a letter of a file name.
+func TestSnapshotRefusesANameAShellWouldRun(t *testing.T) {
+	for _, name := range []string{
+		"a;reboot", "a|b", "a&b", "a<b", "a>b", "a(b)", "a`b`", "$(reboot)", "a b", "a\nb", "a!b", "a~b", "a=b", "ü", "-a", ".a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			useExperiment(t, startTime, vmNode("vm1"))
+
+			fake := &shellMM{fakeMM: &fakeMM{vms: mm.VMs{runningVM("vm1")}}}
+
+			original := mm.DefaultMM
+			t.Cleanup(func() { mm.DefaultMM = original }) //nolint:reassign // restore test double
+
+			mm.DefaultMM = fake //nolint:reassign // install test double
+
+			received := mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+				switch cmd.Base {
+				case "vm info":
+					return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "0"})}
+				case "vm save":
+					return saveStatus("completed", "100")
+				}
+
+				return nil
+			})
+
+			err := vm.Snapshot(t.Context(), testExp, "vm1", name, nil, vm.WithSaveTiming(time.Millisecond, time.Minute))
+			if !errors.Is(err, disk.ErrUnsafeName) {
+				t.Errorf("Snapshot(%q) error = %v, want %v", name, err, disk.ErrUnsafeName)
+			}
+
+			if got := mmtest.Bases(received()); len(got) != 0 {
+				t.Errorf("Snapshot(%q) minimega commands = %q, want none", name, got)
+			}
+
+			if len(fake.shells) != 0 {
+				t.Errorf("Snapshot(%q) shell commands = %q, want none", name, fake.shells)
 			}
 		})
 	}

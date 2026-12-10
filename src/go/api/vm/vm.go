@@ -1105,8 +1105,13 @@ func WithSaveTiming(poll, timeout time.Duration) SnapshotOption {
 // Snapshot saves the VM's disk and memory state as a snapshot it can later be restored from. Unsent minimega commands
 // give up once ctx is done, until the save starts; after that it ignores ctx. Before the save, it refuses a VM that is
 // not running (ErrVMNotRunning), whose snapshot flag is not set (ErrSnapshotDisabled) or that has more than one disk
-// (ErrMultipleDisks). The snapshot's files stay on the VM's node, in the experiment's files directory.
+// (ErrMultipleDisks). It refuses first a name that disk.ValidateSnapshotName refuses. The snapshot's files stay on the
+// VM's node, in the experiment's files directory.
 func Snapshot(ctx context.Context, expName, vmName, out string, cb func(string), opts ...SnapshotOption) error {
+	if err := disk.ValidateSnapshotName(out); err != nil {
+		return err
+	}
+
 	timing := saveTiming{poll: time.Second, timeout: time.Hour}
 	for _, opt := range opts {
 		opt(&timing)
@@ -1258,8 +1263,8 @@ func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err 
 
 // Restore relaunches the VM from one of its snapshots. Unsent minimega commands give up once ctx is done, until the
 // first change is sent; after that it ignores ctx. Before the first change, it refuses a snapshot the VM does not have
-// (ErrSnapshotNotFound), a VM whose snapshot flag is not set (ErrSnapshotDisabled) and a VM with more than one disk
-// (ErrMultipleDisks).
+// (ErrSnapshotNotFound), a snapshot whose name disk.ValidateSnapshotName refuses, a VM whose snapshot flag is not set
+// (ErrSnapshotDisabled) and a VM with more than one disk (ErrMultipleDisks).
 func Restore(ctx context.Context, expName, vmName, snap string) error {
 	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
 
@@ -1276,6 +1281,11 @@ func Restore(ctx context.Context, expName, vmName, snap string) error {
 
 	if !found {
 		return ErrSnapshotNotFound
+	}
+
+	// a file put in the experiment's files, or a snapshot of an older phenix, can have a name a shell would run
+	if err := disk.ValidateSnapshotName(strings.TrimPrefix(snap, vmName+"__")); err != nil {
+		return err
 	}
 
 	snap = fmt.Sprintf("%s/files/%s", expName, snap)

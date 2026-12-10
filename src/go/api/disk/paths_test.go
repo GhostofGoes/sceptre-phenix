@@ -74,7 +74,7 @@ func TestValidateMinimegaPath(t *testing.T) {
 	}
 }
 
-// A new snapshot or image name is a bare file name that minimega takes as one argument, with no scheme minimega fetches.
+// A new image name is a bare file name that minimega takes as one argument, with no scheme minimega fetches.
 func TestValidateFileName(t *testing.T) {
 	t.Parallel()
 
@@ -87,6 +87,26 @@ func TestValidateFileName(t *testing.T) {
 	for _, bad := range []string{"", ".", "..", "a/b", "/abs.qc2", "../up.qc2", "a b", "a,b", "$HOME", "a*", "file:web.qc2", "http:web", "\xff"} {
 		if err := ValidateFileName(bad); !errors.Is(err, ErrUnsafeName) {
 			t.Errorf("ValidateFileName(%q) = %v, want %v", bad, err, ErrUnsafeName)
+		}
+	}
+}
+
+// A snapshot name reaches a shell command of QEMU, so ValidateSnapshotName accepts only what a shell reads as letters
+// of a file name.
+func TestValidateSnapshotName(t *testing.T) {
+	for _, good := range []string{"a", "0", "before-update", "2026-12-10_1042", "snap.SNAP", "a..b", "A_b-c.d", strings.Repeat("a", 128)} {
+		if err := ValidateSnapshotName(good); err != nil {
+			t.Errorf("ValidateSnapshotName(%q) = %v, want nil", good, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"", ".", "..", ".SNAP", "-a", "_a", "a/b", "a b", "a\tb", "a\nb", "a\n", "a;b", "a|b", "a&b", "a<b", "a>b", "a(b)", "a`b`",
+		"$HOME", "$(a)", "a*", "a?", "a[b]", "a{b}", "a'b", `a"b`, `a\b`, "a#b", "a!b", "a~b", "a=b", "a:b", "a,b", "a@b", "a+b",
+		"a%b", "ü", "a\x00b", "\xff", strings.Repeat("a", 129),
+	} {
+		if err := ValidateSnapshotName(bad); !errors.Is(err, ErrUnsafeName) {
+			t.Errorf("ValidateSnapshotName(%q) = %v, want %v", bad, err, ErrUnsafeName)
 		}
 	}
 }
