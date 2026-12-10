@@ -125,6 +125,7 @@ func handlerErrorCases() map[string]handlerErrorCase {
 			setup: func(t *testing.T) {
 				t.Helper()
 
+				useTestStore(t, namedExperiment(t, "shot-error", "2024-01-01T00:00:00Z", diskVM("test-vm", "a.qc2")))
 				useTestMM(t, &testMM{screenshotErr: errors.New("no screen")})
 			},
 			want: http.StatusBadRequest,
@@ -308,6 +309,8 @@ func TestGetScreenshot(t *testing.T) {
 			useTestMM(t, &testMM{screenshot: png})
 
 			// a name of its own, as screenshots are cached by experiment and VM
+			useTestStore(t, namedExperiment(t, "shot-"+name, "2024-01-01T00:00:00Z", diskVM("vm", "a.qc2")))
+
 			vars := map[string]string{"exp": "shot-" + name, "name": "vm"}
 
 			got, rec := serveHandler(GetScreenshot, roleRequest(http.MethodGet, tc.target, "", vars, adminRole()))
@@ -340,6 +343,7 @@ func TestGetScreenshot(t *testing.T) {
 	}
 
 	t.Run("not running", func(t *testing.T) {
+		useTestStore(t, namedExperiment(t, "shot-paused", "2024-01-01T00:00:00Z", diskVM("vm", "a.qc2")))
 		useTestMM(t, &testMM{screenshotErr: mm.ErrVMNotRunning})
 
 		vars := map[string]string{"exp": "shot-paused", "name": "vm"}
@@ -359,6 +363,63 @@ func TestGetScreenshot(t *testing.T) {
 
 		if got, _ := serveHandler(GetScreenshot, roleRequest(http.MethodGet, "/", "", vars, role)); got.Status != http.StatusForbidden {
 			t.Errorf("GET screenshot of another VM's grant = %+v, want 403", got)
+		}
+	})
+
+	// minimega reads a VM name as a target, which can be a list, a range or all VMs, and a grant for web* also
+	// matches the list web1,db1, so the name must be one VM of the experiment
+	for _, target := range []string{"web1,db1", "web[1-2]", "web1 db1", "web2"} {
+		t.Run("target "+target, func(t *testing.T) {
+			useTestStore(t, namedExperiment(t, "shot-target", "2024-01-01T00:00:00Z", diskVM("web1", "a.qc2"), diskVM("db1", "a.qc2")))
+			useTestMM(t, &testMM{screenshot: png})
+
+			vars := map[string]string{"exp": "shot-target", "name": target}
+			role := testRole("vms/screenshot", "get", "shot-target/web*")
+			want := handlerAnswer{Status: http.StatusNotFound, Message: "VM " + target + " not found in experiment shot-target"}
+
+			got, _ := serveHandler(GetScreenshot, roleRequest(http.MethodGet, "/", "", vars, role))
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("GET screenshot of the target %q mismatch (-want +got):\n%s", target, diff)
+			}
+		})
+	}
+
+	t.Run("target all", func(t *testing.T) {
+		useTestStore(t, namedExperiment(t, "shot-all", "2024-01-01T00:00:00Z", diskVM("web1", "a.qc2")))
+		useTestMM(t, &testMM{screenshot: png})
+
+		vars := map[string]string{"exp": "shot-all", "name": "all"}
+		want := handlerAnswer{Status: http.StatusNotFound, Message: "VM all not found in experiment shot-all"}
+
+		got, _ := serveHandler(GetScreenshot, roleRequest(http.MethodGet, "/", "", vars, adminRole()))
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("GET screenshot of the target all mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("missing experiment", func(t *testing.T) {
+		useTestStore(t)
+		useTestMM(t, &testMM{screenshot: png})
+
+		vars := map[string]string{"exp": "shot-missing", "name": "web1"}
+		want := handlerAnswer{Status: http.StatusNotFound, Message: "experiment shot-missing not found"}
+
+		got, _ := serveHandler(GetScreenshot, roleRequest(http.MethodGet, "/", "", vars, adminRole()))
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("GET screenshot in a missing experiment mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("stopped experiment", func(t *testing.T) {
+		useTestStore(t, namedExperiment(t, "shot-stopped", "", diskVM("web1", "a.qc2")))
+		useTestMM(t, &testMM{screenshot: png})
+
+		vars := map[string]string{"exp": "shot-stopped", "name": "web1"}
+		want := handlerAnswer{Status: http.StatusConflict, Message: "experiment shot-stopped is not running"}
+
+		got, _ := serveHandler(GetScreenshot, roleRequest(http.MethodGet, "/", "", vars, adminRole()))
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("GET screenshot in a stopped experiment mismatch (-want +got):\n%s", diff)
 		}
 	})
 }
