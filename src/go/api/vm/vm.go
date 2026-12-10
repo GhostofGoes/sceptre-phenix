@@ -418,6 +418,24 @@ func updateFirstDrive(node ifaces.NodeSpec, o updateOptions) error {
 	return nil
 }
 
+// validateUpdateWords refuses the VLAN of an update that minimega cannot take as one argument, and the cluster host
+// that the minimega script, which writes it unquoted, cannot hold. An experiment stored with such a host cannot be read.
+func validateUpdateWords(o updateOptions) error {
+	if o.iface != nil && o.iface.vlan != "" {
+		if err := mm.ValidateArg(o.iface.vlan); err != nil {
+			return fmt.Errorf("VLAN: %w", err)
+		}
+	}
+
+	if o.host != nil && *o.host != "" {
+		if err := mm.ValidateWord(*o.host); err != nil {
+			return fmt.Errorf("cluster host: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // complex logic
 	o := newUpdateOptions(opts...)
 
@@ -435,10 +453,8 @@ func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // com
 		}
 	}
 
-	if o.iface != nil && o.iface.vlan != "" {
-		if err := mm.ValidateArg(o.iface.vlan); err != nil {
-			return fmt.Errorf("VLAN: %w", err)
-		}
+	if err := validateUpdateWords(o); err != nil {
+		return err
 	}
 
 	exp, err := experiment.Get(o.exp)
