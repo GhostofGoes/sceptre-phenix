@@ -130,6 +130,11 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			wantSchedules: map[string]string{"other": "compute2"},
 		},
 		{
+			name:    "rejects a schedule host that would start a new line of the minimega script",
+			opts:    []vm.UpdateOption{vm.UpdateWithHost("compute1\nshell touch /tmp/x")},
+			wantErr: mm.ErrUnsafeArg,
+		},
+		{
 			name:    "rejects a memory change while the experiment runs",
 			running: true,
 			opts:    []vm.UpdateOption{vm.UpdateWithMem(2048), vm.UpdateWithAnnotations(replaced)},

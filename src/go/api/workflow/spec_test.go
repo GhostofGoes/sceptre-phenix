@@ -229,6 +229,23 @@ func TestSpecValidate(t *testing.T) {
 	}
 }
 
+// A schedule host goes unquoted into the minimega script, and an experiment stored with a host that the script cannot
+// hold cannot be read again, so Validate refuses such a host.
+func TestSpecValidateScheduleHosts(t *testing.T) {
+	for _, host := range []string{"compute1", "compute-1.example.org", ""} {
+		if err := (workflow.Spec{Schedules: map[string]string{"vm1": host}}).Validate(); err != nil {
+			t.Errorf("Validate() with the schedule host %q error = %v, want nil", host, err)
+		}
+	}
+
+	for _, host := range []string{"compute1\nshell reboot", "a b", `a"b`, "a#b"} {
+		err := workflow.Spec{Schedules: map[string]string{"vm1": host}}.Validate()
+		if !errors.Is(err, workflow.ErrInvalidSpec) {
+			t.Errorf("Validate() with the schedule host %q error = %v, want %v", host, err, workflow.ErrInvalidSpec)
+		}
+	}
+}
+
 func TestValidateName(t *testing.T) {
 	valid := []string{"main", "a", "9lives", "feature-1", "v1.2.3", "A_b.c-D", "a..b", "hw-test"}
 	invalid := []string{"", ".", "..", ".hidden", "-dash", "_under", "a/b", "../etc", "a b", "a\nb", "main\n", "a\tb", "a\\b", "naïve"}
