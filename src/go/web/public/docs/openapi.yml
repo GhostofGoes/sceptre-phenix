@@ -6020,7 +6020,8 @@ paths:
             Also a tag key or value with a double quote, a backslash, `$`, or a
             control character other than a newline or tab. Also a tag key or
             value with the `file:`, `http:`, `https:` or `tar:` scheme. Also a
-            VLAN with any of those, white space, `'` or `#`.
+            VLAN with any of those, white space, `'` or `#`. Also a host with
+            white space, a control character, a quote, a backslash or `#`.
           content:
             application/json:
               schema:
@@ -11086,8 +11087,10 @@ paths:
             pending value, pending without dryRun=true, Workflow schema failure
             (explained lines in metadata.validation, original validator text in
             metadata.validation-raw), invalid config (e.g. defaultBridge longer
-            than 15 characters, a default bridge another experiment uses, or an
-            auto.create that is not a valid experiment name), a topology or
+            than 15 characters, a default bridge another experiment uses, an
+            auto.create that is not a valid experiment name, or a schedule host
+            with white space, a control character, a quote, a backslash or
+            `#`), a topology or
             scenario that is missing, cannot be read for any reason, fails to
             decode, or fails to merge, a stored topology whose nodes an
             experiment could not use, or a pending reference that fails its
