@@ -375,6 +375,7 @@ func TestVMSnapshotRoutesRejectBadBodies(t *testing.T) {
 	}{
 		{"snapshot", "", true, http.StatusInternalServerError, "connection reset"},
 		{"snapshot", "{", false, http.StatusBadRequest, ""},
+		{"snapshot", `{"filename":"a;reboot"}`, false, http.StatusBadRequest, ""},
 		{"commit", "", true, http.StatusInternalServerError, "connection reset"},
 		{"commit", "{", false, http.StatusBadRequest, ""},
 		{"commit", "{}", false, http.StatusBadRequest, "missing 'filename' key"},
@@ -555,6 +556,17 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 			want:    []string{"experiment/vm/snapshot restoring", "experiment/vm/snapshot errorRestoring"},
 			action:  "vm-restore",
 		},
+		"restore of a snapshot whose name a shell would run": {
+			change: vmChange{
+				handler: RestoreVM, method: http.MethodPost, path: "/api/v1/experiments/exp/vms/a/snapshots/a__s;reboot",
+				snapshot: "a__s;reboot",
+			},
+			vms:     vmSnapshotRunning(),
+			status:  http.StatusConflict,
+			message: `snapshot name "s;reboot" must hold only ASCII letters`,
+			want:    []string{"experiment/vm/snapshot restoring", "experiment/vm/snapshot errorRestoring"},
+			action:  "vm-restore",
+		},
 		"commit of a missing disk": {
 			change:  changes["commit"],
 			vms:     vmSnapshotRunning(),
@@ -587,7 +599,7 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			useTestStore(t, namedExperiment(t, "exp", "2024-01-01T00:00:00Z", diskVM("a", "missing.qc2")))
-			useVMSnapshotFiles(t, nil, "a__s1")
+			useVMSnapshotFiles(t, nil, "a__s1", "a__s;reboot")
 			useVMSnapshotMM(t, tc.vms)
 			mmtest.Use(t, tc.handle)
 

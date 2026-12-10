@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -39,6 +40,9 @@ var (
 	ErrWrongExtension = errors.New("wrong image extension")
 
 	depthWarned atomic.Bool //nolint:gochecknoglobals // warn once per process
+
+	// snapshotName matches the names ValidateSnapshotName accepts.
+	snapshotName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
 // Resolve returns the cleaned absolute path of the disk image p names,
@@ -76,7 +80,7 @@ func ValidateMinimegaPath(path string) error {
 // ValidateFileName returns an error wrapping ErrUnsafeName unless name is a
 // bare file name, with no folder, that minimega can take as one argument (see
 // mm.ValidateArg), with no scheme that minimega fetches. It checks the name a
-// user gives a new VM snapshot or backing image.
+// user gives a new backing image.
 func ValidateFileName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return fmt.Errorf("%w: %q is not a bare file name", ErrUnsafeName, name)
@@ -87,6 +91,23 @@ func ValidateFileName(name string) error {
 	}
 
 	return ValidateMinimegaPath(name)
+}
+
+// ValidateSnapshotName returns an error wrapping ErrUnsafeName unless name can name a VM snapshot: 1 to 128 ASCII
+// letters, digits, ".", "_" and "-", starting with a letter or digit. QEMU writes and reads the snapshot's memory state
+// with a shell command that holds the name (minimega migrates to `exec:cat > <file>` and from `exec:cat <file>`), so
+// the name must hold nothing a shell reads as more than a letter of a file name. The length bounds its part of the
+// names of the snapshot's files, such as <experiment>_<vm>__<name>.state.
+func ValidateSnapshotName(name string) error {
+	if !snapshotName.MatchString(name) {
+		return fmt.Errorf(
+			"%w: snapshot name %q must hold only ASCII letters, digits, '.', '_' and '-', start with a letter or digit, "+
+				"and be at most 128 characters long",
+			ErrUnsafeName, name,
+		)
+	}
+
+	return nil
 }
 
 // minimegaSafe reports whether minimega takes p as one literal argument:
