@@ -3,11 +3,14 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 
 	"github.com/mitchellh/mapstructure"
 
 	"phenix/api/experiment"
+	v1 "phenix/types/version/v1"
 	"phenix/util/common"
 )
 
@@ -105,6 +108,13 @@ func (s Spec) Validate() error {
 			"%w: default bridge name %q is longer than %d characters",
 			ErrInvalidSpec, name, experiment.MaxBridgeNameLength,
 		)
+	}
+
+	// an experiment stored with a host that the minimega script cannot hold cannot be read again
+	for _, node := range slices.Sorted(maps.Keys(s.Schedules)) {
+		if err := v1.CheckScriptWord("schedule host of node "+node, s.Schedules[node]); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidSpec, err)
+		}
 	}
 
 	return nil
