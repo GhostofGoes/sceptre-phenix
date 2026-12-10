@@ -281,7 +281,7 @@ and pass it explicitly, for example
 | CLI and REST implementation | `src/go/cmd/`, `src/go/web/server.go` |
 | Builder | [Builder](#builder), [`docs/content/builder/`](docs/content/builder/) |
 | Narrative docs source (phenix.sceptre.dev) | [`docs/`](docs/) |
-| Internet-hosted narrative docs | [phenix.sceptre.dev](https://phenix.sceptre.dev/latest/) |
+| Internet-hosted narrative docs | [phenix.sceptre.dev](https://phenix.sceptre.dev/) |
 | minimega commands and behavior | [API docs](https://sandia-minimega.github.io/minimega/reference/minimega/), [source](https://github.com/sandia-minimega/minimega) |
 | Official apps and SCORCH components | [`sceptre-phenix-apps`](https://github.com/sandialabs/sceptre-phenix-apps) |
 | Image configs, overlays, scripts | [`sceptre-phenix-images`](https://github.com/sandialabs/sceptre-phenix-images) |

@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"phenix/api/experiment"
+	"phenix/api/soh"
 	"phenix/app"
 	"phenix/types"
 	putil "phenix/util"
@@ -25,10 +26,11 @@ import (
 	"phenix/web/weberror"
 )
 
-// TriggerExperimentApps - POST /experiments/{name}/trigger[?apps=<foo,bar,baz>][&stage=<stage>].
+// TriggerExperimentApps - POST /experiments/{name}/trigger[?apps=<foo,bar,baz>][&stage=<stage>][&hosts=<vm,...>].
 //
 // The stage query parameter names the app lifecycle stage to run, running when it is absent. The name all triggers
-// the stage in every experiment in a background job (see triggerAllExperiments).
+// the stage in every experiment in a background job (see triggerAllExperiments). The hosts query parameter runs the
+// checks of the soh app only for the VMs it names (see sohScopeError).
 func TriggerExperimentApps(w http.ResponseWriter, r *http.Request) error {
 	var (
 		ctx  = r.Context()
@@ -62,9 +64,20 @@ func TriggerExperimentApps(w http.ResponseWriter, r *http.Request) error {
 
 	triggered.Extra = []any{"phenix.app.names", appsFilter, "phenix.app.stage", string(stage)}
 
+	scoped := query.Has("hosts")
+	if scoped {
+		triggered.Extra = append(triggered.Extra, "phenix.soh.hosts", strings.Join(soh.ScopeHosts(query["hosts"]), ","))
+	}
+
 	apps, werr := triggerApps(appsFilter)
 	if werr != nil {
 		return werr
+	}
+
+	if scoped {
+		if werr := sohScopeParamsError(apps, stage); werr != nil {
+			return werr
+		}
 	}
 
 	exp, err := experiment.Get(name)
@@ -73,8 +86,14 @@ func TriggerExperimentApps(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	// without a stage, the trigger reports these errors as it runs, as it always did
-	if stageParam != "" {
+	if stageParam != "" || scoped {
 		if werr := triggerStageError(exp, stage, apps); werr != nil {
+			return werr
+		}
+	}
+
+	if scoped {
+		if werr := sohScopeError(exp, soh.ScopeHosts(query["hosts"])); werr != nil {
 			return werr
 		}
 	}
@@ -97,9 +116,15 @@ func runTriggeredApps(parent context.Context, name string, stage app.Action, app
 		md[k] = v
 	}
 
+	var progress *app.RunProgress
+
+	if hosts := soh.ScopeHosts(query["hosts"]); len(hosts) > 0 && slices.Equal(apps, []string{sohApp}) {
+		progress = &app.RunProgress{Operation: sohApp, Hosts: hosts} //nolint:exhaustruct // a run that has not begun
+	}
+
 	for _, a := range apps {
 		pubsub.Publish("trigger-app", app.TriggerPublication{ //nolint:exhaustruct // partial initialization
-			Experiment: name, App: a, Stage: string(stage), State: "start",
+			Experiment: name, App: a, Stage: string(stage), State: "start", Progress: progress,
 		})
 
 		k := fmt.Sprintf("%s/%s", name, a)
@@ -123,7 +148,7 @@ func runTriggeredApps(parent context.Context, name string, stage app.Action, app
 				name,
 			)
 			pubsub.Publish("trigger-app", app.TriggerPublication{ //nolint:exhaustruct // partial initialization
-				Experiment: name, App: a, Stage: string(stage), State: "error", Error: humanized,
+				Experiment: name, App: a, Stage: string(stage), State: app.TriggerStateError, Error: humanized,
 			})
 
 			plog.Error(
@@ -249,6 +274,42 @@ func triggerStageError(exp *types.Experiment, stage app.Action, apps []string) *
 		if !app.StageApplicable(stage, a) {
 			return weberror.New(http.StatusBadRequest, fmt.Sprintf("the %s stage is not applicable for app %s", stage, a))
 		}
+	}
+
+	return nil
+}
+
+// sohApp is the name of the State of Health app.
+const sohApp = "soh"
+
+// sohScopeParamsError is the 400 error of a trigger of apps in stage that names the VMs to check, unless apps is only
+// the soh app and stage is the running stage.
+func sohScopeParamsError(apps []string, stage app.Action) *weberror.WebError {
+	if !slices.Equal(apps, []string{sohApp}) {
+		return weberror.New(http.StatusBadRequest, "hosts works only with apps=soh")
+	}
+
+	if stage != app.ActionRunning {
+		return weberror.New(http.StatusBadRequest, "hosts works only with the running stage")
+	}
+
+	return nil
+}
+
+// sohScopeError is the error of a run of the soh checks of the VMs hosts of exp: 400 for VMs that soh.ValidateScope
+// refuses, 409 before a run of every VM or while a run is in progress. It is nil when the run can start.
+func sohScopeError(exp *types.Experiment, hosts []string) *weberror.WebError {
+	if err := soh.ValidateScope(exp, hosts); err != nil {
+		if errors.Is(err, soh.ErrFirstRunPending) {
+			return weberror.New(http.StatusConflict, err.Error())
+		}
+
+		return weberror.New(http.StatusBadRequest, err.Error())
+	}
+
+	// best effort: a run that starts after this check makes the trigger skip its own run
+	if soh.Running(exp) {
+		return weberror.New(http.StatusConflict, "a State of Health run is already in progress")
 	}
 
 	return nil

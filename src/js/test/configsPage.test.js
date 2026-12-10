@@ -46,6 +46,7 @@ import {
   dialogs,
   mountComponent,
   mountPage,
+  tableHeader,
   tableRows,
   textOf,
   toasts,
@@ -1366,5 +1367,80 @@ describe('the config editor', () => {
         expect(closed(wrapper)).toEqual([]);
       },
     );
+  });
+});
+
+describe('the config list view state, kept for each user', () => {
+  const config = (kind, name) => ({
+    kind,
+    metadata: { name, updated: '2025-01-02T03:04:05Z' },
+  });
+  const configs = () => [
+    config('Topology', 'web'),
+    config('Topology', 'base'),
+    config('Topology', 'wan'),
+    config('Scenario', 'web'),
+  ];
+  const list = (route = '/configs/') =>
+    mountPage(ConfigsList, {
+      route,
+      data: { configs: configs(), loaded: true },
+    });
+  const kindSelect = (wrapper) =>
+    wrapper.find('select[aria-label="Filter configs by kind"]');
+  const search = (wrapper) =>
+    wrapper.find('input[placeholder="Find a Config"]');
+  const rows = (wrapper) =>
+    tableRows(wrapper).map(
+      (r) => `${textOf(r.Kind)}/${textOf(r.Name.find('button.config-name'))}`,
+    );
+  const reset = (wrapper) =>
+    byLabel(wrapper, 'Reset the search and the kind filter');
+
+  // picks Topology, searches and sorts by name, last first, then leaves
+  async function leaveFiltered() {
+    const first = await list();
+    await kindSelect(first).setValue('Topology');
+    await search(first).setValue('w');
+    await tableHeader(first, 'Name').trigger('click');
+    await tableHeader(first, 'Name').trigger('click');
+    expect(rows(first)).toEqual(['Topology/web', 'Topology/wan']);
+    first.unmount();
+  }
+
+  it('opens with the kind, the search and the sort the user left', async () => {
+    await leaveFiltered();
+    const again = await list();
+    expect(kindSelect(again).element.value).toBe('Topology');
+    expect(search(again).element.value).toBe('w');
+    expect(reset(again).exists()).toBe(true);
+    expect(rows(again)).toEqual(['Topology/web', 'Topology/wan']);
+
+    await reset(again).trigger('click');
+    again.unmount();
+    const cleared = await list();
+    expect(search(cleared).element.value).toBe('');
+    expect(rows(cleared)).toEqual([
+      'Topology/web',
+      'Scenario/web',
+      'Topology/wan',
+      'Topology/base',
+    ]);
+  });
+
+  it('shows another user the defaults', async () => {
+    await leaveFiltered();
+    resetMocks({ store: { username: 'bob' } });
+    const other = await list();
+    expect(search(other).element.value).toBe('');
+    expect(rows(other)).toHaveLength(4);
+  });
+
+  it('lists every config behind the viewer that a link opens', async () => {
+    await leaveFiltered();
+    axios.get.mockImplementation(never);
+    const linked = await list('/configs/?view=Scenario/web');
+    expect(search(linked).element.value).toBe('');
+    expect(rows(linked)).toContain('Scenario/web');
   });
 });

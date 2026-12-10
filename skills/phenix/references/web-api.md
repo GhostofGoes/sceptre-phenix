@@ -220,6 +220,12 @@ lack it). Points that are easy to miss:
   `400` `invalid_request`. An update may keep a stored base directory that is
   outside it. An API delete does not remove a base directory outside that
   folder (it logs a warning). The CLI has no such limit.
+- `POST /configs?dryRun=true` runs the checks of a create plus the Topology
+  node checks of `phenix workflow apply` (a create skips them), as
+  `phenix config validate` does, stores and broadcasts nothing, and answers
+  `200` with `{kind, name, action, notes, warnings}` (`action` is `update`
+  for a stored config). It needs `configs` `create`, fails as a create fails,
+  and refuses a bare `dryRun` (`400`).
 - `POST /configs/delete` with `{"kind": "<kind>|all"}` deletes every config of
   the kind that the role may delete, as `phenix config delete all [kind]`
   does, and answers `{deleted, failed}`. It leaves the config of a running
@@ -319,10 +325,21 @@ lack it). Points that are easy to miss:
   the running stage of a stopped experiment. `DELETE` on the same path cancels
   the triggers of the apps `apps` names. Without `apps`, it cancels every app
   a trigger runs and the experiment's `experiments.periodic` job.
+- `POST /experiments/{name}/trigger?apps=soh&hosts=web,db` runs the soh checks
+  of only those VMs (`hosts` can repeat). It needs `apps` to be only `soh`,
+  the running stage and one experiment (`all` is `400`). It answers `400` for
+  no VM, a name with `$`, a VM not in the topology, or a VM the soh app does
+  not check (external, do not boot, `skipHosts`, no soh app). It answers
+  `409` for a stopped experiment, before the first run of every VM, and while
+  a soh run is in progress. The fresh results replace those of the VMs, and
+  the reachability results from them on every VM; the other results stay.
+  The run skips `flows`, and does not change `lastRun` or `initialized`. Its
+  history entry has a `scope`, which `GET /soh` leaves out.
 - `GET /experiments/{name}/scorch/pipelines` answers `200` with no pipelines
   for an experiment without a scorch app, and its `executing` lists the runs
   that this server executes and can cancel (not a run the CLI executes in
-  its own process).
+  its own process). Each pipeline has the `name` and the plain-text
+  `description` of its run, when the run's metadata sets them.
 - An experiment that Builder published has `builder` (`draft`, `document`) from
   its `builder-experiment` annotation; other experiments send `null`.
 - `GET /experiments/{name}/apps/input` answers the JSON a user app gets on
@@ -358,6 +375,18 @@ lack it). Points that are easy to miss:
   `soh_disabled`: the scenario sets `disabled: true` on the soh app. Such an
   app does not run at post-start, so `soh_initialized` stays false until
   `POST /experiments/{name}/trigger?apps=soh` runs it.
+- While `soh_running` is true, `GET /soh`, `GET /experiments/{name}/soh` and
+  `GET /experiments/{name}/soh/vms/{vm}` give `soh_progress`, the progress
+  stored at the last phase change. `GET /experiments/{name}/soh` nodes have
+  `ips`, and VLAN node IDs start after the last topology node.
+- `GET /experiments/{name}/soh/vms` lists each topology node with `state`
+  (`running`, `notrunning`, `notboot`, `notdeploy`, `external`, `delayed`,
+  `unknown`, `stopped`), `checked`, `checks`, `failing_kinds` and
+  `last_checked`, with `vms_error`, `vms_observed_at` and `vms_stale` as
+  `GET /soh`. `GET /experiments/{name}/soh/vms/{vm}` gives the VM, its
+  `configured` checks (target text as the results give it, never a test
+  script) and its `results` (null when none); `404` for a VM not in the
+  topology. Both need `experiments` `get` and `vms` `list`.
 - Bulk VM actions, `POST /disks/clone/jobs` and `POST .../files/archive` start
   [background jobs](jobs.md) and answer `202` with a `Location`.
 - Workflow routes are covered in [`workflow.md`](workflow.md#rest-endpoints).
@@ -434,6 +463,12 @@ lack it). Points that are easy to miss:
   phase, step, error}`. `GET /experiments` items and SoH summaries give the
   latest `progress` (null or absent when idle). `apps/<app>` results name the
   `stage`.
+- A soh run sends `apps/soh` `progress` messages under `experiments/trigger`
+  `create`: `{operation: "soh", percent, phase, done, total, step, hosts,
+  stage}`. The phases are the enabled `checks` names, then `done`; `done` and
+  `total` count the C2 commands of the phase. `hosts` is only in a run of some
+  VMs, whose `start` message carries the same shape with percent 0. A failed
+  or canceled run sends no `done`. A CLI run sends no `progress` to the UI.
 
 When a config fails its schema, the config routes (`POST /configs`,
 `PUT /configs/{kind}/{name}`) and the workflow routes answer 400 with the
@@ -564,6 +599,15 @@ A running capture in WebShark (`/webshark/captures/{name}` while live) sends no
 bytes captured so far, but a resume with `If-Range` gets the whole capture
 again. `GET .../captures/{iface}/stream` is a live stream with no ranges.
 
+`GET /webshark/watch?capture={name}` is server-sent events. `capture-changed`
+gives `size`, `mtime`, `kind` (`init` or `append`), `heartbeat` (the ms
+between `heartbeat` events) and, for a running capture, `interval` (the least
+ms before the next `append`). When a running capture stops, the watch sends
+the last `append` at once, then `capture-ended` `{size, mtime, failed}`, then
+only heartbeats, so an `EventSource` does not reconnect. A watch of a running
+capture that opens after it stopped gets `init` with no `interval`, then
+`capture-ended`. The WebShark page closes its watch on `capture-ended`.
+
 ## Experiment captures
 
 An experiment capture records a running experiment's traffic on all its hosts
@@ -576,7 +620,7 @@ in `openapi.yml`:
 
 | Method and path | Verb | Answer |
 |---|---|---|
-| `GET /experiments/{exp}/captures` | `list` | VM interface `captures`, plus `experimentCaptures`, `support`, `budget`, `budgetError` and `experimentCapturesError` |
+| `GET /experiments/{exp}/captures` | `list` | running VM interface `captures`, completed ones in `completedCaptures`, plus `experimentCaptures`, `support`, `budget`, `budgetError` and `experimentCapturesError` |
 | `POST /experiments/{exp}/captures` | `create` | `201` `{capture, warnings}` |
 | `GET /experiments/{exp}/captures/{id}` | `get` | one capture with `streams`, `404` when it is not in the list |
 | `DELETE /experiments/{exp}/captures/{id}` | `delete` | `200` with the last counters, and the file stays; `404` when already stopped |
@@ -599,6 +643,16 @@ in `openapi.yml`:
 - minimega forgets a capture that it stops. The `phenix ui` process keeps
   each capture that it stopped in the list as `stopped`, while the head node
   has its file, until the experiment stops. A restart of phenix loses them.
+- VM interface captures in that list also have `kind` (`vm`, `vlan`,
+  `subnet`, or empty when `phenix ui` did not start it), `vlan`, `start`,
+  `stop` (RFC 3339, empty while running) and `file` (relative to the files
+  directory). `phenix ui` records, in memory, each VM, VLAN and subnet capture
+  that it starts, and completes it when it stops it or when minimega no longer
+  lists it. `completedCaptures` keeps them until the experiment stops or is
+  deleted, or the head node loses the file (a VM on another host keeps it). A
+  restart loses them, and the CLI (`phenix vm capture list`) lists only
+  running captures. Rows of both lists need `experiments/captures` `list` on
+  `<exp>/<vm>`.
 - Mirror budget: Open vSwitch applies 32 mirrors per bridge and ignores a 33rd.
   `budget` rows are `{host, bridge, total, experiment, limit, level}` for each
   host and bridge the experiment's VMs use. `level` is `full` (total >= 32),
@@ -741,3 +795,17 @@ needs `vms/forwards` `create` on that VM, or the request gets `403`.
 ```json
 {"annotations": {"phenix/startup-autotunnel": ["8080:80"], "vncBanner": "lab"}}
 ```
+
+## Port forwards
+
+`GET /experiments/{exp}/vms/{name}/forwards` gives each forward with `status`
+(`active`, `waiting` for the VM or its miniccc client, or `retrying` after a
+failed try), `auto` (true for a `phenix/startup-autotunnel` forward, owned by
+`bot`) and `error` (the last failure, left out when empty). phenix keeps a
+forward until its owner deletes it or the experiment stops, and opens a closed
+tunnel again on the same cluster port. The list reads no minimega state: the
+statuses are at most 10 s old. Status changes come as `experiment/vm/forward`
+`update` messages on `/ws`, with the forward. `DELETE` removes a forward that
+is not active also when minimega no longer has the VM. Forwards made before a
+`phenix ui` restart are not known after it; the annotation's forwards are read
+again.

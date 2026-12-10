@@ -253,8 +253,12 @@ quotes) in one of these forms:
 
 A `dport` of `VNC` forwards to the VNC console of the VM. Other forwards need a
 [`miniccc` agent](troubleshooting.md#a-vm-has-no-miniccc-client) that is active
-in the VM when the `post-start` stage runs. If the agent is not active, phēnix
-does not create the forward. phēnix creates these forwards as the user `bot`,
+in the VM. phēnix waits for the agent, and the experiment start does not wait
+for it. While the experiment runs, `phenix ui` keeps each forward open: when a
+tunnel closes, for example after a VM restart, phēnix opens it again on the
+same port. See [Port Forward Status](tunneler.md#port-forward-status).
+phēnix logs each entry that it cannot use, with the experiment and the VM, and
+skips it. phēnix creates these forwards as the user `bot`,
 so you must [activate](tunneler.md#activate-id) them in your tunneler. phēnix
 reads this annotation even when `phenix/default-apps` is `false`. A dry run
 creates no forwards.
@@ -956,6 +960,20 @@ its current `PATH` in the form of `phenix-app-<app-name>`. If the executable
 exists, `phenix` shells out to it, providing the current lifecycle stage as an
 argument and providing the experiment `metadata`, `spec`, and `status` as a JSON
 string over `STDIN`.
+
+This diagram shows the events that run each stage.
+[`phenix exp trigger`](experiments.md#triggering-app-lifecycle-stages) also
+runs a stage on demand.
+
+```mermaid
+flowchart LR
+    create([Create or reconfigure]) --> configure
+    start([Start]) --> preStart[pre-start]
+    preStart -->|VMs launch and start| postStart[post-start]
+    postStart --> running
+    schedule([runPeriodically schedule]) --> running
+    stop([Stop]) --> cleanup
+```
 
 !!! note
     There will always be three (3) top-level keys available in the JSON passed to a

@@ -62,5 +62,5 @@ If a Python app is not picking one of these up, check the environment of the
 running `phenix` process (`cat /proc/$(pidof phenix)/environ | tr '\0' '\n'`),
 not the app's scenario config.
 
-See [phēnix Apps Environment Variables](https://phenix.sceptre.dev/latest/settings/#phenix-apps-environment-variables)
+See [phēnix Apps Environment Variables](https://phenix.sceptre.dev/settings/#phenix-apps-environment-variables)
 for the authoritative reference.
