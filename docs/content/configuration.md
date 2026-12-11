@@ -252,7 +252,8 @@ Optional values for a node in the topology configuration can include:
     that mode; leave out `permissions` to inject it with its own. Since a
     source in the base directory is changed in place, two injections that
     give it different `permissions`, in one node or in two nodes the start
-    injects into, are refused: both would get the mode set last.
+    injects into, are refused: both would get the mode set last. Experiment
+    create, update and start check this.
 
 !!! note
     The minimega script writes a node's `hostname`, `vm_type` and `cpu`, its
@@ -287,7 +288,9 @@ three options available to set, but only one option can be set:
    started and checked in with minimega command and control. It is possible to
    have multiple hostnames included. `useUUID` is an additional boolean value
    setting, per hostname, that will watch for the UUID instead of the hostname
-   to register with minimega command and control.
+   to register with minimega command and control. Experiment create refuses a
+   hostname that names no node once the configure apps ran, and a start, but
+   not a dry run, also refuses one whose VM does not boot.
 
 !!! note
     If one or more VMs are set with a delayed start, the UI will display a blue

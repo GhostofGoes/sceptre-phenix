@@ -219,7 +219,7 @@ func (t *TopologySpec) Init(bridge string) error {
 		n.setDefaults(bridge)
 	}
 
-	if err := t.validateC2Delays(false); err != nil {
+	if err := t.validateC2Delays(false, false); err != nil {
 		errs = multierror.Append(errs, err)
 	}
 
@@ -265,16 +265,18 @@ func (n Node) c2Waits() []string {
 // add the node a hostname names, as the caldera app adds its server, and the
 // startup app marks a node do_not_boot at pre-start while its image is
 // missing and boots it again once the image exists. Init leaves both to this
-// check, which experiment create runs once the configure apps ran and
-// experiment start once the pre-start apps ran.
-func (t TopologySpec) ValidateC2Delays() error {
-	return t.validateC2Delays(true)
+// check. Experiment create runs it once the configure apps ran, with
+// bootSettled false, so it still accepts a node the startup app marked
+// do_not_boot. Experiment start runs it once the pre-start apps ran, with
+// bootSettled true.
+func (t TopologySpec) ValidateC2Delays(bootSettled bool) error {
+	return t.validateC2Delays(true, bootSettled)
 }
 
-// validateC2Delays refuses what ValidateC2Delays refuses; unless final, it
-// accepts a hostname that names no node or a node the startup app marked
-// do_not_boot.
-func (t TopologySpec) validateC2Delays(final bool) error {
+// validateC2Delays refuses what ValidateC2Delays refuses. Unless hostsKnown,
+// it accepts a hostname that names no node, and unless bootSettled, one that
+// names a node the startup app marked do_not_boot.
+func (t TopologySpec) validateC2Delays(hostsKnown, bootSettled bool) error {
 	nodes := make(map[string]*Node, len(t.NodesF))
 
 	for _, n := range t.NodesF {
@@ -296,7 +298,7 @@ func (t TopologySpec) validateC2Delays(final bool) error {
 
 				continue
 			case !ok:
-				if !final {
+				if !hostsKnown {
 					continue
 				}
 
@@ -307,7 +309,7 @@ func (t TopologySpec) validateC2Delays(final bool) error {
 				reason = "is an external node, which minimega does not launch"
 			case !other.launched():
 				why, _ := other.AnnotationsF[DoNotBootReasonAnnotation].(string)
-				if why != "" && !final {
+				if why != "" && !bootSettled {
 					continue
 				}
 

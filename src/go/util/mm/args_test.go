@@ -72,6 +72,45 @@ func TestValidateArg(t *testing.T) {
 	}
 }
 
+// ValidateWord refuses what minimega would not read as one bare argument, and
+// allows the "$" and URL that ValidateArg refuses.
+func TestValidateWord(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		value    string
+		want     bool   // whether it accepts it
+		wantRune string // the rune the error names, if any
+	}{
+		{value: "compute1", want: true},
+		{value: "$IMAGES/a.qc2", want: true},
+		{value: "http://example.com/a.qc2", want: true},
+		{value: ""},
+		{value: "a\x00b", wantRune: `'\x00'`},
+		{value: "del\x7f", wantRune: `'\x7f'`},
+		{value: "two words", wantRune: "' '"},
+		{value: "line\nbreak", wantRune: `'\n'`},
+		{value: `say"hi"`, wantRune: `'"'`},
+		{value: "it's", wantRune: `'\''`},
+		{value: `back\slash`, wantRune: `'\\'`},
+		{value: "a#b", wantRune: "'#'"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Parallel()
+
+			err := ValidateWord(tc.value)
+
+			if (err == nil) != tc.want || (err != nil && !errors.Is(err, ErrUnsafeArg)) {
+				t.Errorf("ValidateWord(%q) = %v, want accepted %t", tc.value, err, tc.want)
+			}
+
+			if tc.wantRune != "" && (err == nil || !strings.HasSuffix(err.Error(), " contains "+tc.wantRune)) {
+				t.Errorf("ValidateWord(%q) = %v, want it to name %s", tc.value, err, tc.wantRune)
+			}
+		})
+	}
+}
+
 func TestValidateTags(t *testing.T) {
 	t.Parallel()
 

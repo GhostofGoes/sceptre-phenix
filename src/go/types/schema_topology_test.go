@@ -260,6 +260,24 @@ func TestTopologySchema(t *testing.T) {
 				return n
 			}(),
 		},
+		{
+			// phenix would render an empty source as the experiment directory.
+			name: "injection with an empty source is rejected",
+			node: func() map[string]any {
+				n := validNode()
+				n["injections"] = []any{map[string]any{"src": "", "dst": "/etc/x"}}
+				return n
+			}(),
+			wantErr: true,
+		},
+		{
+			name: "injection with a source is accepted",
+			node: func() map[string]any {
+				n := validNode()
+				n["injections"] = []any{map[string]any{"src": "x", "dst": "/etc/x"}}
+				return n
+			}(),
+		},
 	}
 
 	for _, tt := range tests {

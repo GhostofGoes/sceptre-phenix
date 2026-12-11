@@ -623,7 +623,7 @@ func TestInjectPairsLeavesHostFilesModesAlone(t *testing.T) {
 			}
 
 			staged, ok := strings.CutPrefix(pairs[0], `"`+filepath.Join(baseDir, "injections")+"/")
-			if !ok || !strings.HasSuffix(staged, `-0777-shadow":"/etc/shadow"`) {
+			if !ok || !strings.HasSuffix(staged, `-0777":"/etc/shadow"`) {
 				t.Fatalf("InjectPairs() = %q, want a copy in the experiment's injections directory", pairs)
 			}
 
@@ -636,6 +636,54 @@ func TestInjectPairsLeavesHostFilesModesAlone(t *testing.T) {
 
 			if got, _ := os.ReadFile(copied); string(got) != "secret\n" {
 				t.Errorf("the copy holds %q, want the source's content", got)
+			}
+		})
+	}
+}
+
+// The copy phenix injects a source with permissions from takes no part of
+// its name from the file a symlink source resolves to, which no check reads:
+// a ':' or '$' there would reach minimega's disk inject, and a long name would
+// fail the copy.
+func TestInjectPairsStagesACopyWhateverTheTargetName(t *testing.T) {
+	for name, target := range map[string]string{
+		"colon":     "a:b.cfg",
+		"dollar":    "a$HOME.cfg",
+		"long name": strings.Repeat("x", 240),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var (
+				baseDir = t.TempDir()
+				host    = t.TempDir()
+				link    = filepath.Join(host, "link.conf")
+			)
+
+			if err := os.WriteFile(filepath.Join(host, target), []byte("cfg\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+
+			pairs, err := InjectPairs(baseDir, []ifaces.NodeInjection{
+				&Injection{SrcF: link, DstF: "/etc/x.conf", PermissionsF: "0644"},
+			})
+			if err != nil {
+				t.Fatalf("InjectPairs() = %v", err)
+			}
+
+			staged, ok := strings.CutSuffix(strings.TrimPrefix(pairs[0], `"`), `":"/etc/x.conf"`)
+			if !ok || filepath.Dir(staged) != filepath.Join(baseDir, "injections") {
+				t.Fatalf("InjectPairs() = %q, want a copy in the experiment's injections directory", pairs)
+			}
+
+			if err := checkDiskPath("source", staged, ':', false); err != nil {
+				t.Errorf("the copy's path %q: %v", staged, err)
+			}
+
+			if got, err := os.ReadFile(staged); err != nil || string(got) != "cfg\n" {
+				t.Errorf("the copy holds %q (%v), want the source's content", got, err)
 			}
 		})
 	}
@@ -678,7 +726,29 @@ func TestInjectPairsPermissions(t *testing.T) {
 		})
 	}
 
-	err := CheckInjections([]ifaces.NodeInjection{&Injection{SrcF: "x", DstF: "/etc/x", PermissionsF: "0x1ff"}})
+	// ".." is the base directory's parent, so phenix stages a copy of it instead of setting its mode
+	parent := filepath.Dir(baseDir)
+
+	before, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pairs, err := InjectPairs(baseDir, []ifaces.NodeInjection{&Injection{SrcF: "..", DstF: "/etc/x", PermissionsF: "0777"}})
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("InjectPairs() of source .. = %q, %v, want an error with %s", pairs, err, "not a regular file")
+	}
+
+	after, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if after.Mode() != before.Mode() {
+		t.Errorf("the base directory's parent has mode %v, want it left at %v", after.Mode(), before.Mode())
+	}
+
+	err = CheckInjections([]ifaces.NodeInjection{&Injection{SrcF: "x", DstF: "/etc/x", PermissionsF: "0x1ff"}})
 	if err == nil || !strings.Contains(err.Error(), `injection to "/etc/x": permissions "0x1ff"`) {
 		t.Errorf("CheckInjections() = %v, want the permissions refused", err)
 	}
@@ -695,6 +765,12 @@ func TestNodeValidationRefusesAdvancedSettingsWithControlCharacters(t *testing.T
 	err := topo.Init("phenix")
 	if err == nil || !strings.Contains(err.Error(), `validating node web: advanced setting "serial" contains a control character`) {
 		t.Fatalf("Init() = %v, want the advanced setting refused", err)
+	}
+
+	// the script writes the key too
+	err = CheckAdvanced(map[string]string{"serial\nshell id": "1"})
+	if err == nil || !strings.Contains(err.Error(), "contains a control character") {
+		t.Errorf("CheckAdvanced() with a line break in a key = %v, want it refused", err)
 	}
 }
 

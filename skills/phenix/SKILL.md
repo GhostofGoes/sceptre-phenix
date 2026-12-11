@@ -73,8 +73,10 @@ for a complete, copyable two-node topology):
   or a control character, and a `commands` entry or `advanced` setting with a control character
   other than trailing whitespace
 - `delay`: boot delay (timer, user-ack, or C2/miniccc-based; `timer` needs a unit
-  such as `30s` or `5m`); a restarted `phenix ui` resumes pending timer and C2
-  starts, or marks the experiment's `status.interrupted` when it cannot
+  such as `30s` or `5m`; create refuses a `c2` hostname that names no node after the
+  configure apps, and a non-dry-run start one whose VM does not boot); a restarted
+  `phenix ui` resumes pending timer and C2 starts, or marks the experiment's
+  `status.interrupted` when it cannot
 - `annotations`: free-form hints for apps; the ones the default apps read are in
   [`references/annotations.md`](references/annotations.md)
 - An `external` node represents a physical/non-minimega host in the topology (not scheduled/booted).

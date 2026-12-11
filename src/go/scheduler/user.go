@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	ifaces "phenix/types/interfaces"
+	v1 "phenix/types/version/v1"
 	"phenix/util/common"
 	"phenix/util/mm"
 	"phenix/util/plog"
@@ -126,7 +128,31 @@ func (us userScheduler) shellOut(ctx context.Context, spec ifaces.ExperimentSpec
 		return nil, fmt.Errorf("unmarshaling experiment spec from JSON: %w", err)
 	}
 
+	if err := checkSchedules(answer.Spec.Schedules); err != nil {
+		return nil, fmt.Errorf("user scheduler %s answered a schedule phenix refuses: %w", us.options.Name, err)
+	}
+
 	maps.Copy(spec.Schedules(), answer.Spec.Schedules)
 
 	return answer.Warnings, nil
+}
+
+// checkSchedules refuses the schedules a user scheduler answered as experiment
+// validation (v1.ExperimentSpec.Init) refuses them: a host the minimega script
+// cannot hold unquoted, or a node and host minimega would expand. The
+// experiment API stores a schedule without that validation.
+func checkSchedules(schedules map[string]string) error {
+	for _, node := range slices.Sorted(maps.Keys(schedules)) {
+		host := schedules[node]
+
+		if err := v1.CheckScriptWord("schedule host of node "+node, host); err != nil {
+			return err //nolint:wrapcheck // wrapped by the caller
+		}
+
+		if err := mm.ValidateUnexpanded(node + " " + host); err != nil {
+			return fmt.Errorf("schedule of node %q: %w", node, err)
+		}
+	}
+
+	return nil
 }
