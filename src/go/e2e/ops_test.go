@@ -70,8 +70,9 @@ const (
 	// opsScreenshotCache is how long phenix ui caches a VM screenshot
 	// (web/util/screenshot.go screenshotCacheDuration).
 	opsScreenshotCache = 10 * time.Second
-	// opsSaveStatusTimeout is how long phenix polls a save QEMU reports no
-	// migration for before it gives up (api/vm/save.go vmSaveStatusTimeout).
+	// opsSaveStatusTimeout bounds a snapshot while another VM is powered off:
+	// phenix reads the save status from the VM's own QEMU (api/vm/vm.go
+	// awaitSave), so it does not wait for a status that never comes.
 	opsSaveStatusTimeout = time.Minute
 
 	opsScreenshotSize = 215

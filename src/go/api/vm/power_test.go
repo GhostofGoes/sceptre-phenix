@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -700,14 +702,105 @@ func TestRedeploy(t *testing.T) {
 	}
 }
 
-// ChangeOpticalDisc and EjectOpticalDisc send the VM's cdrom command, and
-// ChangeOpticalDisc rejects a path minimega would not take as one argument.
+// Redeploy injects the topology's files as the start does: a relative source is in the experiment's base directory,
+// and the source gets the injection's permissions.
+//
+//nolint:paralleltest // replaces the store and minimega
+func TestRedeployInjectsAsTheStart(t *testing.T) {
+	const snapshot = testExp + "_vm1_snapshot"
+
+	node := injectNode()
+	node["injections"] = []map[string]any{{"src": "cfg/a.conf", "dst": "/etc/a.conf", "permissions": "0600"}}
+
+	stored := useExperiment(t, startTime, node)
+	baseDir := stored.experiment.Spec["baseDir"].(string) //nolint:forcetypeassert // useExperiment's base directory
+	src := filepath.Join(baseDir, "cfg", "a.conf")
+
+	if err := os.MkdirAll(filepath.Dir(src), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	// the mode Redeploy must change
+	if err := os.WriteFile(src, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	received := useMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
+		if cmd.Base == "vm info" {
+			return []*minicli.Response{
+				mmtest.Tabular("compute1", []string{"name", "type", "disks"}, []string{"vm1", "kvm", "/phenix/images/" + snapshot}),
+			}
+		}
+
+		return nil
+	})
+
+	if err := vm.Redeploy(t.Context(), testExp, "vm1", vm.Inject(true)); err != nil {
+		t.Fatalf("Redeploy(%q, %q) error = %v", testExp, "vm1", err)
+	}
+
+	want := "disk inject " + snapshot + `:2 files "` + src + `":"/etc/a.conf"`
+	if sent := mmtest.Bases(received()); !slices.Contains(sent, want) {
+		t.Errorf("Redeploy(%q, %q) sent %q, want %q among them", testExp, "vm1", sent, want)
+	}
+
+	info, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("Redeploy(%q, %q) left source mode %v, want %v", testExp, "vm1", got, os.FileMode(0o600))
+	}
+}
+
+// Redeploy refuses, before it sends minimega anything, a deletion that the start refuses: minimega deletes it as root
+// from where it mounted the disk on the host, so a ".." element reaches the host's files, and it expands a "$".
+//
+//nolint:paralleltest // replaces the store and minimega
+func TestRedeployChecksDeletionsAsTheStart(t *testing.T) {
+	for _, path := range []string{"/etc/../../root/.ssh", "/etc/$HOME", "/etc/a,/etc/b"} {
+		t.Run(path, func(t *testing.T) {
+			node := injectNode()
+			node["deletions"] = []map[string]any{{"path": path}}
+
+			useExperiment(t, startTime, node)
+
+			received := useMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
+				if cmd.Base == "vm info" {
+					return []*minicli.Response{mmtest.Tabular("compute1", []string{"name", "type", "disks"},
+						[]string{"vm1", "kvm", "/phenix/images/" + testExp + "_vm1_snapshot"})}
+				}
+
+				return nil
+			})
+
+			if err := vm.Redeploy(t.Context(), testExp, "vm1", vm.Inject(true)); err == nil {
+				t.Errorf("Redeploy(%q, %q) with deletion %q error = nil, want an error", testExp, "vm1", path)
+			}
+
+			if sent := mmtest.Bases(received()); len(sent) != 0 {
+				t.Errorf("Redeploy(%q, %q) with deletion %q sent %q, want nothing", testExp, "vm1", path, sent)
+			}
+		})
+	}
+}
+
+// ChangeOpticalDisc and EjectOpticalDisc send the VM's cdrom command. ChangeOpticalDisc sends a relative path as the
+// path in the minimega files directory, and rejects a path minimega would not take as one argument.
 //
 //nolint:paralleltest // replaces minimega
 func TestOpticalDisc(t *testing.T) {
 	change := func(iso string) func(context.Context, string, string) error {
 		return func(ctx context.Context, exp, name string) error { return vm.ChangeOpticalDisc(ctx, exp, name, iso) }
 	}
+
+	useMinimega(t, failOn(""))
+
+	var (
+		images = mm.GetMMFullPath("")
+		iso    = images + "/tools.iso"
+	)
 
 	tests := []struct {
 		name    string
@@ -718,22 +811,26 @@ func TestOpticalDisc(t *testing.T) {
 		wantErr error
 		want    []string
 	}{
-		{name: "changes the disc", call: change("/isos/tools.iso"), exp: testExp, vm: "vm1",
-			want: []string{"vm cdrom change vm1 /isos/tools.iso"}},
-		{name: "reports a failed change", call: change("/isos/tools.iso"), exp: testExp, vm: "vm1",
-			failOn: "vm cdrom", wantErr: errAny, want: []string{"vm cdrom change vm1 /isos/tools.iso"}},
-		{name: "rejects a disc path with a space", call: change("/isos/my tools.iso"), exp: testExp, vm: "vm1",
+		{name: "changes the disc", call: change(iso), exp: testExp, vm: "vm1",
+			want: []string{"vm cdrom change vm1 " + iso}},
+		{name: "changes the disc to a path relative to the minimega files directory", call: change("tools.iso"),
+			exp: testExp, vm: "vm1", want: []string{"vm cdrom change vm1 " + iso}},
+		{name: "changes the disc to an absolute path outside the minimega files directory", call: change("/isos/tools.iso"),
+			exp: testExp, vm: "vm1", want: []string{"vm cdrom change vm1 /isos/tools.iso"}},
+		{name: "reports a failed change", call: change(iso), exp: testExp, vm: "vm1",
+			failOn: "vm cdrom", wantErr: errAny, want: []string{"vm cdrom change vm1 " + iso}},
+		{name: "rejects a disc path with a space", call: change(images + "/my tools.iso"), exp: testExp, vm: "vm1",
 			wantErr: vm.ErrInvalidDisk},
-		{name: "rejects a disc path minimega would expand", call: change("/isos/$HOME.iso"), exp: testExp,
+		{name: "rejects a disc path minimega would expand", call: change(images + "/$HOME.iso"), exp: testExp,
 			vm: "vm1", wantErr: vm.ErrInvalidDisk},
 		{name: "rejects an empty disc path", call: change(""), exp: testExp, vm: "vm1", wantErr: vm.ErrNoDiscPath},
-		{name: "rejects a disc path that is a disk spec", call: change("/isos/tools.iso,ide"), exp: testExp,
+		{name: "rejects a disc path that is a disk spec", call: change(iso + ",ide"), exp: testExp,
 			vm: "vm1", wantErr: vm.ErrInvalidDisk},
-		{name: "change rejects an empty experiment name", call: change("/isos/tools.iso"), vm: "vm1",
+		{name: "change rejects an empty experiment name", call: change(iso), vm: "vm1",
 			wantErr: errAny},
-		{name: "change rejects an empty VM name", call: change("/isos/tools.iso"), exp: testExp,
+		{name: "change rejects an empty VM name", call: change(iso), exp: testExp,
 			wantErr: errAny},
-		{name: "change sends nothing once its context is done", call: change("/isos/tools.iso"), ctx: canceled(),
+		{name: "change sends nothing once its context is done", call: change(iso), ctx: canceled(),
 			exp: testExp, vm: "vm1", wantErr: context.Canceled},
 		{name: "ejects the disc", call: vm.EjectOpticalDisc, exp: testExp, vm: "vm1",
 			want: []string{"vm cdrom eject vm1"}},
@@ -757,7 +854,10 @@ func TestOpticalDisc(t *testing.T) {
 				t.Errorf("call(%q, %q) error = %v, want %v", test.exp, test.vm, err, test.wantErr)
 			}
 
-			if err := checkSent(received(), test.exp, test.want); err != nil {
+			// phenix asks minimega for its files directory until minimega gives it
+			sent := slices.DeleteFunc(received(), func(c mmtest.Command) bool { return c.Base == "args" })
+
+			if err := checkSent(sent, test.exp, test.want); err != nil {
 				t.Errorf("call(%q, %q) %v", test.exp, test.vm, err)
 			}
 		})

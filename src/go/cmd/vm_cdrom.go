@@ -34,7 +34,7 @@ func newVMCdromCmd() *cobra.Command {
 
   Puts the ISO image in the first optical drive of the VM, in place of the
   disc it holds. minimega reads the path on the cluster node that runs the
-  VM.`,
+  VM. A relative path is in the minimega files directory.`,
 		Example:           "  phenix vm cdrom insert my-exp web /phenix/images/tools.iso",
 		Args:              argsWithUsage(cobra.ExactArgs(cdromInsertArgs)),
 		ValidArgsFunction: vmArgsCompletion,

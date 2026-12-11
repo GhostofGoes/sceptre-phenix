@@ -94,9 +94,8 @@ func (f vmSnapshotCmdMinimega) handle(cmd mmtest.Command) []*minicli.Response {
 		}
 
 		return []*minicli.Response{mmtest.Tabular("compute1", header, row)}
-	case cmd.Base == "vm save":
-		return []*minicli.Response{mmtest.Tabular("compute1", []string{"name", "status", "complete (%)"},
-			[]string{f.name, "completed", "100"})}
+	case cmd.Base == "vm qmp "+f.name+` '{ "execute": "query-migrate" }'`:
+		return []*minicli.Response{mmtest.Text("compute1", `{"return": {"status": "completed"}}`)}
 	case strings.HasPrefix(cmd.Base, "shell qemu-img info"):
 		return []*minicli.Response{mmtest.Text("head", f.chain)}
 	}
@@ -357,7 +356,7 @@ func TestVMCmdSnapshotCreate(t *testing.T) { //nolint:paralleltest // replaces t
 			name: "created",
 			want: "Created snapshot web__before-update of VM web in experiment exp\n",
 			changes: []string{
-				"vm save web exp_web__before-update", "vm save", "vm start web",
+				"vm save web exp_web__before-update", `vm qmp web '{ "execute": "query-migrate" }'`, "vm start web",
 				"mesh send compute1 shell mkdir -p " + files,
 				"mesh send compute1 shell mv " + saved + ".state " + files + "/web__before-update.state",
 				"mesh send compute1 shell mv " + saved + ".hdd " + files + "/web__before-update.hdd",
