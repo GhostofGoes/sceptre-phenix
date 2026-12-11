@@ -48,6 +48,10 @@ const (
 	// its timer, counted from when phenix launched the undelayed VMs.
 	delayTimerSlack = 15 * time.Second
 
+	// delayTimerEarly is how much sooner than its timer a timer-delayed VM may
+	// seem to start: the test reads the launch time after the fact.
+	delayTimerEarly = 2 * time.Second
+
 	// delayOrderSlack is how close two delayed starts minimega showed may be
 	// for the websocket to announce them in either order: the watch polls
 	// once a second.
@@ -166,7 +170,7 @@ func TestDelayAsyncREST(t *testing.T) {
 	})
 
 	t.Run("timer delay starts its VM after the timer", func(t *testing.T) {
-		delayWaitTimer(t, watch, "timer", began, launched, 10*time.Second)
+		delayWaitTimer(t, watch, "timer", launched, 10*time.Second)
 	})
 
 	t.Run("C2 delays start their VMs once their gate's client registers", func(t *testing.T) {
@@ -294,7 +298,7 @@ func TestDelaySyncCLI(t *testing.T) {
 
 	t.Run("timer delay starts its VM after the timer", func(t *testing.T) {
 		// phenix starts counting right after it started c2src.
-		delayWaitTimer(t, watch, "timer", cli.began, watch.running["c2src"], 10*time.Second)
+		delayWaitTimer(t, watch, "timer", watch.running["c2src"], 10*time.Second)
 	})
 
 	t.Run("C2 delays start their VMs once their gate's client registers", func(t *testing.T) {
@@ -632,7 +636,7 @@ func TestDelayRejectsInvalidDelay(t *testing.T) {
 
 	t.Run("C2 delay on an unknown VM", func(t *testing.T) {
 		delayRejected(t, "e2e-dly-badc2", topology(hollowNode("badc2", "DLY", "10.46.0.3", delayC2("nosuchvm", false))),
-			"badc2", "nosuchvm")
+			`delay.c2 hostname "nosuchvm" is not a node in the topology`)
 	})
 }
 
@@ -795,22 +799,22 @@ func (w *delayWatch) hold(t *testing.T, d time.Duration) {
 }
 
 // delayWaitTimer waits for a timer-delayed VM and checks that it started no
-// sooner than its timer after notBefore, just before the start request, and
-// no later than delayTimerSlack after its timer counted from launched, when
-// phenix had launched the undelayed VMs and began counting. The start request
-// itself snapshots and injects every disk first, so it is no upper bound.
-func delayWaitTimer(t *testing.T, w *delayWatch, vm string, notBefore, launched time.Time, timer time.Duration) {
+// sooner than delayTimerEarly before its timer and no later than
+// delayTimerSlack after it, both counted from launched, when phenix had
+// launched the undelayed VMs and began counting. The start request itself
+// snapshots and injects every disk first, so it is no bound.
+func delayWaitTimer(t *testing.T, w *delayWatch, vm string, launched time.Time, timer time.Duration) {
 	t.Helper()
 
 	w.until(t, timer+delayTimerSlack+15*time.Second, vm+" RUNNING", func() (bool, string) {
 		return w.started(vm), w.describe(vm)
 	})
 
-	if after := w.running[vm].Sub(notBefore); after < timer {
-		t.Errorf("%s started %v after the start request, before its %v timer", vm, after, timer)
+	after := w.running[vm].Sub(launched)
+	if least := timer - delayTimerEarly; after < least {
+		t.Errorf("%s started %v after phenix launched the undelayed VMs, want at least %v for a %v timer", vm, after, least, timer)
 	}
 
-	after := w.running[vm].Sub(launched)
 	if limit := timer + delayTimerSlack; after > limit {
 		t.Errorf("%s started %v after phenix launched the undelayed VMs, want at most %v for a %v timer", vm, after, limit, timer)
 	}

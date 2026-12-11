@@ -3243,8 +3243,8 @@ func builtinCheckTapValidation(t *testing.T) {
 		for run, wants := range [][]string{
 			{noMask + `"10.10.0.221"`},
 			{noMask + `"10.10.0.222"`},
-			{`the VLAN of a tap must be one word`, `got "LAN bridge x"`},
-			{`the tap on VLAN LAN needs an IP address, optionally with a prefix length`, `got "10.0.0.1/24 dev lo"`},
+			{`tap VLAN: minimega cannot take this value as one argument: "` + name + `//LAN bridge x" contains ' '`},
+			{`tap IP: minimega cannot take this value as one argument: "10.0.0.1/24 dev lo" contains ' '`},
 		} {
 			what := fmt.Sprintf("phenix experiment scorch -r %d", run)
 			out := phenixFails(t, "experiment", "scorch", name, "--run", strconv.Itoa(run))

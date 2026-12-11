@@ -1450,6 +1450,11 @@ func domainCheckSceptreSoap(t *testing.T, c *domainCase) {
 		modbus := comms.one(t, "modbus-client/modbus-connection")
 		domainWantText(t, modbus, "endpoint", "tcp://10.117.4.102:502")
 		domainWantText(t, comms, "modbus-client/command-interface", "tcp://10.117.4.120:1331")
+
+		if len(domainSceptrePoints(rtu2)) == 0 {
+			t.Errorf("rtu-2 modbus-server serves no point, so client-1 has none to poll")
+		}
+
 		domainWantSet(t, "client-1 Modbus points of rtu-2", domainSceptrePoints(modbus), domainSceptrePoints(rtu2)...)
 	})
 
@@ -3803,6 +3808,10 @@ func domainWantClientOfServers(t *testing.T, vm string, client, device *domainXM
 				t.Errorf("%s polls %s at %s, but no %s server runs there", vm, proto, endpoint, proto)
 
 				continue
+			}
+
+			if len(domainOTSimRegs(conn)) == 0 {
+				t.Errorf("%s %s client of %s polls no point", vm, proto, endpoint)
 			}
 
 			domainWantPolls(t, vm+" "+proto+" client of "+endpoint, conn, server, false)
