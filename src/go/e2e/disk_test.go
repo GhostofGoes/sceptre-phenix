@@ -679,7 +679,7 @@ func (d *diskHollow) checkInjectedContent(t *testing.T) {
 	// experiment's base directory, so phenix injects a copy with them and
 	// leaves the host file's mode alone.
 	copies := filepath.Join("/phenix/experiments", d.name, "injections")
-	staged := regexp.MustCompile(`"(` + regexp.QuoteMeta(copies) + `/[0-9a-f]+-0640-motd)":"/etc/motd"`).FindStringSubmatch(inject)
+	staged := regexp.MustCompile(`"(` + regexp.QuoteMeta(copies) + `/[0-9a-f]+-0640)":"/etc/motd"`).FindStringSubmatch(inject)
 
 	if staged == nil {
 		t.Errorf("h1 disk inject line injects /etc/motd from no copy in %s:\n%s", copies, inject)
