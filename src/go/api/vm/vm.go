@@ -1104,6 +1104,19 @@ func Snapshots(ctx context.Context, expName, vmName string) ([]string, error) {
 	return names, nil
 }
 
+// findSnapshot returns the name in snapshots, as Snapshots lists them, that snap gives: snap itself, or else snap
+// without its extension. A listed name can hold a ".", so the name as given comes first. It reports false when
+// snapshots has neither.
+func findSnapshot(snapshots []string, snap string) (string, bool) {
+	if slices.Contains(snapshots, snap) {
+		return snap, true
+	}
+
+	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
+
+	return snap, slices.Contains(snapshots, snap)
+}
+
 // SnapshotOption changes how Snapshot waits for the VM's memory snapshot.
 type SnapshotOption func(*saveTiming)
 
@@ -1282,19 +1295,12 @@ func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err 
 // (ErrSnapshotNotFound), a snapshot whose name disk.ValidateSnapshotName refuses, a VM whose snapshot flag is not set
 // (ErrSnapshotDisabled) and a VM with more than one disk (ErrMultipleDisks).
 func Restore(ctx context.Context, expName, vmName, snap string) error {
-	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
-
 	snapshots, err := Snapshots(ctx, expName, vmName)
 	if err != nil {
 		return fmt.Errorf("getting list of snapshots for VM: %w", err)
 	}
 
-	var found bool
-
-	if slices.Contains(snapshots, snap) {
-		found = true
-	}
-
+	snap, found := findSnapshot(snapshots, snap)
 	if !found {
 		return ErrSnapshotNotFound
 	}
