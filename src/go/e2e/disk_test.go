@@ -567,7 +567,8 @@ func TestDiskSnapshotInjection(t *testing.T) {
 	}
 
 	exp := newExperiment(t, d.name, diskHollowTopology(d.motd), "")
-	d.startOut = exp.start()
+	// The disk check refuses x1's missing image by default; F2-11 needs the start.
+	d.startOut = exp.start("--experiment.disk-check", "warn")
 	diskWaitRunning(t, d.name, "h1", "h2", "h3", "o1", "ns1")
 
 	t.Run("F2-01 snapshots and backing chain", d.checkSnapshots)

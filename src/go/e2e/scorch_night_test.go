@@ -836,7 +836,7 @@ func scorchNightCheckSSHFetchError(t *testing.T, run int, cmp, stage, src string
 			continue
 		}
 
-		if e.Data["status"] != "error" || e.Data["error"] == "" {
+		if msg, _ := e.Data["error"].(string); e.Data["status"] != "error" || msg == "" {
 			t.Errorf("%s: fetch of %s recorded %v, want status error with the error message", path, src, e.Data)
 		}
 
