@@ -7139,7 +7139,9 @@ paths:
         - $ref: "#/components/parameters/VMName"
         - name: isoPath
           in: query
-          description: the image to insert, as minimega names it
+          description: >-
+            the image to insert, as minimega names it; a relative path is in
+            the minimega files directory
           required: true
           schema:
             type: string
@@ -7272,7 +7274,8 @@ paths:
           description: >-
             a malformed body, no filename, a filename that is not a bare file
             name (a folder, `.` or `..`), a filename that minimega cannot take
-            as one argument, or an experiment that could not be read afterwards
+            as one argument, the name of an image that exists, or an
+            experiment that could not be read afterwards
           content:
             application/json:
               schema:

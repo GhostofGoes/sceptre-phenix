@@ -143,7 +143,8 @@ phenix vm commit <experiment-name> <vm-name> [image name]
 ```
 
 The image name must be a bare file name, with no folder and must not start
-with a scheme that minimega fetches, such as `file:` or `http:`. By default, the image is the base image name plus the current time. The image is written to `<base-dir.phenix>/images`. The VM must have its `snapshot` flag set.
+with a scheme that minimega fetches, such as `file:` or `http:`. phēnix refuses
+the name of an image that exists. By default, the image is the base image name plus the current time. The image is written to `<base-dir.phenix>/images`. The VM must have its `snapshot` flag set.
 
 !!! warning
     For a VM with more than one disk, the backing image is created only for the first disk. This is a known issue that will be addressed someday. If this affects you, please [open an issue on GitHub](https://github.com/sandialabs/sceptre-phenix/issues).
@@ -1085,7 +1086,8 @@ links to the Disks page, where an `.iso` file can be uploaded. `Insert` (or
 From the command line, use
 `phenix vm cdrom insert <experiment-name> <vm-name> <iso-path>` and
 `phenix vm cdrom eject <experiment-name> <vm-name>`. minimega reads the ISO
-path on the cluster node that runs the VM.
+path on the cluster node that runs the VM. A relative path is in the minimega
+files directory.
 
 ![Change the CD-ROM dialog for site-1-hmi showing the inserted ISO and an ISO image drop-down, with Cancel, Eject and Change buttons.](images/vm_cdrom_picker.png){: width=500 .center}
 

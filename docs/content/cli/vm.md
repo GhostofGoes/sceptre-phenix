@@ -294,7 +294,7 @@ Insert an optical disc image into a VM
 
   Puts the ISO image in the first optical drive of the VM, in place of the
   disc it holds. minimega reads the path on the cluster node that runs the
-  VM.
+  VM. A relative path is in the minimega files directory.
 ```
 
 ```text
@@ -327,9 +327,10 @@ Create a backing image from the disk of a running VM
   VM while it writes the image, and then starts the VM again. It also starts
   the VM again if the operation fails.
 
-  The image name must be a bare file name, with no folder. Without an image
-  name, phenix names the image after the base image of the VM and the time,
-  for example ubuntu_20261106120000.qc2. phenix writes the image in
+  The image name must be a bare file name, with no folder, and no image of
+  that name can exist. Without an image name, phenix names the image after
+  the base image of the VM and the time, for example
+  ubuntu_20261106120000.qc2. phenix writes the image in
   <base-dir.phenix>/images on the head node, copies it to the other cluster
   nodes, and prints its name. The VM can run on any cluster node.
 

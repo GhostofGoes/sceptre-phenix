@@ -364,7 +364,7 @@ phenix vm capture stop-all <exp>
 phenix vm capture stream <exp> <vm> <iface> [-O file] [--from-now]  # running capture as pcap, e.g. | wireshark -k -i -
 phenix vm screenshot <exp> <vm> [-O file.png] [--size N]  # PNG of the screen; no -O on a terminal: ./<vm>-<UTC time>.png; --size: longest side in pixels
 phenix vm qos get|set|clear <exp> <vm> [iface] [--loss P] [--delay D] [--rate R]  # link quality; a rate cannot go with a loss or a delay
-phenix vm cdrom insert <exp> <vm> <iso path>         # path on the node that runs the VM
+phenix vm cdrom insert <exp> <vm> <iso path>         # path on the node that runs the VM; relative = in the minimega files dir
 phenix vm cdrom eject <exp> <vm>
 phenix vm forward list|add|remove <exp> <vm> [port|vnc] [--host H] [--source-port P]  # port forwards (needs phenix ui)
 phenix vm memory-snapshot <exp> <vm> <path>        # relative to the experiment files; a VM off the headnode needs a path in them
@@ -372,7 +372,7 @@ phenix vm snapshot list <exp> <vm>                   # disk+memory snapshots, on
 phenix vm snapshot create <exp> <vm> <name>          # name of letters, digits, . _ -; prints <vm>__<name>; VM must run with snapshot flag and one disk
 phenix vm snapshot restore <exp> <vm> <snapshot>     # name as list prints it; VM off the headnode can fail with minimega -headnode (#153)
 phenix vm snapshot delete <exp> <vm> <snapshot>      # from every node; the experiment does not have to run
-phenix vm commit <exp> <vm> [image name]             # new backing image from the first disk only; default <base>_<time>.qc2; prints the name
+phenix vm commit <exp> <vm> [image name]             # new backing image from the first disk only; default <base>_<time>.qc2; an existing name is refused; prints the name
 phenix vm mount <exp> <vm>                           # mount a running VM's filesystem on the headnode
 phenix vm unmount <exp> <vm>
 ```

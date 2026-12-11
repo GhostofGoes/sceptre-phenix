@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -496,7 +497,7 @@ func TestGetVMSnapshots(t *testing.T) {
 
 // A change that fails is answered with its error, told to the other clients
 // and audited as failed: 409 for a VM that is not running, 404 for a missing
-// snapshot, and else 500.
+// snapshot, 400 for a commit to an image that exists, and else 500.
 func TestVMSnapshotChangesFail(t *testing.T) {
 	changes := vmSnapshotChanges()
 
@@ -504,7 +505,8 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 		change  vmChange
 		vms     mm.VMs
 		handle  mmtest.Handler
-		status  int // 500 when 0
+		images  []string // the images in the phenix images directory, when set
+		status  int      // 500 when 0
 		message string
 		want    []string
 		action  string
@@ -574,6 +576,15 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 			want:    []string{"experiment/vm/commit committing", "experiment/vm/commit errorCommitting"},
 			action:  "vm-commit",
 		},
+		"commit to an image that exists": {
+			change:  changes["commit"],
+			vms:     vmSnapshotRunning(),
+			images:  []string{"c1.qc2"},
+			status:  http.StatusBadRequest,
+			message: "disk image already exists",
+			want:    []string{"experiment/vm/commit committing", "experiment/vm/commit errorCommitting"},
+			action:  "vm-commit",
+		},
 		"memory snapshot that fails": {
 			change: changes["memory snapshot"],
 			vms:    vmSnapshotRunning(),
@@ -603,6 +614,10 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 			useVMSnapshotMM(t, tc.vms)
 			mmtest.Use(t, tc.handle)
 
+			if tc.images != nil {
+				useVMSnapshotImages(t, tc.images...)
+			}
+
 			broadcasts := vmSnapshotBroadcasts(t)
 			events := captureAudit(t)
 
@@ -627,6 +642,31 @@ func TestVMSnapshotChangesFail(t *testing.T) {
 	}
 }
 
+// useVMSnapshotImages makes a temporary directory the phenix base, with the named images in its images directory.
+func useVMSnapshotImages(t *testing.T, names ...string) {
+	t.Helper()
+
+	base := t.TempDir()
+
+	original := common.PhenixBase
+	common.PhenixBase = base //nolint:reassign // point at a temporary tree
+
+	t.Cleanup(func() { common.PhenixBase = original }) //nolint:reassign // restore
+
+	for _, name := range names {
+		if err := os.MkdirAll(filepath.Join(base, "images"), 0o750); err != nil {
+			t.Fatalf("making the images directory: %v", err)
+		}
+
+		if err := os.WriteFile(filepath.Join(base, "images", name), []byte("image"), 0o600); err != nil {
+			t.Fatalf("writing image %s: %v", name, err)
+		}
+	}
+}
+
+// queryMigrateA is the QMP command that reads the state of VM a's memory snapshot from its QEMU.
+const queryMigrateA = `vm qmp a '{ "execute": "query-migrate" }'`
+
 // A snapshot saves the VM's memory and disk, reporting its progress, moves
 // both into the experiment's files and resumes the VM.
 func TestSnapshotVM(t *testing.T) {
@@ -640,14 +680,13 @@ func TestSnapshotVM(t *testing.T) {
 		switch {
 		case strings.HasPrefix(cmd.Base, "vm info"):
 			return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "3"})}
-		case cmd.Base == "vm save":
-			status, done := "saving", "50"
+		case cmd.Base == queryMigrateA:
+			status := `{"return": {"status": "active", "ram": {"total": 100, "transferred": 50}}}`
 			if polls.Add(1) > 1 {
-				status, done = "completed", "100"
+				status = `{"return": {"status": "completed"}}`
 			}
 
-			return []*minicli.Response{mmtest.Tabular("compute1", []string{"name", "status", "complete (%)"},
-				[]string{"a", status, done})}
+			return []*minicli.Response{mmtest.Text("compute1", status)}
 		}
 
 		return nil
@@ -667,7 +706,7 @@ func TestSnapshotVM(t *testing.T) {
 
 	wantAudit(t, events(), "vm-snapshot", "success", map[string]any{"user.name": "alice", "phenix.vm.name": "a"})
 
-	if diff := cmp.Diff([]string{"vm save a exp_a__s1", "vm save", "vm save", "vm start a"},
+	if diff := cmp.Diff([]string{"vm save a exp_a__s1", queryMigrateA, queryMigrateA, "vm start a"},
 		slices.DeleteFunc(mmtest.Bases(received()), func(b string) bool { return strings.HasPrefix(b, "vm info") || b == "args" }),
 	); diff != "" {
 		t.Errorf("minimega commands mismatch (-want +got):\n%s", diff)

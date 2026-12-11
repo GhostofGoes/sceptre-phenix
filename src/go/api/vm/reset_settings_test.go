@@ -178,3 +178,36 @@ func TestResetSettings(t *testing.T) {
 		})
 	}
 }
+
+// ResetSettings drops the startup app's do not boot reason with the do not boot it restores, so the next pre-start
+// does not boot a VM whose saved setting is do not boot once its image exists.
+func TestResetSettingsDropsTheStartupReason(t *testing.T) {
+	db := vmNode("db")
+	db["general"] = map[string]any{"hostname": "db", "snapshot": false, "do_not_boot": true}
+	db["annotations"] = map[string]any{"vncBanner": "old", "phenix/do-not-boot-reason": "missing disk image"}
+
+	fake := useExperiment(t, "", db)
+	fake.experiment.Metadata.Annotations = map[string]string{experiment.VMDefaultsAnnotation: `{"db":{"cpus":4,` +
+		`"ram":2048,"disk":"/images/db.qc2","snapshot":false,"dnb":true,"host":""}}`}
+
+	if _, err := vm.ResetSettings(testExp, []string{"db"}); err != nil {
+		t.Fatalf("ResetSettings([db]) error = %v", err)
+	}
+
+	if len(fake.saved) != 1 {
+		t.Fatalf("ResetSettings([db]) saved the experiment %d times, want once", len(fake.saved))
+	}
+
+	exp, err := types.DecodeExperimentFromConfig(store.Config{
+		Version: "phenix.sandia.gov/v1", Kind: "Experiment", Metadata: store.ConfigMetadata{Name: testExp},
+		Spec: fake.saved[0],
+	})
+	if err != nil {
+		t.Fatalf("types.DecodeExperimentFromConfig(saved experiment) error = %v", err)
+	}
+
+	got := exp.Spec.Topology().FindNodeByName("db").Annotations()
+	if diff := cmp.Diff(map[string]any{"vncBanner": "old"}, got); diff != "" {
+		t.Errorf("ResetSettings([db]) saved annotations mismatch (-want +got):\n%s", diff)
+	}
+}

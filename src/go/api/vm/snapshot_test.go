@@ -81,10 +81,8 @@ func TestSnapshot(t *testing.T) {
 				switch cmd.Base {
 				case "vm info":
 					return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "0"})}
-				case "vm save":
-					return []*minicli.Response{mmtest.Tabular(
-						"compute1", []string{"name", "status", "complete (%)"}, []string{"vm1", "completed", "100"},
-					)}
+				case queryMigrate:
+					return saveStatus("completed", "100")
 				}
 
 				return nil
@@ -106,7 +104,7 @@ func TestSnapshot(t *testing.T) {
 				t.Errorf("Snapshot shell commands mismatch (-want +got):\n%s", diff)
 			}
 
-			wantSent := []string{"vm info", "vm save vm1 " + testExp + "_vm1__snap", "vm save", "vm start vm1"}
+			wantSent := []string{"vm info", "vm save vm1 " + testExp + "_vm1__snap", queryMigrate, "vm start vm1"}
 			if diff := cmp.Diff(wantSent, mmtest.Bases(received())); diff != "" {
 				t.Errorf("Snapshot minimega commands mismatch (-want +got):\n%s", diff)
 			}
@@ -138,7 +136,7 @@ func TestSnapshotRefusesANameAShellWouldRun(t *testing.T) {
 				switch cmd.Base {
 				case "vm info":
 					return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "0"})}
-				case "vm save":
+				case queryMigrate:
 					return saveStatus("completed", "100")
 				}
 
@@ -161,10 +159,54 @@ func TestSnapshotRefusesANameAShellWouldRun(t *testing.T) {
 	}
 }
 
-// saveStatus is minimega's `vm save` status row for vm1.
+// queryMigrate is the QMP command that reads the state of vm1's memory snapshot from its QEMU.
+const queryMigrate = `vm qmp vm1 '{ "execute": "query-migrate" }'`
+
+// Snapshot reads the save status from the VM's own QEMU: minimega's `vm save` status table fails for the whole
+// namespace while another VM is powered off, so the snapshot does not wait for it.
+func TestSnapshotReadsTheSaveStatusOfItsVM(t *testing.T) {
+	useExperiment(t, startTime, vmNode("vm1"), vmNode("vm2"))
+
+	fake := &shellMM{fakeMM: &fakeMM{vms: mm.VMs{runningVM("vm1")}}}
+
+	original := mm.DefaultMM
+	t.Cleanup(func() { mm.DefaultMM = original }) //nolint:reassign // restore test double
+
+	mm.DefaultMM = fake //nolint:reassign // install test double
+
+	mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+		switch cmd.Base {
+		case "vm info":
+			return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "0"})}
+		case "vm save":
+			return []*minicli.Response{mmtest.Error("compute1", "write: broken pipe")}
+		case queryMigrate:
+			return []*minicli.Response{
+				{Host: "head", Error: "vm not found: vm1"},
+				mmtest.Text("compute1", `{"return": {"status": "completed"}}`),
+			}
+		}
+
+		return nil
+	})
+
+	var progress []string
+
+	err := vm.Snapshot(t.Context(), testExp, "vm1", "snap", func(p string) { progress = append(progress, p) },
+		vm.WithSaveTiming(time.Millisecond, 50*time.Millisecond))
+	if err != nil {
+		t.Errorf("Snapshot with another VM powered off error = %v, want nil", err)
+	}
+
+	if diff := cmp.Diff([]string{"completed"}, progress); diff != "" {
+		t.Errorf("Snapshot progress mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// saveStatus is the answer of vm1's QEMU to query-migrate, with complete percent of its memory saved.
 func saveStatus(status, complete string) []*minicli.Response {
-	return []*minicli.Response{mmtest.Tabular(
-		"compute1", []string{"name", "status", "complete (%)"}, []string{"vm1", status, complete},
+	return []*minicli.Response{mmtest.Text(
+		"compute1", `{"return": {"status": "`+status+`", "ram": {"total": 100, "transferred": `+complete+`}}}`,
 	)}
 }
 
@@ -173,7 +215,7 @@ func saveStatus(status, complete string) []*minicli.Response {
 func TestSnapshotAlwaysResumesTheVM(t *testing.T) {
 	tests := []struct {
 		name string
-		// the answers to successive `vm save` status queries; the last repeats
+		// the answers to successive save status queries; the last repeats
 		statuses [][]*minicli.Response
 		// the answer to `vm start`
 		start        []*minicli.Response
@@ -230,7 +272,7 @@ func TestSnapshotAlwaysResumesTheVM(t *testing.T) {
 				switch cmd.Base {
 				case "vm info":
 					return []*minicli.Response{mmtest.Tabular("compute1", []string{"host", "id"}, []string{"compute1", "0"})}
-				case "vm save":
+				case queryMigrate:
 					n := min(int(queries.Add(1)), len(test.statuses)) - 1
 
 					return test.statuses[n]
