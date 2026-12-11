@@ -9,6 +9,7 @@ import (
 
 	v1 "phenix/types/version/v1"
 	v2 "phenix/types/version/v2"
+	"phenix/util/testenv"
 )
 
 // TestStartupLinuxScriptsCanRunAgain is a regression test: the Linux startup
@@ -19,6 +20,12 @@ func TestStartupLinuxScriptsCanRunAgain(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not available")
+	}
+
+	// The hostname script uses GNU sed's -i and -E; BSD sed, as on macOS, takes
+	// -E as the suffix of -i.
+	if err := exec.CommandContext(t.Context(), "sed", "--version").Run(); err != nil {
+		testenv.Skipf(t, "the hostname script needs GNU sed: sed --version: %v", err)
 	}
 
 	node := newStartupTestNode(t, "phenix-web", osLinux, true, 1)

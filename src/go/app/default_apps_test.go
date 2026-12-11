@@ -61,12 +61,22 @@ func TestDefaultAppsEnabled(t *testing.T) {
 			annotations: map[string]any{defaultAppsAnnotation: 1},
 			want:        true,
 		},
+		{name: "int64 zero disables", annotations: map[string]any{defaultAppsAnnotation: int64(0)}, want: false},
+		{name: "int64 nonzero enables", annotations: map[string]any{defaultAppsAnnotation: int64(2)}, want: true},
+		{name: "uint64 zero disables", annotations: map[string]any{defaultAppsAnnotation: uint64(0)}, want: false},
+		{name: "uint64 nonzero enables", annotations: map[string]any{defaultAppsAnnotation: uint64(1)}, want: true},
+		{name: "float64 nonzero enables", annotations: map[string]any{defaultAppsAnnotation: float64(0.5)}, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			node := &v1.Node{
 				AnnotationsF: tt.annotations,
+				GeneralF:     &v1.General{HostnameF: "apps"},
+			}
+
+			if got, err := defaultAppsSetting(node); got != tt.want || err != nil {
+				t.Errorf("defaultAppsSetting() = %t, %v, want %t, nil", got, err, tt.want)
 			}
 
 			if got := defaultAppsEnabled(node); got != tt.want {
