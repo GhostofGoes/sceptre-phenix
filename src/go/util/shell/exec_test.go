@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -230,6 +231,12 @@ func TestExecCommandLongLines(t *testing.T) {
 	lines := fmt.Sprintf("printf '%%%ds\\nafter\\n' ''; printf '%%%ds\\nend\\n' ''", long, tooLong)
 	longLine := strings.Repeat(" ", long)
 
+	// the printf builtin of the macOS sh stops with EINTR when a background job exits
+	foreground := "printf"
+	if runtime.GOOS == "darwin" {
+		foreground = "env printf"
+	}
+
 	tests := []struct {
 		name       string
 		script     string
@@ -253,9 +260,8 @@ func TestExecCommandLongLines(t *testing.T) {
 			wantStderr: longLine + "after",
 		},
 		{
-			name: "stdout and stderr at the same time",
-			// env printf: the exit of the background job can interrupt the write of a shell builtin
-			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & env printf '%%%ds\\n' ''; wait", tooLong, tooLong),
+			name:      "stdout and stderr at the same time",
+			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & %s '%%%ds\\n' ''; wait", tooLong, foreground, tooLong),
 			streamOpt: shell.StreamStdout,
 		},
 	}
