@@ -596,6 +596,52 @@ func TestCommitToDiskStopsItsCopiesOnAnEarlyReturn(t *testing.T) {
 	}
 }
 
+// CommitToDisk refuses a new image that exists, such as one other VMs boot from, before it changes anything: it
+// writes no image, sends minimega nothing and leaves the VM running.
+//
+//nolint:paralleltest // replaces the store, minimega, cluster files, PATH and the phenix base directory
+func TestCommitToDiskRefusesAnExistingImage(t *testing.T) {
+	base := commitTree(t)
+
+	node := vmNode("vm1")
+	hardware := node["hardware"].(map[string]any) //nolint:forcetypeassert // vmNode's hardware
+	hardware["drives"] = []map[string]any{{"image": "vm1.qc2"}}
+	useExperiment(t, startTime, node)
+
+	originalFiles := file.DefaultClusterFiles
+	t.Cleanup(func() { file.DefaultClusterFiles = originalFiles }) //nolint:reassign // restore test double
+
+	file.DefaultClusterFiles = &commitFiles{} //nolint:reassign // install test double
+
+	runs := useQemuImg(t, "")
+	chain := fmt.Sprintf(`[{"filename":%q,"backing-filename":%q},{"filename":%q}]`,
+		base+"/images/vm1.qc2", base+"/images/base.qc2", base+"/images/base.qc2")
+	received := useMinimega(t, commitMinimega(chain, nil, [][]string{{"compute1", "vm1", "5", "RUNNING"}}))
+
+	for _, out := range []string{"vm1.qc2", base + "/images/base.qc2"} {
+		t.Run(out, func(t *testing.T) {
+			before := readFile(base + "/images/" + filepath.Base(out))
+
+			_, err := vm.CommitToDisk(t.Context(), testExp, "vm1", out, nil, vm.WithCommitShutdownPoll(time.Millisecond))
+			if !errors.Is(err, disk.ErrExists) {
+				t.Errorf("CommitToDisk(vm1, %q) error = %v, want %v", out, err, disk.ErrExists)
+			}
+
+			if got := readFile(base + "/images/" + filepath.Base(out)); got != before {
+				t.Errorf("CommitToDisk(vm1, %q) left the image %q, want %q", out, got, before)
+			}
+
+			if sent := mmtest.Bases(received()); len(sent) != 0 {
+				t.Errorf("CommitToDisk(vm1, %q) sent %q, want nothing", out, sent)
+			}
+
+			if got := runs(); len(got) != 0 {
+				t.Errorf("CommitToDisk(vm1, %q) ran qemu-img %q, want no runs", out, got)
+			}
+		})
+	}
+}
+
 // chainQueries are the minimega commands CommitToDisk sends for vm1 (ID 5,
 // stopped on compute1) under the phenix base directory base, up to the copy of
 // its snapshot.
