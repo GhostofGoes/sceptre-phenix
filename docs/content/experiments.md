@@ -407,6 +407,9 @@ The REST API gives the same JSON at
   error 409. Schedule the experiment again.
 * The web UI and the REST API lock the experiment while they schedule it. You
   cannot start or change the experiment until the schedule is complete.
+* If a user scheduler answers a host that the minimega script cannot hold,
+  such as one with whitespace, a quote, a `#` or a `$`, phēnix stores no
+  schedule.
 * If the cluster has mesh peers and no peer answers, phēnix stores no
   schedule. The web UI and the REST API then show error 503. Make sure that
   minimega runs on the compute nodes, then schedule the experiment again.

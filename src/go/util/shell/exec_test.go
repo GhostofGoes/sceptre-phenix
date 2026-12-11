@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -223,11 +225,17 @@ func TestExecCommandLongLines(t *testing.T) {
 
 	const (
 		long    = 100 << 10 // over bufio.MaxScanTokenSize
-		tooLong = 2 << 20   // over the ExecCommand line limit
+		tooLong = 65 << 20  // over the ExecCommand line limit
 	)
 
 	lines := fmt.Sprintf("printf '%%%ds\\nafter\\n' ''; printf '%%%ds\\nend\\n' ''", long, tooLong)
 	longLine := strings.Repeat(" ", long)
+
+	// the printf builtin of the macOS sh stops with EINTR when a background job exits
+	foreground := "printf"
+	if runtime.GOOS == "darwin" {
+		foreground = "env printf"
+	}
 
 	tests := []struct {
 		name       string
@@ -253,7 +261,7 @@ func TestExecCommandLongLines(t *testing.T) {
 		},
 		{
 			name:      "stdout and stderr at the same time",
-			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & printf '%%%ds\\n' ''; wait", tooLong, tooLong),
+			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & %s '%%%ds\\n' ''; wait", tooLong, foreground, tooLong),
 			streamOpt: shell.StreamStdout,
 		},
 	}
@@ -527,5 +535,33 @@ func TestExecCommandReadsChildOutput(t *testing.T) {
 
 	if string(stdout) != "parentchild" || string(stderr) != "child" {
 		t.Errorf("ExecCommand() = %q, %q, want %q, %q", stdout, stderr, "parentchild", "child")
+	}
+}
+
+// TestExecCommandFailedStartClosesStreams is a regression test: a command
+// that failed to start left the stream channels open, so the goroutines that
+// read them until they were closed, as a SCORCH user component starts, leaked.
+func TestExecCommandFailedStartClosesStreams(t *testing.T) {
+	stdout, stderr := make(chan []byte), make(chan []byte)
+
+	_, _, err := shell.ExecCommand(
+		context.Background(),
+		shell.Command(filepath.Join(t.TempDir(), "missing")),
+		shell.StreamStdout(stdout),
+		shell.StreamStderr(stderr),
+	)
+	if err == nil {
+		t.Fatal("ExecCommand of a missing command returned no error")
+	}
+
+	for name, stream := range map[string]chan []byte{"stdout": stdout, "stderr": stderr} {
+		select {
+		case _, ok := <-stream:
+			if ok {
+				t.Errorf("the %s stream got output from a command that never started", name)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("the %s stream is still open after the failed start", name)
+		}
 	}
 }

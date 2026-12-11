@@ -120,3 +120,20 @@ func unsafeRune(s string, i int) error {
 
 	return fmt.Errorf("%w: %q contains %q", ErrUnsafeArg, s, r)
 }
+
+// quoteEscaper escapes the characters minicli treats specially inside a
+// double-quoted string (see minimega's pkg/minicli escapedChars).
+var quoteEscaper = strings.NewReplacer( //nolint:gochecknoglobals // immutable
+	`\`, `\\`,
+	`"`, `\"`,
+	"\n", `\n`,
+	"\r", `\r`,
+	"\t", `\t`,
+)
+
+// Escape escapes s for use between double quotes in a minimega command or
+// script, so a value containing quotes, backslashes or line breaks reaches
+// minimega intact instead of ending the quoted string early.
+func Escape(s string) string {
+	return quoteEscaper.Replace(s)
+}

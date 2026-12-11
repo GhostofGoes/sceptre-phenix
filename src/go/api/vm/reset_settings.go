@@ -5,6 +5,7 @@ import (
 
 	"phenix/api/experiment"
 	ifaces "phenix/types/interfaces"
+	v1 "phenix/types/version/v1"
 	"phenix/util/mm"
 )
 
@@ -98,4 +99,7 @@ func resetNode(node ifaces.NodeSpec, saved experiment.VMDefaults) {
 
 	node.General().SetSnapshot(saved.Snapshot)
 	node.General().SetDoNotBoot(saved.DNB)
+
+	// the startup app's reason would let its next pre-start undo the restored do not boot
+	delete(node.Annotations(), v1.DoNotBootReasonAnnotation)
 }

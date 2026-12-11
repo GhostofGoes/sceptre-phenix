@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 
+	"phenix/api/disk"
 	"phenix/api/vm"
 	"phenix/util/file"
 	"phenix/util/mm"
@@ -41,6 +42,18 @@ func TestRestore(t *testing.T) {
 		"vm start vm1",
 	}
 
+	// the commands for the snapshot vm1__v1.2, and for the snapshot of the longest name Snapshot takes
+	var (
+		long    = "vm1__" + strings.Repeat("a", 128)
+		dotted  = make([]string, len(relaunch))
+		longest = make([]string, len(relaunch))
+	)
+
+	for i, cmd := range relaunch {
+		dotted[i] = strings.ReplaceAll(cmd, "vm1__snap", "vm1__v1.2")
+		longest[i] = strings.ReplaceAll(cmd, "vm1__snap", long)
+	}
+
 	tests := []struct {
 		name    string
 		snap    string
@@ -69,9 +82,34 @@ func TestRestore(t *testing.T) {
 			want:    relaunch[:7],
 		},
 		{
+			name: "restores a snapshot whose name holds a dot, given as the list prints it",
+			snap: "vm1__v1.2",
+			flush: []*minicli.Response{
+				{Host: "head"},
+				{Host: "compute1", Error: "vm not found: vm1"},
+			},
+			want: dotted,
+		},
+		{
+			// the name's limit holds without the "<vm>__" prefix that Snapshot adds
+			name: "restores a snapshot whose name is the longest that Snapshot takes",
+			snap: long,
+			flush: []*minicli.Response{
+				{Host: "head"},
+				{Host: "compute1", Error: "vm not found: vm1"},
+			},
+			want: longest,
+		},
+		{
 			name:    "rejects a snapshot the cluster does not have",
 			snap:    "vm1__other.SNAP",
 			wantErr: vm.ErrSnapshotNotFound,
+		},
+		{
+			// QEMU reads the memory state with a shell command that holds the name
+			name:    "rejects a snapshot whose name a shell would run before it sends anything",
+			snap:    "vm1__a;reboot",
+			wantErr: disk.ErrUnsafeName,
 		},
 		{
 			name: "rejects a VM with more than one disk before it changes anything",
@@ -98,8 +136,10 @@ func TestRestore(t *testing.T) {
 		},
 	}
 
+	snapshots := []string{"vm1__snap", "vm2__snap", "vm1__a;reboot", "vm1__v1.2", long}
+
 	originalFiles := file.DefaultClusterFiles
-	file.DefaultClusterFiles = snapshotFiles{snapshots: []string{"vm1__snap", "vm2__snap"}} //nolint:reassign // install test double
+	file.DefaultClusterFiles = snapshotFiles{snapshots: snapshots} //nolint:reassign // install test double
 
 	t.Cleanup(func() { file.DefaultClusterFiles = originalFiles }) //nolint:reassign // restore test double
 

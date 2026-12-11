@@ -75,11 +75,42 @@ func specList(spec map[string]any, keys ...string) []any {
 }
 
 // defaultAppsOn reports whether phenix runs its default apps on a node: unless
-// its phenix/default-apps annotation is false.
+// its phenix/default-apps annotation reads as false (see defaultAppsValue).
 func defaultAppsOn(spec map[string]any) bool {
-	enabled, ok := specMap(spec, "annotations")[annotationDefaultApps].(bool)
+	value, ok := specMap(spec, "annotations")[annotationDefaultApps]
+	if !ok {
+		return true
+	}
 
-	return !ok || enabled
+	enabled, readable := defaultAppsValue(value)
+
+	return !readable || enabled
+}
+
+// defaultAppsValue reads a phenix/default-apps annotation as phenix's apps
+// do: a boolean, a string [strconv.ParseBool] accepts in any case and with
+// white space around it, such as "false" or "0", or a number, where 0 is
+// false. The second result is false for any other value, which experiment
+// create and start refuse.
+func defaultAppsValue(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		enabled, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v)))
+
+		return enabled, err == nil
+	case int:
+		return v != 0, true
+	case int64:
+		return v != 0, true
+	case uint64:
+		return v != 0, true
+	case float64:
+		return v != 0, true
+	}
+
+	return false, false
 }
 
 // doNotBoot reports whether a node's general.do_not_boot is true.
@@ -499,10 +530,10 @@ func annotationWarnings(node *Node, index int) []Issue {
 	}
 
 	if value, ok := annotations[annotationDefaultApps]; ok {
-		if _, isBool := value.(bool); !isBool {
+		if _, readable := defaultAppsValue(value); !readable {
 			warn(CodeDeviceDefaultAppsInvalid, annotationDefaultApps, fmt.Sprintf(
-				"the phenix/default-apps annotation of %q is not true or false. Thus phenix runs its default apps on "+
-					"the device. To disable them, set the annotation to false, not the text \"false\"",
+				"the phenix/default-apps annotation of %q is not true or false. Thus phenix refuses to create or "+
+					"start an experiment with the device. Set the annotation to true or false",
 				hostname,
 			))
 		}

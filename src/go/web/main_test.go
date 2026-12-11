@@ -15,7 +15,5 @@ func TestMain(m *testing.M) {
 		goleak.IgnoreTopFunction("phenix/util/mm/mmcli.(*connPool).reap"),
 		// go-cache stops a cache's janitor only when the cache is collected
 		goleak.IgnoreTopFunction("github.com/patrickmn/go-cache.(*janitor).Run"),
-		// the forward package starts its worker in init, for the process
-		goleak.IgnoreTopFunction("phenix/web/forward.runForwards"),
 	)
 }

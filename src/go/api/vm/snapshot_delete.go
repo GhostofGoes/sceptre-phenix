@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"phenix/api/experiment"
@@ -18,7 +16,7 @@ var ErrSnapshotInUse = errors.New("a running VM uses the disk of the snapshot")
 
 // DeleteSnapshot deletes the snapshot snap of the VM vmName of the experiment expName: its memory state (.state) and
 // its disk (.hdd) in the experiment's files directory, on every cluster node that has them. snap is a name that
-// Snapshots returns; an extension is removed. It returns the names of the deleted files. The error wraps
+// Snapshots returns, or such a name with an extension, which is removed. It returns the names of the deleted files. The error wraps
 // ErrSnapshotNotFound for a snapshot that the VM does not have, ErrSnapshotInUse, and the errors of
 // experiment.DeleteFiles. Once ctx is done, the listing of the snapshots gives up.
 func DeleteSnapshot(ctx context.Context, expName, vmName, snap string) ([]string, error) {
@@ -50,17 +48,16 @@ func DeleteSnapshot(ctx context.Context, expName, vmName, snap string) ([]string
 }
 
 // CheckDeleteSnapshot checks that DeleteSnapshot can delete the snapshot snap of the VM vmName of the experiment
-// expName, and deletes nothing. It returns the snapshot name without its extension, and the errors of DeleteSnapshot
+// expName, and deletes nothing. It returns the snapshot name as Snapshots lists it, and the errors of DeleteSnapshot
 // before it deletes a file.
 func CheckDeleteSnapshot(ctx context.Context, expName, vmName, snap string) (string, error) {
-	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
-
 	snapshots, err := Snapshots(ctx, expName, vmName)
 	if err != nil {
 		return "", fmt.Errorf("getting list of snapshots for VM: %w", err)
 	}
 
-	if !slices.Contains(snapshots, snap) {
+	snap, found := findSnapshot(snapshots, snap)
+	if !found {
 		return "", fmt.Errorf("snapshot %s of VM %s: %w", snap, vmName, ErrSnapshotNotFound)
 	}
 

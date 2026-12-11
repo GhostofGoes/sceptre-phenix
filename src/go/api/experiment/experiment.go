@@ -195,6 +195,15 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 		return fmt.Errorf("applying apps to experiment: %w", err)
 	}
 
+	// the configure apps may add the nodes a C2 delay names, and injections
+	if err := exp.Spec.Topology().ValidateC2Delays(false); err != nil {
+		return fmt.Errorf("checking C2 delays: %w", err)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
+	}
+
 	recordVMDefaults(c, exp.Spec)
 
 	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
@@ -216,6 +225,10 @@ func hookUpdate(exp *types.Experiment, c *store.Config) error {
 	err := exp.Spec.Init()
 	if err != nil {
 		return fmt.Errorf("re-initializing experiment (after update): %w", err)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
 	}
 
 	// Just in case the updated experiment reset the default bridge.
@@ -758,6 +771,11 @@ func Start(ctx context.Context, opts ...StartOption) error {
 	)
 	if err != nil {
 		return fmt.Errorf("applying apps to experiment: %w", err)
+	}
+
+	// the pre-start apps settle which nodes boot, and the script render sets the injections' permissions
+	if err := checkStartTopology(ctx, exp, o.dryrun); err != nil {
+		return err
 	}
 
 	// pre-start apps may change the drives, so the check comes after them and before minimega is told anything
@@ -1905,6 +1923,34 @@ func checkCreateVLANRange(minID, maxID int) error {
 		return fmt.Errorf(
 			"%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalidVLANRange, minID, maxID, v1.MinVLANID, v1.MaxVLANID,
 		)
+	}
+
+	return nil
+}
+
+// checkStartTopology refuses what experiment start must not run once the
+// pre-start apps ran: a C2 delay no VM can end (see
+// TopologySpec.ValidateC2Delays), and two injections that give one source in
+// the base directory different permissions (see v1.CheckInjectionModes). A
+// dry run waits on no C2 client, so it reports the C2 delays as warnings.
+func checkStartTopology(ctx context.Context, exp *types.Experiment, dryrun bool) error {
+	if err := exp.Spec.Topology().ValidateC2Delays(true); err != nil {
+		if !dryrun {
+			return fmt.Errorf("checking C2 delays: %w", err)
+		}
+
+		warnings := []error{err}
+
+		var merr *multierror.Error
+		if errors.As(err, &merr) {
+			warnings = merr.Errors
+		}
+
+		reportWarnings(ctx, exp.Metadata.Name, warnings)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
 	}
 
 	return nil

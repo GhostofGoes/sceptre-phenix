@@ -43,8 +43,9 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 		opts    []vm.UpdateOption
 		wantErr error
 
-		// the VM's labels before the update, if not labels
-		labels map[string]string
+		// the VM's labels and annotations before the update, if not labels and annotations
+		labels      map[string]string
+		annotations map[string]any
 
 		// the experiment's schedules before the update
 		schedules map[string]string
@@ -116,6 +117,14 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			wantMem: 2048, wantDNB: true, wantSnapshot: true,
 		},
 		{
+			// the startup app's reason would let its next pre-start boot the VM once its image exists
+			name:        "drops the startup app's do not boot reason as the user sets do not boot",
+			annotations: map[string]any{"vncBanner": "old", "phenix/do-not-boot-reason": "missing disk image"},
+			opts:        []vm.UpdateOption{vm.UpdateWithDNB(true)},
+			wantCPUs:    2, wantLabels: labels, wantAnnotations: map[string]any{"vncBanner": "old"},
+			wantDNB: true,
+		},
+		{
 			name:      "schedules a stopped VM on a host",
 			schedules: map[string]string{"other": "compute2"},
 			opts:      []vm.UpdateOption{vm.UpdateWithHost("compute1")},
@@ -128,6 +137,11 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			opts:      []vm.UpdateOption{vm.UpdateWithHost("")},
 			wantCPUs:  2, wantLabels: labels, wantAnnotations: annotations,
 			wantSchedules: map[string]string{"other": "compute2"},
+		},
+		{
+			name:    "rejects a schedule host that would start a new line of the minimega script",
+			opts:    []vm.UpdateOption{vm.UpdateWithHost("compute1\nshell touch /tmp/x")},
+			wantErr: mm.ErrUnsafeArg,
 		},
 		{
 			name:    "rejects a memory change while the experiment runs",
@@ -204,6 +218,10 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			node["labels"], node["annotations"] = labels, annotations
 			if test.labels != nil {
 				node["labels"] = test.labels
+			}
+
+			if test.annotations != nil {
+				node["annotations"] = test.annotations
 			}
 
 			started := ""

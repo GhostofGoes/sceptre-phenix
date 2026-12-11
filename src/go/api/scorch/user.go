@@ -149,6 +149,8 @@ func componentEnv(o Options) []string {
 		"PHENIX_LOG_FILE=stderr",
 		"PHENIX_DRYRUN=" + strconv.FormatBool(o.Exp.DryRun()),
 		"PHENIX_SCORCH_STARTTIME=" + o.StartTime,
+		// The suffixes core trims from host names to tell the headnode.
+		"PHENIX_HOSTNAME_SUFFIXES=" + common.HostnameSuffixes,
 	}
 }
 
