@@ -1,7 +1,6 @@
 package soh
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,14 +60,22 @@ func packetCaptureExperiment(t *testing.T, address string) *types.Experiment {
 // TestSOHConfigureAddsElasticServerOnMGMT checks the Elastic server node soh
 // adds to the topology: on the MGMT VLAN, whatever elasticServer.vlan says,
 // with the address and prefix length of elasticServer.ipAddress, and with the
-// Elasticsearch and Kibana configs soh renders for it.
+// Elasticsearch and Kibana configs soh renders for it. It also checks that soh
+// warns that it ignores elasticServer.vlan.
 func TestSOHConfigureAddsElasticServerOnMGMT(t *testing.T) {
 	t.Parallel()
 
-	exp := packetCaptureExperiment(t, "10.117.4.200/24")
+	const vlanMsg = "ignoring packetCapture.elasticServer.vlan: the Elastic server and monitors always use the MGMT VLAN"
 
-	if err := newSOH().Configure(context.Background(), exp); err != nil {
+	exp := packetCaptureExperiment(t, "10.117.4.200/24")
+	ctx, logs := jsonLogs(t)
+
+	if err := newSOH().Configure(ctx, exp); err != nil {
 		t.Fatalf("Configure() error = %v", err)
+	}
+
+	if n := warned(t, logs, vlanMsg); n != 1 {
+		t.Errorf("Configure() warned %q %d times, want 1", vlanMsg, n)
 	}
 
 	servers := exp.Spec.Topology().FindNodesWithLabels("soh-elastic-server")

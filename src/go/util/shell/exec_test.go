@@ -253,8 +253,9 @@ func TestExecCommandLongLines(t *testing.T) {
 			wantStderr: longLine + "after",
 		},
 		{
-			name:      "stdout and stderr at the same time",
-			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & printf '%%%ds\\n' ''; wait", tooLong, tooLong),
+			name: "stdout and stderr at the same time",
+			// env printf: the exit of the background job can interrupt the write of a shell builtin
+			script:    fmt.Sprintf("printf '%%%ds\\n' '' >&2 & env printf '%%%ds\\n' ''; wait", tooLong, tooLong),
 			streamOpt: shell.StreamStdout,
 		},
 	}
