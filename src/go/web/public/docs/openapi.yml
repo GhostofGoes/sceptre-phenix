@@ -8306,8 +8306,8 @@ paths:
         - name: snapshot
           in: path
           description: >-
-            name of snapshot to delete, as GET .../snapshots lists it; an
-            extension is removed
+            name of snapshot to delete, as GET .../snapshots lists it; when no
+            snapshot has that name, an extension is removed
           required: true
           schema:
             type: string

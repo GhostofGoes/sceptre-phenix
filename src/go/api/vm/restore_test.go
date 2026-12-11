@@ -42,6 +42,12 @@ func TestRestore(t *testing.T) {
 		"vm start vm1",
 	}
 
+	// the commands for the snapshot vm1__v1.2
+	dotted := make([]string, len(relaunch))
+	for i, cmd := range relaunch {
+		dotted[i] = strings.ReplaceAll(cmd, "vm1__snap", "vm1__v1.2")
+	}
+
 	tests := []struct {
 		name    string
 		snap    string
@@ -68,6 +74,15 @@ func TestRestore(t *testing.T) {
 			},
 			wantErr: errAny,
 			want:    relaunch[:7],
+		},
+		{
+			name: "restores a snapshot whose name holds a dot, given as the list prints it",
+			snap: "vm1__v1.2",
+			flush: []*minicli.Response{
+				{Host: "head"},
+				{Host: "compute1", Error: "vm not found: vm1"},
+			},
+			want: dotted,
 		},
 		{
 			name:    "rejects a snapshot the cluster does not have",
@@ -105,7 +120,7 @@ func TestRestore(t *testing.T) {
 		},
 	}
 
-	snapshots := []string{"vm1__snap", "vm2__snap", "vm1__a;reboot"}
+	snapshots := []string{"vm1__snap", "vm2__snap", "vm1__a;reboot", "vm1__v1.2"}
 
 	originalFiles := file.DefaultClusterFiles
 	file.DefaultClusterFiles = snapshotFiles{snapshots: snapshots} //nolint:reassign // install test double
