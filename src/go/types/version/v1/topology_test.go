@@ -143,11 +143,12 @@ func TestTopologyInitC2Delays(t *testing.T) {
 	tests := []struct {
 		name  string
 		nodes []*Node
-		// init lists substrings of Init's error, final those of
-		// ValidateC2Delays's; none means it succeeds. Init leaves out what
-		// apps may change, so it refuses a subset of what ValidateC2Delays
-		// refuses.
-		init, final []string
+		// init lists substrings of Init's error, create those of
+		// ValidateC2Delays(false)'s, and final those of
+		// ValidateC2Delays(true)'s; none means it succeeds. Each check
+		// leaves out what later apps may change, so it refuses a subset of
+		// what the next one refuses.
+		init, create, final []string
 	}{
 		{
 			name:  "waits on a launched node",
@@ -162,10 +163,11 @@ func TestTopologyInitC2Delays(t *testing.T) {
 			nodes: []*Node{vm("a"), vm("b", "a"), vm("c", "b")},
 		},
 		{
-			name:  "empty hostname",
-			nodes: []*Node{vm("a"), vm("b", "a", "")},
-			init:  []string{"validating node b: delay.c2[1] has no hostname"},
-			final: []string{"validating node b: delay.c2[1] has no hostname"},
+			name:   "empty hostname",
+			nodes:  []*Node{vm("a"), vm("b", "a", "")},
+			init:   []string{"validating node b: delay.c2[1] has no hostname"},
+			create: []string{"validating node b: delay.c2[1] has no hostname"},
+			final:  []string{"validating node b: delay.c2[1] has no hostname"},
 		},
 		{
 			name:  "user delay wins over the C2 delay",
@@ -176,25 +178,32 @@ func TestTopologyInitC2Delays(t *testing.T) {
 			nodes: []*Node{dnb(vm("a", "nosuchvm"))},
 		},
 		{
+			name:  "external node's own C2 delay is never waited on",
+			nodes: []*Node{external(vm("a", "nosuchvm"))},
+		},
+		{
 			name:  "waits on a user-delayed node",
 			nodes: []*Node{user(vm("a", "")), vm("b", "a")},
 		},
 		{
-			name:  "unknown hostname, which a configure app may add",
-			nodes: []*Node{vm("badc2", "nosuchvm")},
-			final: []string{`validating node badc2: delay.c2 hostname "nosuchvm" is not a node in the topology`},
+			name:   "unknown hostname, which a configure app may add",
+			nodes:  []*Node{vm("badc2", "nosuchvm")},
+			create: []string{`validating node badc2: delay.c2 hostname "nosuchvm" is not a node in the topology`},
+			final:  []string{`validating node badc2: delay.c2 hostname "nosuchvm" is not a node in the topology`},
 		},
 		{
-			name:  "waits on itself",
-			nodes: []*Node{vm("a", "A")},
-			init:  []string{`validating node a: delay.c2 hostname "A" is the node itself`},
-			final: []string{`validating node a: delay.c2 hostname "A" is the node itself`},
+			name:   "waits on itself",
+			nodes:  []*Node{vm("a", "A")},
+			init:   []string{`validating node a: delay.c2 hostname "A" is the node itself`},
+			create: []string{`validating node a: delay.c2 hostname "A" is the node itself`},
+			final:  []string{`validating node a: delay.c2 hostname "A" is the node itself`},
 		},
 		{
-			name:  "waits on a do-not-boot node",
-			nodes: []*Node{dnb(vm("off")), vm("b", "off")},
-			init:  []string{`validating node b: delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch`},
-			final: []string{`validating node b: delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch`},
+			name:   "waits on a do-not-boot node",
+			nodes:  []*Node{dnb(vm("off")), vm("b", "off")},
+			init:   []string{`validating node b: delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch`},
+			create: []string{`validating node b: delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch`},
+			final:  []string{`validating node b: delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch`},
 		},
 		{
 			name:  "waits on a node the startup app marked do-not-boot",
@@ -202,22 +211,25 @@ func TestTopologyInitC2Delays(t *testing.T) {
 			final: []string{`delay.c2 hostname "off" is a do-not-boot node, which minimega does not launch (missing disk image)`},
 		},
 		{
-			name:  "waits on an external node",
-			nodes: []*Node{external(vm("ext")), vm("b", "ext")},
-			init:  []string{`validating node b: delay.c2 hostname "ext" is an external node`},
-			final: []string{`validating node b: delay.c2 hostname "ext" is an external node`},
+			name:   "waits on an external node",
+			nodes:  []*Node{external(vm("ext")), vm("b", "ext")},
+			init:   []string{`validating node b: delay.c2 hostname "ext" is an external node`},
+			create: []string{`validating node b: delay.c2 hostname "ext" is an external node`},
+			final:  []string{`validating node b: delay.c2 hostname "ext" is an external node`},
 		},
 		{
-			name:  "C2 delays that wait on each other",
-			nodes: []*Node{vm("x"), vm("a", "x", "b"), vm("b", "c"), vm("c", "a")},
-			init:  []string{"delay.c2 of nodes a -> b -> c -> a wait on each other"},
-			final: []string{"delay.c2 of nodes a -> b -> c -> a wait on each other"},
+			name:   "C2 delays that wait on each other",
+			nodes:  []*Node{vm("x"), vm("a", "x", "b"), vm("b", "c"), vm("c", "a")},
+			init:   []string{"delay.c2 of nodes a -> b -> c -> a wait on each other"},
+			create: []string{"delay.c2 of nodes a -> b -> c -> a wait on each other"},
+			final:  []string{"delay.c2 of nodes a -> b -> c -> a wait on each other"},
 		},
 		{
-			name:  "every invalid hostname is reported",
-			nodes: []*Node{vm("a", "nope", "a"), vm("b", "gone")},
-			init:  []string{`"a" is the node itself`},
-			final: []string{`"nope" is not a node`, `"a" is the node itself`, `"gone" is not a node`},
+			name:   "every invalid hostname is reported",
+			nodes:  []*Node{vm("a", "nope", "a"), vm("b", "gone")},
+			init:   []string{`"a" is the node itself`},
+			create: []string{`"nope" is not a node`, `"a" is the node itself`, `"gone" is not a node`},
+			final:  []string{`"nope" is not a node`, `"a" is the node itself`, `"gone" is not a node`},
 		},
 	}
 
@@ -248,7 +260,8 @@ func TestTopologyInitC2Delays(t *testing.T) {
 			topo := &TopologySpec{NodesF: test.nodes}
 
 			check(t, "Init()", topo.Init("phenix"), test.init)
-			check(t, "ValidateC2Delays()", topo.ValidateC2Delays(), test.final)
+			check(t, "ValidateC2Delays(false)", topo.ValidateC2Delays(false), test.create)
+			check(t, "ValidateC2Delays(true)", topo.ValidateC2Delays(true), test.final)
 		})
 	}
 }

@@ -1188,8 +1188,9 @@ func injectionSource(baseDir, src string, mode os.FileMode) (string, error) {
 		)
 	}
 
+	// the name holds nothing of resolved, which no check reads: minimega would split at a ':' or expand a '$'
 	sum := sha256.Sum256([]byte(resolved))
-	staged := filepath.Join(baseDir, "injections", fmt.Sprintf("%x-%04o-%s", sum[:6], mode, filepath.Base(resolved)))
+	staged := filepath.Join(baseDir, "injections", fmt.Sprintf("%x-%04o", sum[:6], mode))
 
 	if err := copyFileWithMode(resolved, staged, mode); err != nil {
 		return "", fmt.Errorf("copying source %s to apply the injection's permissions: %w", src, err)
