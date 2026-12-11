@@ -108,8 +108,9 @@ func TestStartupPreStartC2TriggerMatrix(t *testing.T) {
 	}
 }
 
-// StartupUsesC2 is false for the nodes whose startup scripts PreStart skips: routers, nodes with the default apps
-// off or set to not boot, and operating systems it makes no scripts for.
+// StartupUsesC2 is false for the nodes whose startup scripts PreStart skips: routers other than minirouters, a
+// minirouter that keeps its hostname, nodes with the default apps off or set to not boot, and operating systems it
+// makes no scripts for.
 func TestStartupUsesC2Skips(t *testing.T) {
 	t.Parallel()
 
@@ -119,6 +120,14 @@ func TestStartupUsesC2Skips(t *testing.T) {
 	}{
 		"windows":           {modify: func(n *v1.Node) { n.HardwareF.OSTypeF = osWindows }, want: true},
 		"router":            {modify: func(n *v1.Node) { n.TypeF = "Router" }},
+		"minirouter router": {modify: func(n *v1.Node) { n.TypeF, n.HardwareF.OSTypeF = "Router", osMinirouter }, want: true},
+		"minirouter firewall": {
+			modify: func(n *v1.Node) { n.TypeF, n.HardwareF.OSTypeF = "Firewall", osMinirouter }, want: true,
+		},
+		"minirouter, set-hostname off": {modify: func(n *v1.Node) {
+			n.TypeF, n.HardwareF.OSTypeF = "Router", osMinirouter
+			n.AnnotationsF[startupSetHostnameAnnotation] = false
+		}},
 		"default apps off":  {modify: func(n *v1.Node) { n.AnnotationsF[defaultAppsAnnotation] = false }},
 		"other os":          {modify: func(n *v1.Node) { n.HardwareF.OSTypeF = "plan9" }},
 		"do not boot":       {modify: func(n *v1.Node) { n.GeneralF.DoNotBootF = boolPtr(true) }},
@@ -140,8 +149,9 @@ func TestStartupUsesC2Skips(t *testing.T) {
 	}
 }
 
-// StartupInjects is false for the nodes whose startup scripts PreStart does not inject: routers, nodes with the
-// default apps off or startup via cc on, and other operating systems.
+// StartupInjects is false for the nodes whose startup scripts PreStart does not inject: routers other than
+// minirouters, a minirouter that keeps its hostname, nodes with the default apps off or startup via cc on, and other
+// operating systems.
 func TestStartupInjects(t *testing.T) {
 	t.Parallel()
 
@@ -149,9 +159,19 @@ func TestStartupInjects(t *testing.T) {
 		modify func(*v1.Node)
 		want   bool
 	}{
-		"linux":            {modify: func(*v1.Node) {}, want: true},
-		"windows":          {modify: func(n *v1.Node) { n.HardwareF.OSTypeF = osWindows }, want: true},
-		"router":           {modify: func(n *v1.Node) { n.TypeF = "Router" }},
+		"linux":   {modify: func(*v1.Node) {}, want: true},
+		"windows": {modify: func(n *v1.Node) { n.HardwareF.OSTypeF = osWindows }, want: true},
+		"router":  {modify: func(n *v1.Node) { n.TypeF = "Router" }},
+		"minirouter router": {
+			modify: func(n *v1.Node) { n.TypeF, n.HardwareF.OSTypeF = "Router", osMinirouter }, want: true,
+		},
+		"minirouter firewall": {
+			modify: func(n *v1.Node) { n.TypeF, n.HardwareF.OSTypeF = "Firewall", osMinirouter }, want: true,
+		},
+		"minirouter, set-hostname off": {modify: func(n *v1.Node) {
+			n.TypeF, n.HardwareF.OSTypeF = "Router", osMinirouter
+			n.AnnotationsF = map[string]any{startupSetHostnameAnnotation: false}
+		}},
 		"default apps off": {modify: func(n *v1.Node) { n.AnnotationsF = map[string]any{defaultAppsAnnotation: false} }},
 		"startup via cc":   {modify: func(n *v1.Node) { n.AnnotationsF = map[string]any{startupViaCCAnnotation: true} }},
 		"other os":         {modify: func(n *v1.Node) { n.HardwareF.OSTypeF = "plan9" }},
@@ -360,6 +380,12 @@ func TestStartupViaCCAnnotationValues(t *testing.T) {
 		{name: "string zero", val: "0", want: false},
 		{name: "int zero", val: 0, want: false},
 		{name: "int one", val: 1, want: true},
+		{name: "int64 zero", val: int64(0), want: false},
+		{name: "int64 nonzero", val: int64(2), want: true},
+		{name: "uint64 zero", val: uint64(0), want: false},
+		{name: "uint64 nonzero", val: uint64(1), want: true},
+		{name: "float64 zero from the store", val: float64(0), want: false},
+		{name: "float64 nonzero", val: float64(0.5), want: true},
 	}
 
 	for _, tt := range tests {

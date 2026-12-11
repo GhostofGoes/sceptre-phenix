@@ -18,17 +18,23 @@ import (
 	"phenix/util/mm"
 	"phenix/util/plog"
 	"phenix/util/pubsub"
+
+	ifaces "phenix/types/interfaces"
 )
 
 const autotunnelTestStart = "2026-10-19T00:00:00Z"
 
 // autotunnelTestMM answers the C2 check the startup app makes before it asks
 // phenix ui for an autotunnel, and counts those checks. Any other call panics.
+// With release set, a check reports on entered that it started, and waits
+// until release is closed, as a minimega command still in flight does.
 type autotunnelTestMM struct {
 	mm.MM
 
-	c2Err  error
-	checks *atomic.Int32
+	c2Err   error
+	checks  *atomic.Int32
+	entered chan struct{}
+	release chan struct{}
 }
 
 func (m autotunnelTestMM) IsC2ClientActive(...mm.C2Option) error {
@@ -36,14 +42,26 @@ func (m autotunnelTestMM) IsC2ClientActive(...mm.C2Option) error {
 		m.checks.Add(1)
 	}
 
+	if m.release != nil {
+		select {
+		case m.entered <- struct{}{}:
+		default:
+		}
+
+		<-m.release
+	}
+
 	return m.c2Err
 }
 
 // autotunnelTestStore stands in for the store, which holds the experiment
-// with its start time until a stop clears it.
+// with its start time until a stop clears it. A stop stores its stop marker
+// first, and getErr, when set, fails each read.
 type autotunnelTestStore struct {
-	mu    sync.Mutex
-	start string
+	mu       sync.Mutex
+	start    string
+	stopping ifaces.StopMarker
+	getErr   error
 }
 
 func (s *autotunnelTestStore) stop() {
@@ -67,12 +85,22 @@ func installAutotunnelTestStore(t *testing.T, exp *types.Experiment) *autotunnel
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
+		if s.getErr != nil {
+			return s.getErr
+		}
+
 		if c.Kind != "Experiment" || c.Metadata.Name != exp.Metadata.Name {
 			return store.ErrNotExist
 		}
 
 		c.Spec = spec
 		c.Status = map[string]any{"startTime": s.start}
+
+		if !s.stopping.IsZero() {
+			c.Status["stopping"] = map[string]any{
+				"since": s.stopping.Since, "pid": s.stopping.PID, "host": s.stopping.Host,
+			}
+		}
 
 		return nil
 	}).AnyTimes()
@@ -382,10 +410,19 @@ func requireNoMoreChecks(t *testing.T, checks *atomic.Int32, ch chan any) {
 
 // TestStartupCleanupEndsAutotunnelWaits is a regression test: an autotunnel
 // kept waiting for its VM's C2 client after the experiment stopped, and each
-// check made minimega create the namespace stop had just cleared.
+// check made minimega create the namespace stop had just cleared. Stop runs the
+// cleanup apps before it clears the namespace, so the startup app's cleanup
+// returns only once no wait still asks minimega.
 func TestStartupCleanupEndsAutotunnelWaits(t *testing.T) {
-	checks := new(atomic.Int32)
-	installAutotunnelTestMM(t, autotunnelTestMM{c2Err: mm.ErrC2ClientNotActive, checks: checks})
+	var (
+		checks  = new(atomic.Int32)
+		entered = make(chan struct{}, 1)
+		release = make(chan struct{})
+	)
+
+	installAutotunnelTestMM(t, autotunnelTestMM{
+		c2Err: mm.ErrC2ClientNotActive, checks: checks, entered: entered, release: release,
+	})
 
 	var (
 		exp  = newAutotunnelExperiment(t, "8080")
@@ -396,20 +433,47 @@ func TestStartupCleanupEndsAutotunnelWaits(t *testing.T) {
 	installAutotunnelTestStore(t, exp)
 	shortenAutotunnelWaits(t, exp, time.Minute)
 
+	// runs before the cleanup that ends the waits, which would wait forever
+	releaseCheck := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseCheck)
+
 	if err := (&Startup{}).PostStart(context.Background(), exp); err != nil {
 		t.Fatalf("running startup PostStart: %v", err)
 	}
 
-	waitForChecks(t, checks, 2)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the startup app never checked for C2")
+	}
 
-	// Stop runs the cleanup apps before it clears the namespace, so the
-	// wait must have ended when the startup app's cleanup returns.
-	if err := (Startup{}).Cleanup(context.Background(), exp); err != nil {
-		t.Fatalf("running startup Cleanup: %v", err)
+	cleaned := make(chan error, 1)
+
+	go func() { cleaned <- (Startup{}).Cleanup(context.Background(), exp) }()
+
+	select {
+	case err := <-cleaned:
+		t.Fatalf("startup Cleanup returned (err %v) while a wait still asked minimega", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseCheck()
+
+	select {
+	case err := <-cleaned:
+		if err != nil {
+			t.Fatalf("running startup Cleanup: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup Cleanup did not return once the wait's check ended")
+	}
+
+	// The wait logs before it ends, so Cleanup's return needs no polling.
+	if want := "the experiment stopped before the C2 client registered"; !strings.Contains(logs.String(), want) {
+		t.Errorf("logs lack %q when Cleanup returns:\n%s", want, logs.String())
 	}
 
 	requireNoMoreChecks(t, checks, ch)
-	waitForLog(t, logs, "the experiment stopped before the C2 client registered")
 }
 
 // TestStartupAutotunnelWaitEndsWhenStoppedElsewhere covers a stop from

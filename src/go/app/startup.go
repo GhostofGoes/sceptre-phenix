@@ -183,30 +183,43 @@ func startupC2DeliveryEnabled(node ifaces.NodeSpec) bool {
 }
 
 // StartupUsesC2 reports whether PreStart sends the startup scripts of node through miniccc: a Linux or Windows VM
-// that is not a router, with the default apps and C2 delivery on. Such a VM needs a running miniccc client.
+// that is not a router, or a minirouter that gets its hostname set, with the default apps and C2 delivery on. Such
+// a VM needs a running miniccc client.
 func StartupUsesC2(node ifaces.NodeSpec) bool {
-	if node == nil || node.External() || node.Hardware() == nil || strings.EqualFold(node.Type(), "Router") ||
+	if node == nil || node.External() || node.Hardware() == nil ||
 		!defaultAppsEnabled(node) || !startupC2DeliveryEnabled(node) {
 		return false
 	}
 
-	switch strings.ToLower(node.Hardware().OSType()) {
-	case osLinux, osRHEL, osCentOS, osWindows:
-		return true
-	}
-
-	return false
+	return startupMakesScripts(node)
 }
 
 // StartupInjects reports whether PreStart adds the startup scripts of node as injects: a Linux or Windows VM that is
-// not a router, with the default apps on and without the startup-via-cc annotation.
+// not a router, or a minirouter that gets its hostname set, with the default apps on and without the startup-via-cc
+// annotation.
 func StartupInjects(node ifaces.NodeSpec) bool {
-	if node == nil || node.External() || node.Hardware() == nil || strings.EqualFold(node.Type(), "Router") ||
+	if node == nil || node.External() || node.Hardware() == nil ||
 		!defaultAppsEnabled(node) || startupViaCCEnabled(node) {
 		return false
 	}
 
-	switch strings.ToLower(node.Hardware().OSType()) {
+	return startupMakesScripts(node)
+}
+
+// startupMakesScripts reports whether PreStart makes startup scripts for the
+// OS type and node type of node, as its switch on the OS type does.
+func startupMakesScripts(node ifaces.NodeSpec) bool {
+	osType := strings.ToLower(node.Hardware().OSType())
+
+	if osType == osMinirouter {
+		return startupSetHostnameEnabled(node)
+	}
+
+	if strings.EqualFold(node.Type(), "Router") {
+		return false
+	}
+
+	switch osType {
 	case osLinux, osRHEL, osCentOS, osWindows:
 		return true
 	}
@@ -734,6 +747,14 @@ func (s Startup) PreStart(ctx context.Context, exp *types.Experiment) error {
 			// minirouter configures the interfaces itself, but nothing else
 			// replaces the image's hostname "phenix", which hostname-mode C2
 			// (SOH, delay.c2, autotunnel) does not match.
+			if !setHostname {
+				removeInjectionDestinations(node, map[string]struct{}{
+					linuxHostnameInjectDst: {},
+				})
+
+				break
+			}
+
 			hostnameFile := startupDir + "/" + node.General().Hostname() + "-hostname.sh"
 
 			addStartupInject(node, hostnameFile, linuxHostnameInjectDst, suppressStartupInjects)
@@ -1095,8 +1116,9 @@ func EndAutotunnelWaits(exp string) {
 
 // waitForAutotunnelC2 waits for vm's C2 client to register, up to
 // autotunnelC2Timeout. It gives up with errAutotunnelStopped once the
-// experiment is no longer stored with the start time PostStart saw, which a
-// stop from another process clears; this process's stop cancels ctx instead.
+// experiment is no longer stored with the start time PostStart saw, or once a
+// stop from another process stored its stop marker; this process's stop
+// cancels ctx instead.
 func waitForAutotunnelC2(ctx context.Context, exp, start, vm string) error {
 	deadline := time.Now().Add(autotunnelC2Timeout)
 
@@ -1125,7 +1147,9 @@ func waitForAutotunnelC2(ctx context.Context, exp, start, vm string) error {
 }
 
 // ExperimentStillStarted reports whether the experiment is still stored with
-// the given start time, which a stop clears and a later start replaces. An
+// the given start time, which a stop clears and a later start replaces, and
+// with no stop marker. A stop stores its marker when it begins, and clears the
+// start time only at its end, after it cleared the experiment's namespace. An
 // app's wait polls it to notice a stop from another process, which cannot
 // cancel this process's context. If the store can't tell, it reports true.
 func ExperimentStillStarted(name, start string) bool {
@@ -1135,5 +1159,5 @@ func ExperimentStillStarted(name, start string) bool {
 		return !errors.Is(err, store.ErrNotExist)
 	}
 
-	return exp.Status != nil && exp.Status.StartTime() == start
+	return exp.Status != nil && exp.Status.StartTime() == start && exp.Status.Stopping().IsZero()
 }
