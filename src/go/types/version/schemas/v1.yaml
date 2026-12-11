@@ -303,15 +303,15 @@ components:
               title: "Min"
               description: >-
                 The VLAN range's min, the first VLAN ID minimega may assign,
-                1-4095; set it with max, or leave both 0 for minimega's default
+                1-4094; set it with max, or leave both 0 for minimega's default
                 pool.
               example: 1
               type: integer
             max:
               title: "Max"
               description: >-
-                The VLAN range's max, 2-4096 and above min; minimega assigns
-                VLAN IDs below it, never the max itself.
+                The VLAN range's max, 1-4094 and not below min; minimega
+                assigns VLAN IDs below it, never the max itself.
               example: 1
               type: integer
         schedules:
