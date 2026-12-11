@@ -2316,7 +2316,124 @@
       "warnings": []
     },
     {
-      "name": "phenix/default-apps as text",
+      "name": "a router whose default apps are off as text",
+      "set": [
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "type"
+          ],
+          "value": "Router"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "hardware",
+            "os_type"
+          ],
+          "value": "windows"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "annotations"
+          ],
+          "value": {
+            "phenix/default-apps": " False"
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a router whose default apps are off as the text 0",
+      "set": [
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "type"
+          ],
+          "value": "Router"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "hardware",
+            "os_type"
+          ],
+          "value": "windows"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "annotations"
+          ],
+          "value": {
+            "phenix/default-apps": "0"
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a router whose default apps are off as the number 0",
+      "set": [
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "type"
+          ],
+          "value": "Router"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "hardware",
+            "os_type"
+          ],
+          "value": "windows"
+        },
+        {
+          "path": [
+            "nodes",
+            1,
+            "device",
+            "spec",
+            "annotations"
+          ],
+          "value": {
+            "phenix/default-apps": 0
+          }
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "name": "phenix/default-apps that phenix cannot read",
       "set": [
         {
           "path": [
@@ -2327,7 +2444,7 @@
             "annotations"
           ],
           "value": {
-            "phenix/default-apps": "false"
+            "phenix/default-apps": "maybe"
           }
         }
       ],
@@ -2335,7 +2452,7 @@
         {
           "code": "device.default-apps.invalid",
           "path": "nodes[2].device.spec.annotations.phenix/default-apps",
-          "message": "the phenix/default-apps annotation of \"host-a\" is not true or false. Thus phenix runs its default apps on the device. To disable them, set the annotation to false, not the text \"false\"",
+          "message": "the phenix/default-apps annotation of \"host-a\" is not true or false. Thus phenix refuses to create or start an experiment with the device. Set the annotation to true or false",
           "field": "spec.annotations.phenix/default-apps"
         }
       ]
