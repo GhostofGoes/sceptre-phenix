@@ -237,6 +237,15 @@ func TestScheduleRunsUserSchedulers(t *testing.T) {
 			installed: true, out: `{"spec":{"schedules":{"vm1":"compute1"}},"warnings":["compute1 is busy"]}`,
 			want: map[string]string{"vm1": "compute1"}, warnings: []string{"compute1 is busy"},
 		},
+		// the minimega script writes a schedule host unquoted, so none of the answer is taken
+		"answers a host with a space": {
+			installed: true, out: `{"spec":{"schedules":{"vm1":"compute1","vm2":"host 1"}}}`,
+			fails: true, wantErr: mm.ErrUnsafeArg,
+		},
+		"answers a host minimega expands": {
+			installed: true, out: `{"spec":{"schedules":{"vm1":"$HOST"}}}`,
+			fails: true, wantErr: mm.ErrUnsafeArg,
+		},
 		// only the schedules and warnings of the answer are taken
 		"changes the rest of the spec": {
 			installed: true,

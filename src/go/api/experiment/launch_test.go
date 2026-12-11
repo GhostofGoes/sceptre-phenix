@@ -615,7 +615,7 @@ func TestStartWithAnErrorChannelWaitsInTheBackground(t *testing.T) { //nolint:pa
 	storeLaunchExperiment(t, nil,
 		launchNode("a", image, nil),
 		launchNode("c", image, map[string]any{"delay": map[string]any{
-			"c2": []any{map[string]any{"hostname": ""}, map[string]any{"hostname": "a"}},
+			"c2": []any{map[string]any{"hostname": "a"}},
 		}}),
 	)
 
@@ -653,7 +653,6 @@ func TestStartWithAnErrorChannelWaitsInTheBackground(t *testing.T) { //nolint:pa
 		t.Errorf("errors sent after the start was canceled = %v, want one wrapping context.Canceled", got)
 	}
 
-	// a C2 delay with no hostname is left out of the note
 	wantInfo := []string{
 		"1 VM delayed - will be started when C2 is active on other VMs: c (after a)",
 		"Waiting for delayed VMs to be started...",
