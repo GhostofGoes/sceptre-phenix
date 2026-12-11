@@ -47,8 +47,9 @@ Topology YAML download list them too. Three of them block publishing.
 
 Devices from included topologies and external devices get none of these
 warnings (phēnix still reads the `ntp-server` label of an external device). A
-device whose `phenix/default-apps` annotation is `false` isn't configured by
-the phēnix apps, so it gets no warning about its OS type, interfaces, OSPF or
+device whose `phenix/default-apps` annotation is `false` (or the text
+`"false"` or `"0"`, or the number `0`) isn't configured by the phēnix apps, so
+it gets no warning about its OS type, interfaces, OSPF or
 `vrouter/enable-ssh`. It still gets the others.
 
 | Warning | Code | Go to opens |
@@ -67,7 +68,7 @@ the phēnix apps, so it gets no warning about its OS type, interfaces, OSPF or
 | The diagram has Vyatta or VyOS routers, and the `ntp-server` device has no interface on VLAN `mgmt` (in any case). The routers get no NTP server, unless an `ntp` app of the scenario names one. | `device.ntp-server.no-mgmt` | The value of the label |
 | The `vrouter/enable-ssh` annotation of a Vyatta or VyOS router isn't an IP address or the name of an interface with an IP address, so phēnix doesn't enable SSH. No other device reads this annotation. | `device.enable-ssh.invalid` | The value of the annotation |
 | An entry of the `phenix/startup-autotunnel` annotation isn't `"port"`, `"port:dport"` or `"port:host:dport"` with ports from 1 to 65535 (a `dport` of `VNC`, in any case, permits an empty host). phēnix skips each bad entry, and opens no tunnel when the value isn't a list of texts. | `device.autotunnel.invalid` | The value of the annotation |
-| The `phenix/default-apps` annotation isn't `true` or `false`, for example the text `"false"`. phēnix runs its default apps. | `device.default-apps.invalid` | The value of the annotation |
+| The `phenix/default-apps` annotation isn't `true` or `false`, for example the text `"maybe"`. phēnix refuses to create or start the experiment. | `device.default-apps.invalid` | The value of the annotation |
 | The `phenix/startup-set-hostname` annotation is not `true` or `false`, for example the text `"false"`. phenix sets the hostname. | `device.set-hostname.invalid` | The value of the annotation |
 
 phēnix matches interface names in any case, so `ETH0` names `eth0`. In the
