@@ -72,9 +72,9 @@ on:
         type: string
         default: ''
       tier:
-        description: Which shards to run (pr or nightly)
+        description: Which shards to run (pr or nightly; empty runs nightly on a schedule, else pr)
         type: string
-        default: pr
+        default: ''
       shards:
         description: Run only these shards of the tier (space-separated names; empty runs them all; 'none' runs none)
         type: string
@@ -122,6 +122,14 @@ jobs:
           path: phenix
           persist-credentials: false
 
+      # gh actions-lock cannot follow ./phenix/.github/actions, so this use keeps
+      # the lockfile entry that the runner checks their setup-go against.
+      - name: Lock the setup-go of the composite actions
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.24'
+          cache: false
+
       - name: Check that every E2E test runs in exactly one shard
         run: |
           set -euo pipefail
@@ -158,7 +166,7 @@ jobs:
       - name: Select shards and images
         id: matrix
         env:
-          TIER: ${{ github.event_name == 'schedule' && 'nightly' || inputs.tier || 'pr' }}
+          TIER: ${{ inputs.tier || (github.event_name == 'schedule' && 'nightly') || 'pr' }}
           EXTRA_IMAGES: ${{ inputs.images }}
           ONLY_SHARDS: ${{ inputs.shards }}
           APPS_SHARDS: ${{ inputs.apps-shards }}
