@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"phenix/util/testenv"
 )
 
 // renameHosts runs the /etc/hosts edit of the hostname script rendered for
@@ -71,6 +73,11 @@ func renameHosts(t *testing.T, hostname, hosts string, runs int) string {
 // the first label of an FQDN alias such as phenix.localdomain included, and
 // leaves names that merely contain it, and the result of an earlier run, alone.
 func TestLinuxHostnameRenamesEveryPhenixName(t *testing.T) {
+	// The script runs GNU sed on the VM; BSD sed, as on macOS, reads its flags differently.
+	if err := exec.CommandContext(t.Context(), "sed", "--version").Run(); err != nil {
+		testenv.Skipf(t, "the hostname script needs GNU sed: sed --version: %v", err)
+	}
+
 	for _, tc := range []struct {
 		name, hostname, hosts, want string
 		runs                        int

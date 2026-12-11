@@ -355,49 +355,148 @@ func TestMinimegaScriptRefusesValuesMinimegaWouldSplit(t *testing.T) {
 	}
 }
 
-// TestPacketCaptureScriptRefusesValuesMinimegaWouldSplit is a regression
-// test: the packet capture script rendered a capture node's CPU, drives and
-// interfaces raw, like the minimega script.
+// TestPacketCaptureScriptRefusesValuesMinimegaWouldSplit checks that the
+// packet capture script refuses a line break in each field it writes of the
+// Elastic server and of a monitor node, naming the node and the field, and that
+// the C2 script refuses one in a hostname. Neither script gets its own shell line.
 func TestPacketCaptureScriptRefusesValuesMinimegaWouldSplit(t *testing.T) {
-	render := func(cpu string) (string, error) {
-		spec := &v1.ExperimentSpec{
+	const evil = "x\nshell touch /tmp/pwned"
+
+	newSpec := func(label string) *v1.ExperimentSpec {
+		return &v1.ExperimentSpec{
 			ExperimentNameF: "exp",
 			BaseDirF:        "/phenix/experiments/exp",
+			SchedulesF:      map[string]string{"mon": "compute-0"},
 			TopologyF: &v1.TopologySpec{NodesF: []*v1.Node{{
-				LabelsF:   map[string]string{"soh-monitor-node": "true"},
-				GeneralF:  &v1.General{HostnameF: "mon", VMTypeF: "kvm"},
-				HardwareF: &v1.Hardware{CPUF: cpu, DrivesF: []*v1.Drive{{ImageF: "base.qc2"}}},
+				LabelsF:  map[string]string{label: "true"},
+				GeneralF: &v1.General{HostnameF: "mon", VMTypeF: "kvm"},
+				HardwareF: &v1.Hardware{
+					CPUF:    "Broadwell",
+					DrivesF: []*v1.Drive{{ImageF: "base.qc2"}, {ImageF: "data.qc2"}},
+				},
 				NetworkF:  &v1.Network{InterfacesF: []*v1.Interface{{NameF: "eth0", VLANF: "MGMT", BridgeF: "phenix"}}},
+				CommandsF: []string{"exec id"},
 			}}},
 		}
+	}
 
-		data := struct {
+	// render fails the test if the rendered script has its own shell line.
+	render := func(t *testing.T, name string, spec *v1.ExperimentSpec) (string, error) {
+		t.Helper()
+
+		var data any = struct {
 			Exp *v1.ExperimentSpec
 			Mon map[string][]string
 		}{Exp: spec}
 
+		if name == "minimega_cc_script.tmpl" {
+			data = spec.TopologyF.Nodes()
+		}
+
 		var buf bytes.Buffer
 
-		err := tmpl.GenerateFromTemplate("packet_capture_script.tmpl", data, &buf)
+		err := tmpl.GenerateFromTemplate(name, data, &buf)
+
+		for line := range strings.Lines(buf.String()) {
+			if strings.HasPrefix(strings.TrimSpace(line), "shell") {
+				t.Errorf("the %s has its own shell line %q:\n%s", name, line, buf.String())
+			}
+		}
 
 		return buf.String(), err
 	}
 
-	script, err := render("Broadwell")
-	if err != nil {
-		t.Fatalf("GenerateFromTemplate() error = %v", err)
+	node := func(s *v1.ExperimentSpec) *v1.Node { return s.TopologyF.NodesF[0] }
+
+	tests := []struct {
+		name    string
+		set     func(*v1.ExperimentSpec)
+		wantErr string
+	}{
+		{
+			name:    "hostname",
+			set:     func(s *v1.ExperimentSpec) { node(s).GeneralF.HostnameF = evil },
+			wantErr: "hostname: ",
+		},
+		{
+			name:    "image",
+			set:     func(s *v1.ExperimentSpec) { node(s).HardwareF.DrivesF[0].ImageF = evil },
+			wantErr: "node mon: drive 1 image: ",
+		},
+		{
+			name:    "schedule host",
+			set:     func(s *v1.ExperimentSpec) { s.SchedulesF["mon"] = evil },
+			wantErr: "node mon: schedule host: ",
+		},
+		{
+			name:    "VM type",
+			set:     func(s *v1.ExperimentSpec) { node(s).GeneralF.VMTypeF = evil },
+			wantErr: "node mon: VM type: ",
+		},
+		{
+			name:    "disk config",
+			set:     func(s *v1.ExperimentSpec) { node(s).HardwareF.DrivesF[1].ImageF = evil },
+			wantErr: "node mon: drive 2 image: ",
+		},
+		{
+			name:    "interface config",
+			set:     func(s *v1.ExperimentSpec) { node(s).NetworkF.InterfacesF[0].VLANF = evil },
+			wantErr: "node mon: interface eth0 VLAN: ",
+		},
+		{
+			name:    "CPU",
+			set:     func(s *v1.ExperimentSpec) { node(s).HardwareF.CPUF = evil },
+			wantErr: "node mon: CPU: ",
+		},
 	}
 
-	if !strings.Contains(script, "vm config cpu Broadwell") || !strings.Contains(script, "vm config net phenix,MGMT") {
-		t.Errorf("the script has no CPU or net line:\n%s", script)
+	for _, label := range []string{"soh-elastic-server", "soh-monitor-node"} {
+		t.Run(label, func(t *testing.T) {
+			script, err := render(t, "packet_capture_script.tmpl", newSpec(label))
+			if err != nil {
+				t.Fatalf("GenerateFromTemplate() of the valid spec: error = %v", err)
+			}
+
+			for _, want := range []string{
+				"## VM: mon ##",
+				"disk snapshot base.qc2 ",
+				"vm config schedule compute-0",
+				"vm config cpu Broadwell",
+				"vm config disk " + newSpec(label).SnapshotName("mon") + ",writeback data.qc2,writeback",
+				"vm config net phenix,MGMT",
+				"vm launch kvm mon",
+			} {
+				if !strings.Contains(script, want) {
+					t.Errorf("the script has no %q:\n%s", want, script)
+				}
+			}
+
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					spec := newSpec(label)
+					test.set(spec)
+
+					_, err := render(t, "packet_capture_script.tmpl", spec)
+					if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+						t.Errorf("GenerateFromTemplate() error = %v, want one with %q", err, test.wantErr)
+					}
+				})
+			}
+		})
 	}
 
-	script, err = render("x\nshell touch /tmp/pwned")
-	if err == nil || !strings.Contains(err.Error(), "node mon: CPU: ") {
-		t.Errorf("GenerateFromTemplate() of a CPU with a line break = %v, want it refused", err)
-	}
+	t.Run("C2 script hostname", func(t *testing.T) {
+		script, err := render(t, "minimega_cc_script.tmpl", newSpec("soh-monitor-node"))
+		if err != nil || !strings.Contains(script, "## VM: mon ##") {
+			t.Fatalf("GenerateFromTemplate() of the valid spec = %q, %v, want its VM line", script, err)
+		}
 
-	if strings.Contains(script, "\nshell") {
-		t.Errorf("the script has its own shell line:\n%s", script)
-	}
+		spec := newSpec("soh-monitor-node")
+		node(spec).GeneralF.HostnameF = evil
+
+		_, err = render(t, "minimega_cc_script.tmpl", spec)
+		if err == nil || !strings.Contains(err.Error(), "hostname: ") {
+			t.Errorf("GenerateFromTemplate() error = %v, want one with %q", err, "hostname: ")
+		}
+	})
 }

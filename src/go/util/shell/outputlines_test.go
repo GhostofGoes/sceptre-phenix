@@ -3,14 +3,15 @@ package shell
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
 
-// longLine is a shell command that prints a 300000-byte line of c.
-func longLine(c string) string {
-	return "head -c 300000 /dev/zero | tr '\\0' " + c + "; echo"
+// longLine is a shell command that prints an n-byte line of c.
+func longLine(n int, c string) string {
+	return fmt.Sprintf("head -c %d /dev/zero | tr '\\0' %s; echo", n, c)
 }
 
 // execWithin runs script with sh and fails the test when ExecCommand has
@@ -40,32 +41,33 @@ func execWithin(t *testing.T, script string) ([]byte, []byte, error) {
 	return nil, nil, nil
 }
 
-// TestExecCommandReadsLongLines is a regression test: the output scanners
-// kept bufio's 64 KiB line limit, so a scheduler that printed a large
-// experiment as one line failed with "token too long", or, once the line
-// filled the pipe, blocked writing and ExecCommand never returned.
+// TestExecCommandReadsLongLines checks that ExecCommand reads in full a line
+// longer than bufio's 64 KiB default, and a 2 MiB line, on stdout and on
+// stderr: a scheduler prints the experiment it returns as one line.
 func TestExecCommandReadsLongLines(t *testing.T) {
-	for _, stream := range []string{"stdout", "stderr"} {
-		t.Run(stream, func(t *testing.T) {
-			script := longLine("a")
-			if stream == "stderr" {
-				script = "{ " + script + "; } >&2"
-			}
+	for _, size := range []int{300000, 2 << 20} {
+		for _, stream := range []string{"stdout", "stderr"} {
+			t.Run(fmt.Sprintf("%d bytes on %s", size, stream), func(t *testing.T) {
+				script := longLine(size, "a")
+				if stream == "stderr" {
+					script = "{ " + script + "; } >&2"
+				}
 
-			stdout, stderr, err := execWithin(t, script)
-			if err != nil {
-				t.Fatalf("ExecCommand() = %v", err)
-			}
+				stdout, stderr, err := execWithin(t, script)
+				if err != nil {
+					t.Fatalf("ExecCommand() = %v", err)
+				}
 
-			got := stdout
-			if stream == "stderr" {
-				got = stderr
-			}
+				got := stdout
+				if stream == "stderr" {
+					got = stderr
+				}
 
-			if len(got) != 300000 || strings.Trim(string(got), "a") != "" {
-				t.Errorf("ExecCommand() read %d bytes of %s, want the 300000-byte line", len(got), stream)
-			}
-		})
+				if len(got) != size || strings.Trim(string(got), "a") != "" {
+					t.Errorf("ExecCommand() read %d bytes of %s, want the %d-byte line", len(got), stream, size)
+				}
+			})
+		}
 	}
 }
 
@@ -77,7 +79,7 @@ func TestExecCommandReportsOverlongLines(t *testing.T) {
 
 	maxLineSize = 1024
 
-	_, _, err := execWithin(t, longLine("a")+"; "+longLine("b"))
+	_, _, err := execWithin(t, longLine(300000, "a")+"; "+longLine(300000, "b"))
 	if err == nil || !strings.Contains(err.Error(), bufio.ErrTooLong.Error()) {
 		t.Fatalf("ExecCommand() = %v, want %q", err, bufio.ErrTooLong)
 	}

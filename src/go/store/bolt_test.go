@@ -745,9 +745,9 @@ func TestBoltDBInitCreatesMissingDirectory(t *testing.T) {
 	}
 }
 
-// TestBoltDBOpenFailureReleasesLock is a regression test: when the database
-// could not be opened, open kept the store locked, so every later call, in a
-// long-running phenix ui every request, blocked forever.
+// TestBoltDBOpenFailureReleasesLock checks that a failed open of the database
+// releases the store's lock, so each later call returns an error rather than
+// blocking.
 func TestBoltDBOpenFailureReleasesLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.bdb")
 
@@ -817,10 +817,8 @@ func TestBoltDBInitCreatesNoRelativeDirectory(t *testing.T) {
 	}
 }
 
-// TestBoltDBReportsBucketFailures is a regression test: Delete returned nil
-// when it could not create the config's bucket, as on a full or read-only
-// volume, so a delete that kept the config reported success. A config without
-// a kind has no bucket, which Delete must report.
+// TestBoltDBReportsBucketFailures checks that Delete reports ErrNotExist for a
+// config without a kind, which has no bucket.
 func TestBoltDBReportsBucketFailures(t *testing.T) {
 	db := NewBoltDB()
 
@@ -830,7 +828,7 @@ func TestBoltDBReportsBucketFailures(t *testing.T) {
 
 	c := &Config{Metadata: ConfigMetadata{Name: "test"}}
 
-	if err := db.Delete(c); err == nil {
-		t.Error("Delete() with a failing bucket creation = nil, want the error")
+	if err := db.Delete(c); !errors.Is(err, ErrNotExist) {
+		t.Errorf("Delete() of a config without a kind = %v, want ErrNotExist", err)
 	}
 }
