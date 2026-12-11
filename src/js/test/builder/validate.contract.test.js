@@ -1269,7 +1269,7 @@ describe('interface VLANs and drive images', () => {
       annotations: {
         'vrouter/enable-ssh': 'ETH9',
         'phenix/startup-autotunnel': ['22', 'x'],
-        'phenix/default-apps': 'true',
+        'phenix/default-apps': 'maybe',
         'phenix/startup-set-hostname': 'false',
       },
     };
@@ -1287,7 +1287,7 @@ describe('interface VLANs and drive images', () => {
       'spec.annotations': [
         'vrouter/enable-ssh: "ETH9" is neither an IP address nor an interface of this device, so phēnix does not enable SSH.',
         'phenix/startup-autotunnel: entry 2 is not "port", "port:dport" or "port:host:dport", so phēnix does not open that tunnel.',
-        'phenix/default-apps: not true or false, so phēnix runs its default apps. To disable them, enter false without quotes.',
+        'phenix/default-apps: not true or false, so phēnix refuses to create or start the experiment.',
         'phenix/startup-set-hostname: not true or false, so phēnix sets the hostname. To skip that, enter false without quotes.',
       ],
     });
