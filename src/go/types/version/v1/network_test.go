@@ -252,6 +252,11 @@ func TestNetworkInterfaceConfig(t *testing.T) {
 	if got, err := (Network{}).InterfaceConfig(); err != nil || got != "" {
 		t.Errorf("InterfaceConfig() with no interfaces = %q, %v, want empty", got, err)
 	}
+
+	null := Network{InterfacesF: []*Interface{{BridgeF: testBridge, VLANF: "EXP"}, nil}}
+	if got, err := null.InterfaceConfig(); err == nil || err.Error() != "interface 2 is null" {
+		t.Errorf("InterfaceConfig() with a null interface = %q, %v, want error %q", got, err, "interface 2 is null")
+	}
 }
 
 func ruleIDs(rs *Ruleset) []int {
