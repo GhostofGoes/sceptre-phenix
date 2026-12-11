@@ -5,13 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	v1 "phenix/types/version/v1"
 )
 
 // TestStartupPreStartMinirouterHostname is a regression test: the startup app
 // skipped every Router node, so a minirouter kept its image's hostname
 // "phenix" and hostname-mode C2 (SOH, delay.c2, autotunnel) never matched it.
 // A minirouter gets only the hostname script, since minirouter configures its
-// interfaces itself.
+// interfaces itself, and not even that with phenix/startup-set-hostname false.
 func TestStartupPreStartMinirouterHostname(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -19,6 +21,7 @@ func TestStartupPreStartMinirouterHostname(t *testing.T) {
 		osType          string
 		injectPartition int
 		annotations     map[string]any
+		injections      []*v1.Injection
 		wantHostname    bool
 		wantC2          bool
 	}{
@@ -30,6 +33,16 @@ func TestStartupPreStartMinirouterHostname(t *testing.T) {
 			annotations: map[string]any{defaultAppsAnnotation: false},
 		},
 		{name: "vyatta router", nodeType: "Router", osType: "vyatta", injectPartition: 1},
+		{
+			name: "minirouter with set-hostname off", nodeType: "Router", osType: osMinirouter, injectPartition: 1,
+			annotations: map[string]any{startupSetHostnameAnnotation: false},
+			// an earlier start, with the annotation unset, injected the script
+			injections: []*v1.Injection{{SrcF: "old-hostname", DstF: linuxHostnameInjectDst}},
+		},
+		{
+			name: "minirouter over C2 with set-hostname off", nodeType: "Router", osType: osMinirouter,
+			annotations: map[string]any{startupSetHostnameAnnotation: false},
+		},
 	}
 
 	for _, tt := range tests {
@@ -37,6 +50,7 @@ func TestStartupPreStartMinirouterHostname(t *testing.T) {
 			node := newStartupTestNode(t, "rtr", tt.osType, true, tt.injectPartition)
 			node.TypeF = tt.nodeType
 			node.AnnotationsF = tt.annotations
+			node.InjectionsF = tt.injections
 
 			exp, mmDir := newStartupTestExperiment(t, node, nil)
 			runStartupPreStart(t, exp, mmDir)
