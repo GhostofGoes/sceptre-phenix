@@ -800,14 +800,7 @@ func (c *appsConformance) checkInvalidInput(t *testing.T) {
 			t.Errorf("%s printed %q on stdout for stdin that is not an experiment", cmd, appsHead(res.stdout))
 		}
 
-		res = appsExec(t, c.env(false), c.input, cmd, "teardown")
-		if res.code == 0 {
-			t.Errorf("%s exited 0 for the unknown stage teardown", cmd)
-		}
-
-		if len(bytes.TrimSpace(res.stdout)) != 0 {
-			t.Errorf("%s printed %q on stdout for the unknown stage teardown", cmd, appsHead(res.stdout))
-		}
+		c.checkUnknownStage(t, cmd)
 	}
 
 	// An app must be in the scenario it is run for.
@@ -815,6 +808,52 @@ func (c *appsConformance) checkInvalidInput(t *testing.T) {
 
 	if res := appsExec(t, c.env(false), noApps, appsProtonuke, "configure"); res.code == 0 {
 		t.Errorf("%s exited 0 for an experiment whose scenario does not list it", appsProtonuke)
+	}
+}
+
+// checkUnknownStage runs cmd with a stage it does not know. The Python apps'
+// AppBase passes the experiment through unchanged, so that a stage phenix
+// adds later does not fail every app; the mirror app refuses it.
+func (c *appsConformance) checkUnknownStage(t *testing.T, cmd string) {
+	t.Helper()
+
+	const stage = "teardown"
+
+	res := appsExec(t, c.env(false), c.input, cmd, stage)
+
+	if cmd == appsMirror {
+		if res.code == 0 {
+			t.Errorf("%s exited 0 for the unknown stage %s", cmd, stage)
+		}
+
+		if len(bytes.TrimSpace(res.stdout)) != 0 {
+			t.Errorf("%s printed %q on stdout for the unknown stage %s", cmd, appsHead(res.stdout), stage)
+		}
+
+		return
+	}
+
+	what := cmd + " " + stage
+
+	if res.code != 0 {
+		t.Errorf("%s exited %d, want 0 with the experiment passed through:\n%s", what, res.code, appsHead(res.stderr))
+
+		return
+	}
+
+	appsWantJSONLogs(t, what, res.stderr)
+
+	out := appsWantJSONDoc(t, what, res.stdout)
+	if out == nil {
+		return
+	}
+
+	if !reflect.DeepEqual(out["x-e2e"], c.doc["x-e2e"]) {
+		t.Errorf("%s dropped or changed the unknown top-level field x-e2e: %v", what, out["x-e2e"])
+	}
+
+	if d := appsDiff("spec", appsNormalize(out["spec"]), appsNormalize(c.doc["spec"])); d != "" {
+		t.Errorf("%s changed the spec for a stage it does not know: %s", what, d)
 	}
 }
 
