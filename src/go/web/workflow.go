@@ -43,7 +43,8 @@ const workflowConfigUpdated = "updated"
 // the expect query parameter names another action; and carries out the plan
 // unless dryRun is true. Either way it responds with the plan as JSON. A dry
 // run may name, in repeated pending query parameters, the refs its config dry
-// runs returned for configs the client upserts before the real apply.
+// runs returned for configs the client upserts before the real apply. Each
+// set query parameter sets a field of the workflow config, as [setFields] does.
 func ApplyWorkflow(w http.ResponseWriter, r *http.Request) error {
 	plog.Debug(plog.TypeSystem, "HTTP handler called", "handler", "ApplyWorkflow")
 
@@ -283,7 +284,7 @@ func workflowDiskWarnings(
 
 // readWorkflowRequest reads the workflow config of an apply request: a plain
 // JSON or YAML body as [readWorkflowConfig] reads it, or a multipart request
-// whose variables it fills in first. It also returns the text that explains
+// whose variables it fills in first and whose sets it then applies. It also returns the text that explains
 // schema errors and the variables of the request, never nil.
 func readWorkflowRequest(r *http.Request, branch string) (map[string]any, []byte, *workflowVars, error) {
 	if !isMultipartRequest(r.Header.Get("Content-Type")) {
@@ -306,6 +307,10 @@ func readWorkflowRequest(r *http.Request, branch string) (map[string]any, []byte
 
 	doc, err := parseWorkflowConfig(src, req.contentType, branch)
 	if err != nil {
+		return nil, nil, vars, err
+	}
+
+	if err := setWorkflowFields(req.sets, doc); err != nil {
 		return nil, nil, vars, err
 	}
 
@@ -594,7 +599,7 @@ func updateFromWorkflow(
 	if err := cache.LockExperimentForUpdate(expName); err != nil {
 		err := weberror.NewWebError(err, "unable to update experiment %s", expName)
 
-		return err.SetStatus(http.StatusInternalServerError)
+		return err.SetStatus(http.StatusConflict)
 	}
 
 	defer cache.UnlockExperiment(expName)
@@ -621,14 +626,17 @@ func updateFromWorkflow(
 	_ = exp.Spec.SetVLANRange(spec.VLANMin(), spec.VLANMax(), true)
 	exp.Spec.SetUseGREMesh(spec.UseGREMesh)
 
-	if err := exp.WriteToStore(false); err != nil {
-		err := weberror.NewWebError(err, "unable to write updated experiment %s", expName)
+	if err := experiment.SaveStopped(exp); err != nil {
+		status := http.StatusInternalServerError
+		if experimentBusy(err) || errors.Is(err, store.ErrConflict) {
+			status = http.StatusConflict
+		}
 
-		return err.SetStatus(http.StatusInternalServerError)
+		return weberror.NewWebError(err, "unable to write updated experiment %s", expName).SetStatus(status)
 	}
 
 	if err := experiment.Reconfigure(context.Background(), expName); err != nil {
-		return weberror.NewWebError(err, "unable to reconfigure updated experiment %s", expName)
+		return reconfigureWebError(err, expName)
 	}
 
 	if action == workflow.ActionRestart || action == workflow.ActionUpdateAndStart {
@@ -647,8 +655,9 @@ func updateFromWorkflow(
 // WorkflowUpsertConfig - POST /workflow/configs/{branch}.
 //
 // It creates or updates a config, with ${BRANCH_NAME} in the body expanded to
-// the branch. With dryRun=true it runs every check but stores nothing, runs
-// no config hook and responds 200 with what the upsert would do.
+// the branch and the fields of the set query parameters set. With dryRun=true
+// it runs every check but stores nothing, runs no config hook and responds
+// 200 with what the upsert would do.
 //
 //nolint:funlen // handler
 func WorkflowUpsertConfig(w http.ResponseWriter, r *http.Request) error {
@@ -687,12 +696,13 @@ func WorkflowUpsertConfig(w http.ResponseWriter, r *http.Request) error {
 		format string
 		parse  func([]byte) (*store.Config, error)
 		src    []byte
+		sets   []string
 		filled = newWorkflowVars(scope, nil)
 	)
 
 	// The variables are filled in before the kind and name are read.
 	if isMultipartRequest(typ) {
-		if typ, src, filled, err = readConfigRequest(r, scope); err != nil {
+		if typ, src, filled, sets, err = readConfigRequest(r, scope); err != nil {
 			return err
 		}
 	}
@@ -750,7 +760,7 @@ func WorkflowUpsertConfig(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	cfg, err := upsertWorkflowConfig(src, configUpsert{
-		name: name, scope: scope, format: format, parse: parse, exists: exists, dryRun: dryRun,
+		name: name, scope: scope, format: format, parse: parse, sets: sets, exists: exists, dryRun: dryRun,
 	})
 	if err != nil {
 		audit.Failure(r, action, verb+" config from workflow failed", upserted, err)
@@ -789,11 +799,12 @@ func WorkflowUpsertConfig(w http.ResponseWriter, r *http.Request) error {
 }
 
 // configUpsert is what WorkflowUpsertConfig upserts: the config name, as
-// Kind/name, its branch, the body's format and parser, whether it is stored
-// already, and whether to only check it.
+// Kind/name, its branch, the body's format and parser, the fields to set,
+// whether it is stored already, and whether to only check it.
 type configUpsert struct {
 	name, scope, format string
 	parse               func([]byte) (*store.Config, error)
+	sets                []string
 	exists, dryRun      bool
 }
 
@@ -820,6 +831,10 @@ func upsertWorkflowConfig(src []byte, u configUpsert) (*store.Config, error) {
 	// The permission checks above were for the name before expansion.
 	if fmt.Sprintf("%s/%s", cfg.Kind, cfg.Metadata.Name) != u.name {
 		return nil, weberror.NewWebError(nil, "a config's kind and name can use only the ${BRANCH_NAME} placeholder")
+	}
+
+	if err := setFields(u.sets, cfg); err != nil {
+		return nil, err
 	}
 
 	name := u.name
@@ -854,6 +869,11 @@ func upsertWorkflowConfig(src []byte, u configUpsert) (*store.Config, error) {
 
 			if werr := baseDirWebError(err); werr != nil {
 				return nil, werr
+			}
+
+			if experimentBusy(err) {
+				return nil, weberror.NewWebError(err, "unable to update config %s", name).
+					SetStatus(http.StatusConflict)
 			}
 
 			return nil, configStoreError(err, "unable to update config %s", name)

@@ -292,6 +292,9 @@ func listenExperiment(t *testing.T, exp string) *experimentListener {
 		<-stopped
 	})
 
+	// earlier tests can leave broadcasts in the queue: the client must not get them
+	polltest.Until(t, "the broker sending the queued broadcasts", func() bool { return broker.CurrentStats().Queued == 0 })
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		broker.ServeWS(w, r.WithContext(context.WithValue(r.Context(), middleware.ContextKeyRole, adminRole())))
 	}))
@@ -424,7 +427,8 @@ func TestStartAndStopMessages(t *testing.T) {
 
 		want := []string{
 			"starting", "progress start pre-start-apps", "progress start prepare", "progress start launch-vms",
-			"progress start start-vms", "start", "progress start post-start-apps", "progress start done",
+			"progress start start-vms", "progress start post-launch-apps", "start", "progress start post-start-apps",
+			"progress start done",
 			"stopping", "progress stop cleanup-apps", "progress stop stop-vms", "progress stop cleanup", "stop",
 		}
 

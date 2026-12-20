@@ -100,6 +100,9 @@ phenix workflow apply helloworld -f
 # Set variables for the ${NAME} placeholders in the configs. -e overrides site.env
 phenix workflow apply helloworld -e MEMORY=4096 --env-file site.env
 
+# Set one config field for this run without editing the files
+phenix workflow apply helloworld --set 'spec.nodes[general.hostname=plc1].hardware.memory=4096'
+
 # Print the configs with the variables filled in, and send nothing
 phenix workflow render helloworld -e MEMORY=4096
 
@@ -125,6 +128,23 @@ phenix experiment capture stop exp1 1
 ```
 
 See [Experiment Packet Captures](https://phenix.sceptre.dev/latest/packet-captures/) for the options, the web UI, the REST API and the limits.
+
+### Inspect a Topology
+
+Show what phēnix derives from a stored topology, without starting an experiment:
+
+```bash
+# The layer-2 segments: interfaces grouped by bridge and VLAN
+phenix topology network-segments water-plant
+
+# The VMs an experiment of the topology launches in minimega
+phenix topology launchable-vm-names water-plant
+
+# The same data as GET /topologies/{topo}/network-segments
+phenix topology network-segments water-plant -o json
+```
+
+See [phenix topology](https://phenix.sceptre.dev/latest/cli/topology/) for the output and the REST API.
 
 ## 🛠️ Local Development
 
@@ -453,7 +473,7 @@ changes, file deletion, ...) as `AUDIT` records with ECS fields through
 
 ### ⚠️ Gotchas & Troubleshooting
 
-* **Do NOT delete `config.yaml`**: If you delete the config file while phēnix is running, the file watcher breaks. Use `phenix settings unset --all` instead.
+* **Do NOT delete `config.yaml`**: If you delete the config file while phēnix is running, the file watcher breaks. Use `phenix settings unset <key>` instead: `phenix settings unset --all` also deletes the file.
 * **Tracebacks**: In Python, standard `print(e)` or `traceback.print_exc()` writes raw text to stderr, which breaks the JSON parser. Always use `logger.exception()`.
 * **Timestamps**: Ensure timestamps are consistent. The core now enforces `2006-01-02 15:04:05.000` format for file logs for easier reading.
 

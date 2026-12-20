@@ -216,3 +216,61 @@ func TestRunLoopFindsNestedLoops(t *testing.T) {
 		}
 	})
 }
+
+// A stage without components links straight to the next stage node, which
+// stays a stage node: clients read a stage's status from the node with its
+// name and no stage.
+//
+//nolint:paralleltest // starts the SCORCH processors and replaces the store
+func TestGetPipelineKeepsStageNodesStageless(t *testing.T) {
+	useScorch(t,
+		map[string]any{"name": "bare"},
+		map[string]any{"name": "looped", "start": []string{"a"}, "loop": map[string]any{"start": []string{"b"}}},
+		map[string]any{"name": "withcomp", "start": []string{"a"}},
+		map[string]any{"name": "loopbare", "start": []string{}, "loop": map[string]any{"start": []string{"b"}}},
+	)
+
+	stageNames := map[string]bool{"configure": true, "start": true, "stop": true, "cleanup": true, "done": true, "loop": true}
+
+	// path suffix -> component that must be in stage start ("" for none).
+	for _, tc := range []struct{ run, loop, comp string }{
+		{"0", "0", ""}, {"1", "0", "a"}, {"1", "1", "b"}, {"2", "0", "a"}, {"3", "0", ""},
+	} {
+		path := "/experiments/exp/scorch/pipelines/" + tc.run + "/" + tc.loop
+
+		rec := serveScorch(http.MethodGet, path, roleFor("experiments", "get"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s, want 200", path, rec.Code, rec.Body)
+		}
+
+		var body struct {
+			Pipeline []struct {
+				Name  string `json:"name"`
+				Stage string `json:"stage"`
+			} `json:"pipeline"`
+		}
+
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decoding GET %s: %v", path, err)
+		}
+
+		var sawComponent bool
+
+		for _, n := range body.Pipeline {
+			switch {
+			case stageNames[n.Name] && n.Stage != "":
+				t.Errorf("GET %s lists stage node %s in stage %s, want none", path, n.Name, n.Stage)
+			case tc.comp != "" && n.Name == tc.comp:
+				sawComponent = true
+
+				if n.Stage != "start" {
+					t.Errorf("GET %s lists component %s in stage %q, want start", path, n.Name, n.Stage)
+				}
+			}
+		}
+
+		if tc.comp != "" && !sawComponent {
+			t.Errorf("GET %s lists no component %s", path, tc.comp)
+		}
+	}
+}

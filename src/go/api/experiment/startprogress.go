@@ -112,20 +112,28 @@ func planLaunch(spec ifaces.ExperimentSpec) launchPlan {
 	return plan
 }
 
-// startVMSteps counts the steps of the start-vms phase of exp: the VM start, the GRE bridge, the VM hosts and VLANs,
-// and, when the post-start work runs in the background, the record of the start.
-func startVMSteps(exp *types.Experiment, background bool) int {
+// startVMSteps counts the steps of the start-vms phase of exp: the VM start, the GRE bridge, and the VM hosts and
+// VLANs.
+func startVMSteps(exp *types.Experiment) int {
 	steps := startVMFixedSteps
 
 	if exp.Spec.UseGREMesh() {
 		steps++
 	}
 
-	if background {
-		steps++
+	return steps
+}
+
+// postLaunchSteps gives the steps of the post-launch-apps phase of exp: the post-launch apps and, when the start is
+// not a dry run and its post-start work runs in the background, the record of the start.
+func postLaunchSteps(exp *types.Experiment, dryrun, background bool) (int, []string) {
+	apps := app.PlannedApps(exp, app.Stage(app.ActionPostLaunch), app.DryRun(dryrun))
+
+	if background && !dryrun {
+		return len(apps) + 1, apps
 	}
 
-	return steps
+	return len(apps), apps
 }
 
 // postStartSteps gives the steps of the post-start-apps phase of exp: 1 for the C2 script, when c2Script and the
@@ -154,8 +162,10 @@ func startWork(exp *types.Experiment, dryrun, background bool) map[string]int {
 		work[PhasePrepare] = prepareDryRunSteps
 	} else {
 		work[PhaseLaunchVMs] = len(planLaunch(exp.Spec).vms)
-		work[PhaseStartVMs] = startVMSteps(exp, background)
+		work[PhaseStartVMs] = startVMSteps(exp)
 	}
+
+	work[PhasePostLaunchApps], _ = postLaunchSteps(exp, dryrun, background)
 
 	c2, apps := postStartSteps(exp, dryrun, true, true)
 	work[PhasePostStartApps] = c2 + len(apps)

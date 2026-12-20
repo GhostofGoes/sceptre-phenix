@@ -94,6 +94,11 @@ If someone else saves the config while you're in `phenix config edit`, your
 save is refused with
 `<kind/name> changed while you edited it, so run phenix config edit again`.
 
+phēnix also sets the `status` of an [Experiment](#experiment), so an update of
+its config keeps the stored `status`. It refuses to update the config of an
+experiment that is starting, running or stopping. To edit the config of a
+running experiment anyway, use `phenix config edit --force`.
+
 ## Applying Files
 
 [phenix config apply](cli/config.md#phenix-config-apply) creates the configs
@@ -110,6 +115,25 @@ phenix config apply ./configs/*
 `apply` skips `User` configs, and can't update the config of a running
 experiment. `diff` exits with `0` when nothing differs, `1` when something
 does, and `2` when it can't compare a config.
+
+### Setting Fields
+
+`phenix config create`, `phenix config apply`, `phenix config diff`,
+`phenix workflow apply` and `phenix workflow render` take
+`--set [Kind/name:]spec.path=value`. It sets a field of one config after the
+[variables](#environment-variables) are filled in and before the config is
+checked. The files are not changed. Repeat the flag for more fields.
+
+| Part | Description |
+| :--- | :--- |
+| `Kind/name:` | The config, such as `Topology/site:`. Leave it out when only one config has the field. The kind can be in any case. |
+| `spec.path` | The field, from `spec`, with a `.` between keys. A list item is `[index]`, such as `nodes[0]`, or `[field.path=value]`, the item whose field has that value, such as `nodes[general.hostname=plc1]`. |
+| `value` | The value, as YAML: `4096` is a number, `false` a boolean and `[a, b]` a list. |
+
+```bash
+phenix config apply configs/* --set 'spec.nodes[general.hostname=plc1].hardware.memory=4096'
+phenix config create topology.yml --set 'Topology/site:spec.nodes[0].hardware.vcpus=4'
+```
 
 ## Topology
 
@@ -532,7 +556,7 @@ with custom metadata for the app specific to the topology node.
   relative paths are provided in app metadata. The default is an empty string.
 
 - `disabled`: when `true`, phēnix skips the app at the `configure`,
-  `pre-start`, `post-start`, and `cleanup` stages. A trigger of the `running`
+  `pre-start`, `post-launch`, `post-start`, and `cleanup` stages. A trigger of the `running`
   stage still runs it, and so does a trigger that names the app. A pending
   cleanup of the app also still runs. The default is `false`.
 

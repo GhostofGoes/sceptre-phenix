@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -373,6 +374,10 @@ func TestStartupViaCCAnnotationValues(t *testing.T) {
 		{name: "string zero", val: "0", want: false},
 		{name: "int zero", val: 0, want: false},
 		{name: "int one", val: 1, want: true},
+		{name: "int64 zero", val: int64(0), want: false},
+		{name: "int64 one", val: int64(1), want: true},
+		{name: "float zero", val: float64(0), want: false},
+		{name: "float one", val: float64(1), want: true},
 	}
 
 	for _, tt := range tests {
@@ -509,6 +514,64 @@ func TestStartupPreStartLinuxC2SkipsHostname(t *testing.T) {
 	staged := filepath.Join(mmDir, "exp1", "linux1-hostname.sh")
 	if _, err := os.Stat(staged); !os.IsNotExist(err) {
 		t.Fatalf("unexpected staged hostname script %s", staged)
+	}
+}
+
+// PowerShell logs the text of the Windows startup script, so PreStart gives the
+// passwords to the guest in a separate file, which the script deletes.
+func TestStartupPreStartWindowsCredentials(t *testing.T) {
+	joinPassword := "join'$pw\u00e9\r\nend"
+
+	node := newStartupTestNode(t, "win1", osWindows, true, 0)
+	exp, mmDir := newStartupTestExperiment(t, node, &v2.ScenarioSpec{AppsF: []*v2.ScenarioApp{
+		{
+			NameF: appNameStartup,
+			HostsF: []*v2.ScenarioAppHost{{
+				HostnameF: "win1",
+				MetadataF: map[string]any{
+					"domain_controller": map[string]any{
+						"ip": "192.0.2.10", "domain": "example.test", "username": "admin", "password": joinPassword,
+					},
+					"auto_logon": map[string]any{"username": "student", "password": "logon-pw"},
+				},
+			}},
+		},
+	}})
+
+	runStartupPreStart(t, exp, mmDir)
+
+	startupDir := filepath.Join(exp.Spec.BaseDir(), "startup")
+
+	credentials, err := os.ReadFile(filepath.Join(startupDir, "win1-startup.txt"))
+	if err != nil {
+		t.Fatalf("reading generated credentials file: %v", err)
+	}
+	want := base64.StdEncoding.EncodeToString([]byte(joinPassword)) + "\nbG9nb24tcHc=\n"
+	if got := string(credentials); got != want {
+		t.Errorf("credentials file = %q, want %q", got, want)
+	}
+
+	script, err := os.ReadFile(filepath.Join(startupDir, "win1-startup.ps1"))
+	if err != nil {
+		t.Fatalf("reading generated windows startup script: %v", err)
+	}
+	for _, password := range []string{"join'", "$pw", "logon-pw"} {
+		if strings.Contains(string(script), password) {
+			t.Errorf("windows startup script contains the password text %q", password)
+		}
+	}
+	if !strings.Contains(string(script), "Phenix-DeletePasswords\n    Restart-Computer") {
+		t.Error("windows startup script does not delete the credentials file before the restart")
+	}
+
+	if !hasInjection(node, windowsCredentialsInjectDst) {
+		t.Errorf("missing injection %q", windowsCredentialsInjectDst)
+	}
+
+	send := slices.Index(node.CommandsF, "send exp1/win1-startup.txt")
+	exec := slices.IndexFunc(node.CommandsF, func(cmd string) bool { return strings.HasPrefix(cmd, "exec ") })
+	if send < 0 || exec < send {
+		t.Errorf("commands = %q, want the credentials file sent before the script runs", node.CommandsF)
 	}
 }
 
@@ -729,7 +792,7 @@ func TestStartupPreStartLinuxDomainScript(t *testing.T) {
 		{name: "no domain_controller", md: map[string]any{}},
 		{name: "null domain_controller", md: map[string]any{"domain_controller": nil}},
 		{name: "empty domain_controller", md: map[string]any{"domain_controller": map[string]any{}}},
-		{name: "complete", md: dc(""), want: `echo "pw" | realm join --user=admin example.test`},
+		{name: "complete", md: dc(""), want: `printf '%s\n' 'pw' | realm join --user='admin' 'example.test'`},
 		{name: "no domain", md: dc("domain"), wantErr: true, sentinel: ErrDomainControllerIncomplete},
 		{name: "no username", md: dc("username"), wantErr: true, sentinel: ErrDomainControllerIncomplete},
 		{name: "no password", md: dc("password"), wantErr: true, sentinel: ErrDomainControllerIncomplete},

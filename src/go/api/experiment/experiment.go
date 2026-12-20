@@ -63,6 +63,14 @@ func init() { //nolint:gochecknoinits // config hook
 }
 
 func experimentConfigHook(ctx context.Context, stage string, c *store.Config) error {
+	if stage == "replace" { // the spec of c may not decode; an update can repair it
+		return hookReplace(c)
+	}
+
+	if stage == "update" { // only phenix sets the status; see keepStoredStatus
+		c.Status = nil
+	}
+
 	exp, err := types.DecodeExperimentFromConfig(*c)
 	if err != nil {
 		return fmt.Errorf("decoding experiment from config: %w", err)
@@ -190,6 +198,10 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 		return fmt.Errorf("verifying experiment scenario: %w", err)
 	}
 
+	if err := checkNameFree(c); err != nil {
+		return err
+	}
+
 	err = app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
 	if err != nil {
 		return fmt.Errorf("applying apps to experiment: %w", err)
@@ -201,12 +213,78 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 	return nil
 }
 
-func hookUpdate(exp *types.Experiment, c *store.Config) error {
-	if exp.Running() {
-		// Halt this update if the experiment is running.
-		return errors.New("cannot update running experiment")
+// checkNameFree refuses the new experiment c, with an error that wraps
+// store.ErrExist, when a stored experiment has its name. The store refuses it
+// too, but only after the configure stage changed the status of the stored one.
+func checkNameFree(c *store.Config) error {
+	name := c.Metadata.Name
+	taken := &store.Config{Kind: c.Kind, Metadata: store.ConfigMetadata{Name: name}} //nolint:exhaustruct // a key
+
+	err := store.Get(taken)
+
+	switch {
+	case err == nil:
+		return fmt.Errorf("creating experiment %s: %w", name, store.ErrExist)
+	case errors.Is(err, store.ErrNotExist):
+		return nil
+	default:
+		return fmt.Errorf("getting experiment %s from store: %w: %w", name, config.ErrStoreFailed, err)
+	}
+}
+
+// hookReplace refuses an update that replaces the stored experiment c while it
+// runs, unless c.Force is set, or while a live process starts or stops it. As
+// Running does, it takes an experiment whose status does not decode as stopped.
+func hookReplace(c *store.Config) error {
+	status, err := configStatus(c)
+	if err != nil {
+		return nil //nolint:nilerr // phenix cannot run it
 	}
 
+	if status.StartTime() != "" && (!c.Force || StoppingElsewhere(status)) {
+		return ErrUpdateRunning
+	}
+
+	if m := status.Starting(); StartMarkerLive(m) {
+		return &StartingError{Name: c.Metadata.Name, Marker: m}
+	}
+
+	return nil
+}
+
+// configStatus is the status of the experiment config c, whether or not its
+// spec decodes.
+func configStatus(c *store.Config) (ifaces.ExperimentStatus, error) {
+	statusOnly := *c
+	statusOnly.Spec = nil
+
+	exp, err := types.DecodeExperimentFromConfig(statusOnly)
+	if err != nil {
+		return nil, fmt.Errorf("decoding the status of experiment %s: %w", c.Metadata.Name, err)
+	}
+
+	return exp.Status, nil
+}
+
+// keepStoredStatus gives c, a config about to replace c.Stored, the status of
+// c.Stored, unless it is not the status of an experiment. An update in place
+// then fails when the stored experiment changes before the write, such as when
+// it starts.
+func keepStoredStatus(c *store.Config) {
+	if c.Stored == nil {
+		return
+	}
+
+	if _, err := configStatus(c.Stored); err == nil {
+		c.Status = c.Stored.Status
+	}
+
+	if c.IfRevision == 0 {
+		c.IfRevision = c.Stored.Metadata.Revision
+	}
+}
+
+func hookUpdate(exp *types.Experiment, c *store.Config) error {
 	stored := storedBaseDir(c)
 
 	if err := checkSpecBaseDir(exp.Spec.BaseDir(), c.FilesRoot, stored); err != nil {
@@ -260,6 +338,7 @@ func hookUpdate(exp *types.Experiment, c *store.Config) error {
 		}
 	}
 
+	keepStoredStatus(c)
 	keepStoredVMDefaults(c)
 
 	if exp.Spec.ExperimentName() != c.Metadata.Name {
@@ -335,6 +414,13 @@ func hookDelete(ctx context.Context, exp *types.Experiment, root string) error {
 			errors,
 			fmt.Errorf("deleting experiment snapshots and CC responses: %w", err),
 		)
+	}
+
+	// The startup app stages these at pre-start, before a start deletes the
+	// snapshots, so only a delete removes them.
+	err = file.DeleteExistingFiles(app.StartupC2ScriptFiles(exp))
+	if err != nil {
+		errors = multierror.Append(errors, fmt.Errorf("deleting staged startup scripts: %w", err))
 	}
 
 	filesDone := time.Now()
@@ -694,7 +780,7 @@ func Schedule(ctx context.Context, opts ...ScheduleOption) (*types.Experiment, [
 // encountered while starting the experiment.
 //
 //nolint:cyclop,funlen,gocyclo,maintidx // complex logic
-func Start(ctx context.Context, opts ...StartOption) error {
+func Start(ctx context.Context, opts ...StartOption) (err error) {
 	o := newStartOptions(opts...)
 
 	timer := newStartTimer(o.name, time.Now)
@@ -743,6 +829,16 @@ func Start(ctx context.Context, opts ...StartOption) error {
 
 	plan := newProgressPlan(OperationStart, startPhases(), startWork(exp, o.dryrun, background))
 	rep := newProgressReporter(plan, o.progress, markStart(exp, marker))
+
+	// a start that fails from here undoes the apps, such as the host taps of a pre-start tap app, and once minimega
+	// has the experiment, clears its namespace
+	launched := false
+
+	defer func() {
+		if err != nil {
+			err = abortStart(exp, o.dryrun, launched, err)
+		}
+	}()
 
 	timer.begin("pre-start-apps")
 
@@ -831,9 +927,11 @@ func Start(ctx context.Context, opts ...StartOption) error {
 		timer.begin("minimega-script")
 		rep.step(prepareMinimegaScript, "minimega-script", false)
 
+		launched = true
+
 		err = mm.ReadScriptFromFile(exp.Spec.ExperimentName(), mmScript)
 		err = explainVLANInUse(ctx, exp.Spec.ExperimentName(), exp.Spec.VLANs().Aliases(), err)
-		if err = mmStepFailed(ctx, exp.Spec.ExperimentName(), o.mmErrAsWarn, "reading minimega script", err); err != nil {
+		if err = mmStepFailed(ctx, o.mmErrAsWarn, "reading minimega script", err); err != nil {
 			return err
 		}
 
@@ -852,17 +950,17 @@ func Start(ctx context.Context, opts ...StartOption) error {
 
 		stopPolling()
 
-		if err = mmStepFailed(ctx, exp.Spec.ExperimentName(), o.mmErrAsWarn, "launching experiment VMs", launchErr); err != nil {
+		if err = mmStepFailed(ctx, o.mmErrAsWarn, "launching experiment VMs", launchErr); err != nil {
 			return err
 		}
 
 		timer.begin("vm-start")
-		rep.begin(PhaseStartVMs, startVMSteps(exp, background), "vm-start")
+		rep.begin(PhaseStartVMs, startVMSteps(exp), "vm-start")
 
 		// A failed launch, also as a warning, sends no vm start.
 		if launchErr == nil {
 			err = mm.StartLaunchedVMs(exp.Spec.ExperimentName(), launch.start...)
-			if err = mmStepFailed(ctx, exp.Spec.ExperimentName(), o.mmErrAsWarn, "launching experiment VMs", err); err != nil {
+			if err = mmStepFailed(ctx, o.mmErrAsWarn, "launching experiment VMs", err); err != nil {
 				return err
 			}
 		}
@@ -881,7 +979,7 @@ func Start(ctx context.Context, opts ...StartOption) error {
 			next++
 
 			err = mm.CreateBridge(mm.NS(exp.Metadata.Name), mm.Bridge(exp.Spec.DefaultBridge()))
-			if err = mmStepFailed(ctx, exp.Spec.ExperimentName(), o.mmErrAsWarn, "creating experiment bridge", err); err != nil {
+			if err = mmStepFailed(ctx, o.mmErrAsWarn, "creating experiment bridge", err); err != nil {
 				return err
 			}
 		}
@@ -894,12 +992,23 @@ func Start(ctx context.Context, opts ...StartOption) error {
 		var vlans map[string]int
 		vlans, err = mm.GetVLANs(mm.NS(exp.Spec.ExperimentName()))
 		if err != nil {
-			_ = mm.ClearNamespace(exp.Spec.ExperimentName())
-
 			return fmt.Errorf("processing experiment VLANs: %w", err)
 		}
 
 		exp.Status.SetVLANs(vlans)
+	}
+
+	// Like the GRE bridge, the post-launch apps run once minimega has made the
+	// experiment bridge, placed the VMs on hosts and given the VLANs their IDs,
+	// and before the wait for the delayed VMs, which can depend on their work.
+	timer.begin("post-launch-apps")
+
+	launchSteps, postLaunch := postLaunchSteps(exp, o.dryrun, background)
+	rep.begin(PhasePostLaunchApps, launchSteps, firstApp(postLaunch))
+
+	err = app.ApplyApps(ctx, exp, app.Stage(app.ActionPostLaunch), app.DryRun(o.dryrun), rep.appSteps(0))
+	if err != nil {
+		return fmt.Errorf("applying apps to experiment: %w", err)
 	}
 
 	now := time.Now()
@@ -915,8 +1024,8 @@ func Start(ctx context.Context, opts ...StartOption) error {
 	exp.Status.SetDelayedStarts(nil, nil, false)
 
 	if !background {
-		if step, err := afterLaunch(ctx, exp, o.dryrun, steps, timer, rep); err != nil {
-			return abortStart(exp, o.dryrun, step, err)
+		if _, err := afterLaunch(ctx, exp, o.dryrun, steps, timer, rep, ownedWhileStarting); err != nil {
+			return err
 		}
 
 		if o.dryrun && o.keepStopped {
@@ -940,7 +1049,7 @@ func Start(ctx context.Context, opts ...StartOption) error {
 	timer.begin("record")
 
 	if background && !o.dryrun {
-		rep.step(startVMSteps(exp, true)-1, "record", false)
+		rep.step(len(postLaunch), "record", false)
 	}
 
 	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
@@ -948,8 +1057,6 @@ func Start(ctx context.Context, opts ...StartOption) error {
 
 	err = store.Update(c)
 	if err != nil {
-		_ = mm.ClearNamespace(exp.Spec.ExperimentName())
-
 		return fmt.Errorf("updating experiment config: %w", err)
 	}
 
@@ -973,16 +1080,14 @@ func Start(ctx context.Context, opts ...StartOption) error {
 	return nil
 }
 
-// mmStepFailed handles err from a minimega step of Start: it clears namespace ns and returns err
-// wrapped with step, or with asWarn records err as warnings on ctx and returns nil.
-func mmStepFailed(ctx context.Context, ns string, asWarn bool, step string, err error) error {
+// mmStepFailed handles err from a minimega step of Start: it returns err wrapped with step, or with asWarn
+// records err as warnings on ctx and returns nil.
+func mmStepFailed(ctx context.Context, asWarn bool, step string, err error) error {
 	if err == nil {
 		return nil
 	}
 
 	if !asWarn {
-		_ = mm.ClearNamespace(ns)
-
 		return fmt.Errorf("%s: %w", step, err)
 	}
 
@@ -1020,12 +1125,17 @@ const (
 	stepPostStartApps
 )
 
+// ownedWhileStarting is the ownership check of a start that has not returned: its start marker keeps other starts
+// and stops out, so it always owns the experiment.
+func ownedWhileStarting() bool { return true }
+
 // afterLaunch runs Start's steps after the VMs launch and returns the step that failed and its error; with
 // steps.persist it updates the status's pending starts as delayed VMs start and post-start apps finish. timer and
-// rep, which can be nil, record the time of each step and report the post-start-apps phase.
+// rep, which can be nil, record the time of each step and report the post-start-apps phase. owns reports whether
+// the start still owns the experiment; the delayed VMs and the post-start apps start only while it does.
 func afterLaunch(
 	ctx context.Context, exp *types.Experiment, dryrun bool, steps pendingSteps, timer *startTimer,
-	rep *progressReporter,
+	rep *progressReporter, owns func() bool,
 ) (startStep, error) {
 	c2, apps := postStartSteps(exp, dryrun, steps.ccScript != "", steps.postStart)
 
@@ -1048,8 +1158,8 @@ func afterLaunch(
 		var started func(host string)
 
 		if steps.persist {
-			name := exp.Metadata.Name
-			started = func(host string) { delayedVMStarted(name, host) }
+			name, start := exp.Metadata.Name, exp.Status.StartTime()
+			started = func(host string) { delayedVMStarted(name, start, host) }
 		}
 
 		timer.begin("delayed-vms")
@@ -1058,7 +1168,8 @@ func afterLaunch(
 			rep.step(c2, "delayed-vms", false)
 		}
 
-		if err := handleDelayedVMs(ctx, exp.Spec.ExperimentName(), steps.delays, steps.c2s, c2CheckInterval, started); err != nil {
+		err := handleDelayedVMs(ctx, exp.Spec.ExperimentName(), steps.delays, steps.c2s, c2CheckInterval, started, owns)
+		if err != nil {
 			return stepDelayedVMs, fmt.Errorf("handling delayed VMs: %w", err)
 		}
 
@@ -1069,6 +1180,10 @@ func afterLaunch(
 
 	if steps.postStart {
 		timer.begin("post-start-apps")
+
+		if !owns() {
+			return stepPostStartApps, errStartSuperseded
+		}
 
 		if err := app.ApplyApps(ctx, exp, app.Stage(app.ActionPostStart), app.DryRun(dryrun), rep.appSteps(c2)); err != nil {
 			return stepPostStartApps, fmt.Errorf("applying apps to experiment: %w", err)
@@ -1082,23 +1197,27 @@ func afterLaunch(
 	return 0, nil
 }
 
-// abortStart undoes a Start that failed at step with err, running the apps' cleanup after a
-// post-start failure and then clearing the namespace, and returns every error it met.
-func abortStart(exp *types.Experiment, dryrun bool, step startStep, err error) error {
-	errs := multierror.Append(nil, err)
+// abortStart undoes a Start that failed with err after the pre-start apps began: it runs the apps'
+// cleanup, then clears the namespace when minimega has the experiment. It returns err, with any error
+// of the undo added.
+func abortStart(exp *types.Experiment, dryrun, launched bool, err error) error {
+	var errs []error
 
-	if step == stepPostStartApps {
-		err := app.ApplyApps(context.Background(), exp, app.Stage(app.ActionCleanup), app.DryRun(dryrun))
-		if err != nil {
-			errs = multierror.Append(errs, fmt.Errorf("cleaning up app experiments: %w", err))
+	if err := app.ApplyApps(context.Background(), exp, app.Stage(app.ActionCleanup), app.DryRun(dryrun)); err != nil {
+		errs = append(errs, fmt.Errorf("cleaning up app experiments: %w", err))
+	}
+
+	if launched {
+		if err := mm.ClearNamespace(exp.Spec.ExperimentName()); err != nil {
+			errs = append(errs, fmt.Errorf("killing experiment VMs: %w", err))
 		}
 	}
 
-	if err := mm.ClearNamespace(exp.Spec.ExperimentName()); err != nil {
-		errs = multierror.Append(errs, fmt.Errorf("killing experiment VMs: %w", err))
+	if len(errs) == 0 {
+		return err
 	}
 
-	return errs
+	return multierror.Append(err, errs...)
 }
 
 // Stop stops the named experiment, deleting injection snapshots by default and its own bridge in the auto bridge mode
@@ -1125,6 +1244,11 @@ func Stop(ctx context.Context, name string, opts ...StopOption) error {
 	}
 
 	if !exp.Running() {
+		// the start time is stored only when the start ends, so a start in progress reads as stopped
+		if m := exp.Status.Starting(); StartMarkerLive(m) {
+			return &StartingError{Name: name, Marker: m}
+		}
+
 		return ErrStopNotRunning
 	}
 
@@ -1326,6 +1450,33 @@ func Save(opts ...SaveOption) error {
 	return nil
 }
 
+// SaveStopped stores the spec and the annotations of exp, and keeps the stored
+// status. The error wraps ErrUpdateRunning or ErrExperimentStarting when the
+// stored experiment runs, starts or stops, and store.ErrConflict when it
+// changes before the write. Then it stores nothing.
+func SaveStopped(exp *types.Experiment) error {
+	name := exp.Metadata.Name
+	c, _ := store.NewConfig("experiment/" + name)
+
+	if err := store.Get(c); err != nil {
+		return fmt.Errorf("getting experiment %s from store: %w", name, err)
+	}
+
+	if err := hookReplace(c); err != nil {
+		return err
+	}
+
+	c.Metadata.Annotations = exp.Metadata.Annotations
+	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
+	c.IfRevision = c.Metadata.Revision
+
+	if err := store.Update(c); err != nil {
+		return fmt.Errorf("saving experiment config: %w", err)
+	}
+
+	return nil
+}
+
 // Reconfigure executes the 'configure' stage for all apps the given experiment
 // is configured to use. It returns any errors encountered while reconfiguring
 // the experiment.
@@ -1333,10 +1484,12 @@ func Save(opts ...SaveOption) error {
 // Reconfigure is intended to be called after an experiment's stored topology,
 // scenario, or deployment settings have changed (e.g. via the config or
 // workflow APIs), not as a general on-demand debugging tool. Unlike
-// Trigger(ctx, name, app.ActionConfigure), it: refuses to run against a
-// running experiment; persists the experiment via config.Update so config
-// validation and any registered config hooks run; and always applies to every
-// app, without support for filtering to specific apps. Use Trigger for manually re-running a single
+// Trigger(ctx, name, app.ActionConfigure), it: refuses to run against an
+// experiment that runs, starts or stops, also when that begins during the
+// stage (ErrUpdateRunning or ErrExperimentStarting), and fails with
+// store.ErrConflict when it changes in another way as it is stored; persists
+// the experiment via config.Update so config validation and any registered config hooks run;
+// and always applies to every app, without support for filtering to specific apps. Use Trigger for manually re-running a single
 // app's (or apps') configure hook on demand, e.g. for debugging. The configure
 // stage stops when ctx is done, and then the error wraps the error of ctx.
 func Reconfigure(ctx context.Context, name string) error {
@@ -1353,8 +1506,8 @@ func Reconfigure(ctx context.Context, name string) error {
 		return fmt.Errorf("decoding experiment from config: %w", err2)
 	}
 
-	if exp.Running() {
-		return errors.New("experiment is running")
+	if err := hookReplace(c); err != nil {
+		return err
 	}
 
 	err = app.ApplyApps(ctx, exp, app.Stage(app.ActionConfigure))
@@ -1365,11 +1518,29 @@ func Reconfigure(ctx context.Context, name string) error {
 	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
 
 	err = config.Update(c.FullName(), c)
+	if errors.Is(err, store.ErrConflict) {
+		if busy := storedBusy(name); busy != nil {
+			return busy
+		}
+	}
+
 	if err != nil {
 		return fmt.Errorf("updating experiment config: %w", err)
 	}
 
 	return nil
+}
+
+// storedBusy is the error of hookReplace for the stored experiment name, or nil
+// when it is not busy or cannot be read.
+func storedBusy(name string) error {
+	c, _ := store.NewConfig("experiment/" + name)
+
+	if err := store.Get(c); err != nil {
+		return nil //nolint:nilerr // the caller has an error of its own
+	}
+
+	return hookReplace(c)
 }
 
 // Trigger executes the given lifecycle stage for the selected apps in an
@@ -1382,6 +1553,31 @@ func Reconfigure(ctx context.Context, name string) error {
 // a running experiment. Use Reconfigure
 // after an experiment's stored topology, scenario, or deployment settings
 // have changed.
+//
+// After a stage other than running, Trigger stores only what the stage changed
+// (see types.Experiment.SaveChanges), so it keeps a start, a stop or a config
+// update that another process stored during the stage, where Reconfigure stores
+// nothing and fails. It has these limits:
+//   - A start or a stop that is still in progress writes the whole experiment
+//     when it ends. It can replace what Trigger stored.
+//   - Where the stage and another process changed the same app status or
+//     annotation, Trigger stores the value of the stage. With several apps, this
+//     includes a change stored after the stage of an app ended, because the save
+//     after the last app writes again each status that an earlier app changed.
+//   - A scenario app that ends its post-start stage writes its whole own status,
+//     or removes it, also when the stage did not change it.
+//
+// When the stage and another process changed the spec in different ways,
+// Trigger keeps the stored spec, stores the other changes of the stage, and
+// returns an error that wraps store.ErrConflict. When the experiment changes on
+// each attempt to save, SaveChanges stores nothing, and the error also wraps
+// store.ErrConflict.
+//
+// When a stage fails, Trigger stores no spec or annotation change. The store
+// keeps the running flag and the cleanup flag of each scenario app that ran.
+// Except for configure, it also keeps the status that each of them changed. It
+// keeps no other change of an app, such as one of the VLANs or of the status of
+// another app, also when that app succeeded and a later app failed.
 func Trigger(ctx context.Context, name string, stage app.Action, apps ...string) error {
 	if !stage.Valid() {
 		return fmt.Errorf("invalid app lifecycle stage %q", stage)
@@ -1410,6 +1606,11 @@ func Trigger(ctx context.Context, name string, stage app.Action, apps ...string)
 		return err
 	}
 
+	base, err := exp.Snapshot()
+	if err != nil {
+		return fmt.Errorf("reading experiment before triggering %s stage: %w", stage, err)
+	}
+
 	err = app.ApplyApps(
 		ctx,
 		exp,
@@ -1428,7 +1629,7 @@ func Trigger(ctx context.Context, name string, stage app.Action, apps ...string)
 		return nil
 	}
 
-	if err := exp.WriteToStore(false); err != nil {
+	if err := exp.SaveChanges(base); err != nil {
 		return fmt.Errorf("saving experiment after triggering %s stage: %w", stage, err)
 	}
 
@@ -1691,7 +1892,8 @@ func deleteSnapshots(exp *types.Experiment) error {
 }
 
 // handleDelayedVMs starts the delayed VMs of namespace ns as their delays end, checking the C2 clients every
-// c2Check, and calls started, when it is not nil, with each VM it started.
+// c2Check, and calls started, when it is not nil, with each VM it started. It starts a VM, or clears the namespace
+// after an error, only while owns reports that the start owns the experiment, and stops waiting once it does not.
 func handleDelayedVMs(
 	ctx context.Context,
 	ns string,
@@ -1699,6 +1901,7 @@ func handleDelayedVMs(
 	c2s map[string]map[string]bool,
 	c2Check time.Duration,
 	started func(host string),
+	owns func() bool,
 ) error {
 	if len(delays) == 0 && len(c2s) == 0 {
 		return nil
@@ -1716,7 +1919,7 @@ func handleDelayedVMs(
 
 		go func(host string, delay time.Duration) {
 			defer wg.Done()
-			if err := waitForTimeDelay(ctx, ns, host, delay, started); err != nil {
+			if err := waitForTimeDelay(ctx, ns, host, delay, started, owns); err != nil {
 				errChan <- err
 			}
 		}(host, delay)
@@ -1729,7 +1932,7 @@ func handleDelayedVMs(
 			defer wg.Done()
 
 			// at most one error per C2-delayed VM, so errChan has room for them
-			for _, err := range waitForC2(ctx, ns, c2s, c2Check, started) {
+			for _, err := range waitForC2(ctx, ns, c2s, c2Check, started, owns) {
 				errChan <- err
 			}
 		}()
@@ -1749,8 +1952,9 @@ func handleDelayedVMs(
 		// be stopped while delayed VMs were still pending). That in-progress
 		// stop already owns tearing down the namespace, so clearing it here too
 		// would race with it and can delete resources (such as taps created by
-		// the tap app) out from under that cleanup.
-		if errors.Is(ctx.Err(), context.Canceled) {
+		// the tap app) out from under that cleanup. A start that no longer
+		// owns the experiment must not clear the namespace of a later start.
+		if errors.Is(ctx.Err(), context.Canceled) || !owns() {
 			return errs //nolint:wrapcheck // returning multierror
 		}
 
@@ -1765,11 +1969,17 @@ func handleDelayedVMs(
 	return nil
 }
 
-func waitForTimeDelay(ctx context.Context, ns, host string, delay time.Duration, started func(string)) error {
+func waitForTimeDelay(
+	ctx context.Context, ns, host string, delay time.Duration, started func(string), owns func() bool,
+) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(delay):
+		if !owns() {
+			return errStartSuperseded
+		}
+
 		cmd := mmcli.NewNamespacedCommand(ns)
 		cmd.Command = "vm start " + host
 
@@ -1791,9 +2001,11 @@ func waitForTimeDelay(ctx context.Context, ns, host string, delay time.Duration,
 
 // waitForC2 starts each C2-delayed VM in c2s once the C2 clients of every VM it waits on are active, asking minimega
 // about all the clients still waited on at once every interval. It returns the errors from starting them, and the
-// context's error once for each VM still waiting when ctx is done.
+// context's error, or errStartSuperseded once owns reports that the start no longer owns the experiment, once for
+// each VM still waiting.
 func waitForC2(
 	ctx context.Context, ns string, c2s map[string]map[string]bool, interval time.Duration, started func(string),
+	owns func() bool,
 ) []error {
 	var (
 		pending = maps.Clone(c2s)
@@ -1812,6 +2024,16 @@ func waitForC2(
 
 			return errs
 		case <-ticker.C:
+		}
+
+		// checked every interval, so a start that lost the experiment also stops waiting; before asking minimega,
+		// which recreates a namespace a stop cleared
+		if !owns() {
+			for range pending {
+				errs = append(errs, errStartSuperseded)
+			}
+
+			return errs
 		}
 
 		active := mm.ActiveC2Clients(ns, waitedOnC2Clients(pending))

@@ -39,6 +39,10 @@ const (
 	linuxDomainInjectDst    = "/etc/phenix/startup/4_domain-start.sh"
 	windowsStartupInjectDst = "/phenix/startup/20-startup.ps1"
 
+	// The Windows startup script reads its passwords from the text file next to
+	// it. PowerShell script block logging records the whole text of a script.
+	windowsCredentialsInjectDst = "/phenix/startup/20-startup.txt"
+
 	// The Windows startup wrapper runs every script staged in
 	// /phenix/startup, and the Start Menu scheduler registers the wrapper as
 	// an on-start scheduled task.
@@ -125,7 +129,11 @@ func startupViaCCEnabled(node ifaces.NodeSpec) bool {
 		default:
 			return true
 		}
-	case int, int64, float64:
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	case float64:
 		return v != 0
 	default:
 		return true
@@ -233,6 +241,18 @@ func addWindowsStartupWrapperInjects(node ifaces.NodeSpec, startupDir string, su
 	return nil
 }
 
+// addStartupC2File stages a file for a startup script and queues its C2 send command.
+func addStartupC2File(exp *types.Experiment, node ifaces.NodeSpec, filename string) error {
+	send, _, relPath := startupC2Commands(exp, filename, startupC2Linux)
+	if err := stageStartupC2Script(filename, relPath); err != nil {
+		return fmt.Errorf("staging startup C2 file for node %s: %w", node.General().Hostname(), err)
+	}
+
+	node.AddCommand(send)
+
+	return nil
+}
+
 // addStartupC2Script stages a generated startup script and queues its C2 commands.
 func addStartupC2Script(exp *types.Experiment, node ifaces.NodeSpec, filename string, executor startupC2Executor) error {
 	send, exec, relPath := startupC2Commands(exp, filename, executor)
@@ -315,6 +335,26 @@ func removeStartupC2Commands(exp *types.Experiment, node ifaces.NodeSpec) {
 	setter.SetCommands(filtered)
 }
 
+// StartupC2ScriptFiles returns the startup scripts that the startup app may
+// stage for the C2 delivery to exp's VMs, relative to minimega's files
+// directory, so the delete of exp can remove them.
+func StartupC2ScriptFiles(exp *types.Experiment) []string {
+	var files []string
+
+	for _, node := range exp.Spec.Topology().Nodes() {
+		if node.External() {
+			continue
+		}
+
+		for _, name := range startupC2ScriptNames(node.General().Hostname()) {
+			_, _, relPath := startupC2Commands(exp, name, startupC2Linux)
+			files = append(files, relPath)
+		}
+	}
+
+	return files
+}
+
 // startupC2ScriptNames returns the generated startup script names for a node.
 func startupC2ScriptNames(hostname string) []string {
 	return []string{
@@ -322,6 +362,7 @@ func startupC2ScriptNames(hostname string) []string {
 		hostname + "-timezone.sh",
 		hostname + "-interfaces.sh",
 		hostname + "-domain.sh",
+		hostname + "-startup.txt",
 		hostname + "-startup.ps1",
 	}
 }
@@ -329,14 +370,15 @@ func startupC2ScriptNames(hostname string) []string {
 // removeStartupInjections removes only injections owned by the startup app.
 func removeStartupInjections(node ifaces.NodeSpec) {
 	removeInjectionDestinations(node, map[string]struct{}{
-		linuxHostnameInjectDst:    {},
-		linuxTimezoneInjectDst:    {},
-		linuxIfaceInjectDst:       {},
-		linuxDomainInjectDst:      {},
-		windowsStartupInjectDst:   {},
-		windowsStartupWrapperDst:  {},
-		windowsSchedulerDst:       {},
-		"/" + windowsSchedulerDst: {},
+		linuxHostnameInjectDst:      {},
+		linuxTimezoneInjectDst:      {},
+		linuxIfaceInjectDst:         {},
+		linuxDomainInjectDst:        {},
+		windowsStartupInjectDst:     {},
+		windowsCredentialsInjectDst: {},
+		windowsStartupWrapperDst:    {},
+		windowsSchedulerDst:         {},
+		"/" + windowsSchedulerDst:   {},
 	})
 }
 
@@ -644,6 +686,27 @@ func (s Startup) PreStart(ctx context.Context, exp *types.Experiment) error {
 				return err
 			}
 
+			credentialsFile := startupDir + "/" + node.General().Hostname() + "-startup.txt"
+
+			if data.Metadata["domain_controller"] != nil || data.Metadata["auto_logon"] != nil {
+				addStartupInject(node, credentialsFile, windowsCredentialsInjectDst, suppressStartupInjects)
+
+				err = tmpl.CreateFileFromTemplate("windows_credentials.tmpl", data.Metadata, credentialsFile)
+				if err != nil {
+					return fmt.Errorf("generating windows startup credentials: %w", err)
+				}
+
+				if useC2 {
+					if err := addStartupC2File(exp, node, credentialsFile); err != nil {
+						return err
+					}
+				}
+			} else {
+				removeInjectionDestinations(node, map[string]struct{}{
+					windowsCredentialsInjectDst: {},
+				})
+			}
+
 			err = tmpl.CreateFileFromTemplate("windows_startup.tmpl", data, startupFile)
 			if err != nil {
 				return fmt.Errorf("generating windows startup script: %w", err)
@@ -657,6 +720,10 @@ func (s Startup) PreStart(ctx context.Context, exp *types.Experiment) error {
 		}
 	}
 
+	return nil
+}
+
+func (*Startup) PostLaunch(context.Context, *types.Experiment) error {
 	return nil
 }
 

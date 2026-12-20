@@ -77,6 +77,16 @@ A host with no `domain_controller` metadata does not join a domain. If
 `domain_controller` is set and one of its fields is missing, pre-start fails
 with an error that names the host and the field.
 
+On Windows, the startup script reads the passwords from a separate file,
+`C:\phenix\startup\20-startup.txt`, so that PowerShell logging does not record
+them. The script deletes the file after the domain join, or after it configures
+automatic logon on a host that joins no domain. C2 delivery sends the file again
+each time the guest restarts, and the script then deletes it again.
+
+Automatic logon needs its password after that. Windows keeps it as plain text in
+the registry (`DefaultPassword` in the `Winlogon` key), where the users of the
+guest can read it.
+
 ##### Linux Domain Join
 
 The Linux guest must provide the `realm` command and any packages required to
@@ -422,8 +432,10 @@ For each VM with an `os_type` of `linux` and at least one serial interface, the
 app generates a script that starts a `socat` process for each serial interface.
 The process creates a pseudo-terminal at the `device` path of the interface, at
 its `baud_rate`, and carries the serial traffic over UDP multicast on its
-`udp_port`. The script also adds a route for multicast traffic through the
-address of the interface.
+`udp_port`. Each `socat` process sends on its own interface, so a VM can have
+serial interfaces on more than one VLAN. Give each serial interface on a VM its
+own `udp_port`. The script also adds a route for other multicast traffic through
+the address of each serial interface.
 
 The app adds the script to the VM as a disk injection at
 `/etc/phenix/serial-startup.bash`, along with the `serial-startup.service`
@@ -1188,6 +1200,43 @@ spec:
     [network-emulator](https://docs.vyos.io/en/latest/configuration/trafficpolicy/index.html#network-emulator)
     and on VyOS routers it only applies to outbound traffic (egress).
 
+#### Interface Addresses by Name
+
+The `vrouter` app accepts `hostname|iface` in place of the IP address of a
+host. The value names a node in the topology and one of its interfaces.
+phēnix writes the address of that interface into the router configuration.
+Thus a rule names its target, and a new address for the host needs no change
+to the rule.
+
+```yaml title="allow HTTP to the eth0 address of host1"
+- id: 11
+  description: Allow HTTP
+  destination:
+    address: "host1|eth0"
+    port: 80
+  protocol: tcp
+  action: accept
+```
+
+The form is valid in these places:
+
+* the `address` of the `source` and of the `destination` of a rule, in the
+  `acl` rulesets above and in the `rulesets` of a router in the
+  [topology](configuration.md#topology)
+* `ipsec`: `local` and `remote`
+* `dhcp`: `listenAddress`, `defaultRoute`, `dnsServers`, and the addresses in
+  `staticAssignments`
+* `dns`: the IP address of an entry
+* `snmp`: `listenAddress`, `clients`, and `trapTargets`
+* `snat` and `dnat`: `srcAddr`, `destAddr`, and the address in `translation`,
+  for example `web|eth0:8080`
+
+The hostname and the interface name must match the topology exactly, with the
+same letter case. If the node or the interface is not in the topology, the
+start of the experiment fails with an error. The same applies to an interface
+that has no address, such as a `dhcp` interface, and to an interface address
+that is not an IP address.
+
 #### Router Node Annotations
 
 Set the node annotation `vrouter/enable-ssh` on a Vyatta or VyOS router to
@@ -1332,7 +1381,7 @@ spec:
 
 `phenix` _user apps_ are stand-alone executables that `phenix` shells out to at
 different stages of the experiment lifecycle (
-`configure`, `pre-start`, `post-start`,
+`configure`, `pre-start`, `post-launch`, `post-start`,
 `running`, and `cleanup`). When `phenix` encounters an app in an experiment
 scenario that isn't a default app, it
 [checks to see if an executable exists](troubleshooting.md#an-app-or-scorch-component-is-not-found) in
@@ -1366,6 +1415,25 @@ string over `STDIN`.
     You can also get this JSON from the [REST API](api.md) with
     `GET /api/v1/experiments/{name}/apps/input`.
 
+A start runs the stages in this order:
+
+| Stage | When phēnix runs it |
+| --- | --- |
+| `configure` | When the experiment is created or reconfigured |
+| `pre-start` | Before phēnix gives minimega the experiment |
+| `post-launch` | Once minimega has launched the VMs and started those that are not delayed. The experiment bridge exists on each host, `status.schedules` names the host of each VM, and `status.vlans` holds the VLAN IDs |
+| `post-start` | After every delayed VM has started |
+
+Use `post-launch` for work that needs the hosts, the bridges, or the VLAN IDs,
+when a delayed VM may depend on it. A VM with a `c2` delay waits for C2 on other
+VMs, so work it depends on cannot wait for `post-start`. Like the GRE mesh,
+which phēnix builds at the same point, an app that connects the experiment
+bridges of several hosts belongs there.
+
+An app gets every stage. It should return the experiment unchanged, and exit
+`0`, at a stage it has nothing to do for or does not know, so that a stage
+added to phēnix later does not break it.
+
 The user app can modify the experiment at will, then return the updated
 JSON over `STDOUT` and exit with a `0` status. If the user app encounters an
 error, it should print error messages to `STDERR` and exit with a non-zero
@@ -1379,7 +1447,7 @@ field, such as `time` or `app`, gets the `proc_` prefix.
 !!! note
     `phenix` will only process updates to the `spec` value for the `configure`,
     `pre-start`, and `cleanup` stages, and will only process updates to the `status` value
-    for the `post-start`, `running`, and `cleanup` stages. More specifically, it
+    for the `post-launch`, `post-start`, `running`, and `cleanup` stages. More specifically, it
     will only process updates to `status.apps.<app-name>`, which can be anything
     the app wants it to be (e.g. a simple string, an array, or a
     map/dictionary).

@@ -541,12 +541,28 @@ func contractRoutes() []contractRoute {
 			method: "GET", path: "/api/v1/topologies/" + contractTopo + "/launchable-vm-names",
 			need: one(testRole("topologies", "get", contractTopo)), want: ok,
 		},
+		// the layer-2 network segments of a topology
+		{
+			method: "GET", path: "/api/v1/topologies/" + contractTopo + "/network-segments",
+			need: one(testRole("topologies", "get", contractTopo)), want: ok,
+		},
 
 		// every config of a kind, every experiment, permissions, minimega commands and runtime settings
 		{method: "POST", path: "/api/v1/configs/delete", body: `{"kind":"topology"}`, need: configs("delete"), want: ok},
 		{
 			method: "POST", path: "/api/v1/experiments/all/start",
 			need: one(testRole("experiments/start", "update", contractExp)), want: []int{http.StatusAccepted},
+		},
+		// a force that is not a boolean and a dry run are refused past RBAC, so nothing stops or restarts
+		{
+			method: "POST", path: "/api/v1/experiments/all/stop?force=maybe",
+			need: one(testRole("experiments/stop", "update", contractExp)),
+		},
+		{
+			method: "POST", path: "/api/v1/experiments/all/restart", body: `{"dryRun":true}`,
+			need: []rbac.Role{
+				testRole("experiments/stop", "update", contractExp), testRole("experiments/start", "update", contractExp),
+			},
 		},
 		// a restart needs both lifecycle permissions; a dry run is refused past RBAC, so nothing restarts
 		{
@@ -602,8 +618,27 @@ func signedJWT(t *testing.T, user, key string, exp time.Time) string {
 	return signed
 }
 
+// heldJWT returns a proxy JWT of user that expires at exp, which user holds.
+func heldJWT(t *testing.T, user string, exp time.Time) string {
+	t.Helper()
+
+	token := signedJWT(t, user, "proxy key", exp)
+
+	u, err := rbac.GetUser(user)
+	if err != nil {
+		t.Fatalf("rbac.GetUser(%s) error = %v", user, err)
+	}
+
+	if err := u.AddToken(token, "proxied"); err != nil {
+		t.Fatalf("AddToken(a JWT of %s) error = %v", user, err)
+	}
+
+	return token
+}
+
 // Each route needs a held session: no token is 403, an untrusted one 401, and a --proxy-auth-header proxy must name the
-// token's user; proxy-jwt needs the token in the header naming a user who holds it; with auth off, every request passes.
+// token's user; proxy-jwt needs an unexpired token in the header naming a user who holds it; with auth off, every request
+// passes.
 func TestContractAuth(t *testing.T) {
 	bearer := func(token string) []string { return []string{"X-Phenix-Auth-Token", "Bearer " + token} }
 
@@ -686,7 +721,12 @@ func TestContractAuth(t *testing.T) {
 			send:   header(func(*testing.T, string) []string { return bearer("x") }),
 			refuse: http.StatusBadRequest,
 		},
-		"proxy-jwt unknown user":       {key: "proxy-jwt", send: unknownUser, refuse: http.StatusUnauthorized},
+		"proxy-jwt unknown user": {key: "proxy-jwt", send: unknownUser, refuse: http.StatusUnauthorized},
+		"proxy-jwt expired token": {key: "proxy-jwt", send: header(func(t *testing.T, _ string) []string {
+			t.Helper()
+
+			return bearer(heldJWT(t, "alice", time.Now().Add(-time.Minute)))
+		}), refuse: http.StatusUnauthorized},
 		"proxy-jwt token header":       {key: "proxy-jwt", send: header(session)},
 		"authentication off, no token": {key: "off", send: none},
 	}
@@ -1084,7 +1124,12 @@ func fileAndVMErrorCases() map[string]contractErrorCase {
 		"restart with an unknown option": {
 			method: "POST", path: exp + "/restart", body: `{"dry_run":true}`, want: http.StatusBadRequest,
 		},
-		"restart of all": {method: "POST", path: "/api/v1/experiments/all/restart", want: http.StatusBadRequest},
+		"restart of all with a dry run": {
+			method: "POST", path: "/api/v1/experiments/all/restart", body: `{"dryRun":true}`, want: http.StatusBadRequest,
+		},
+		"stop of all with a force that is not a boolean": {
+			method: "POST", path: "/api/v1/experiments/all/stop?force=maybe", want: http.StatusBadRequest,
+		},
 		"restart of missing experiment": {
 			method: "POST", path: "/api/v1/experiments/" + contractOther + "/restart", want: http.StatusNotFound,
 		},
@@ -1202,6 +1247,9 @@ func configAndRouteErrorCases() map[string]contractErrorCase {
 		"unknown config": {method: "GET", path: "/api/v1/configs/topology/none", want: http.StatusNotFound},
 		"launchable VM names of unknown topology": {
 			method: "GET", path: "/api/v1/topologies/none/launchable-vm-names", want: http.StatusNotFound,
+		},
+		"network segments of unknown topology": {
+			method: "GET", path: "/api/v1/topologies/none/network-segments", want: http.StatusNotFound,
 		},
 		"unknown log file": {method: "GET", path: "/api/v1/logs/files/none", want: http.StatusNotFound},
 		"unknown role":     {method: "GET", path: "/api/v1/roles/none", want: http.StatusNotFound},
@@ -1566,6 +1614,7 @@ func TestContractJSONContentType(t *testing.T) {
 		"/api/v1/applications",
 		"/api/v1/topologies",
 		"/api/v1/topologies/" + contractTopo + "/launchable-vm-names",
+		"/api/v1/topologies/" + contractTopo + "/network-segments",
 		"/api/v1/topologies/" + contractTopo + "/scenarios",
 		"/api/v1/users",
 		"/api/v1/roles",

@@ -661,6 +661,10 @@ Restart an experiment
   experiment name will include all running experiments; dry-run will do
   everything but call out to minimega.
 
+  With 'all', phenix restarts the running experiments at the same time. The
+  other restarts continue after a restart that fails, and the command ends
+  with an error that lists each failed restart.
+
   Before phenix stops the experiment, it checks the disk images and CD-ROM
   images of the VMs as 'phenix experiment start' does. A missing file
   refuses the restart, and the experiment continues to run. When the
@@ -849,6 +853,10 @@ Start an experiment
   experiment name will include all stopped experiments; dry-run will do
   everything but call out to minimega.
 
+  With 'all', phenix starts the stopped experiments at the same time. A start
+  that fails does not stop the others, and the command ends with an error
+  that lists each failed start.
+
   Before minimega launches a VM, phenix checks that each disk image and
   CD-ROM image of the VMs exists, and that the backing chain of each disk
   image is complete. A missing file refuses the start and lists each VM,
@@ -891,6 +899,10 @@ Stop an experiment
   Used to stop a running experiment, using 'all' instead of a specific
   experiment name will include all running experiments. An experiment whose
   VMs minimega cannot kill stays running; --force marks it stopped anyway.
+
+  With 'all', phenix stops the running experiments at the same time. The
+  other stops continue after a stop that fails, and the command ends with an
+  error that lists each failed stop.
 ```
 
 ```text
@@ -914,12 +926,12 @@ Trigger lifecycle stage for app(s) in experiment
 ```text
 Trigger an app lifecycle stage in an experiment
 
-  Used to manually trigger the "configure", "pre-start", "post-start", "running",
-  or "cleanup" stage of an app (or apps) for the given experiment on demand.
-  Using 'all' instead of a specific experiment name triggers the stage for the
-  given app(s) in all experiments. Providing no apps triggers the stage for all
-  apps in the experiment(s). The "running" stage is skipped for stopped
-  experiments.
+  Used to manually trigger the "configure", "pre-start", "post-launch",
+  "post-start", "running", or "cleanup" stage of an app (or apps) for the
+  given experiment on demand. Using 'all' instead of a specific experiment
+  name triggers the stage for the given app(s) in all experiments. Providing
+  no apps triggers the stage for all apps in the experiment(s). The "running"
+  stage is skipped for stopped experiments.
 
   Triggering the "configure" stage is not the same as
   'phenix experiment reconfigure': this command does not validate the
@@ -940,7 +952,7 @@ Trigger an app lifecycle stage in an experiment
   is deprecated. It still works, with a warning, when no experiment has the
   lifecycle as its name.
 
-  Valid lifecycles and shorthands: configure (config), pre-start (pre), post-start (post), running (run), cleanup (clean).
+  Valid lifecycles and shorthands: configure (config), pre-start (pre), post-launch (launch), post-start (post), running (run), cleanup (clean).
 ```
 
 ```text

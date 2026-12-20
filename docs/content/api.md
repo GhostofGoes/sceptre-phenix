@@ -70,8 +70,10 @@ A token in an `Authorization` header is ignored.
 
 A browser link can pass the token in a `token` query parameter instead, without
 `Bearer`. An API request without a token gets 403, and a request with a
-malformed, expired or signed-out token gets 401. The API reference introduction
-gives the full rules.
+malformed, expired or signed-out token gets 401. With
+`--jwt-signing-key proxy-jwt`, an expired token also gets 401 on `/login` and
+`/signup`. So does a token used before its `nbf` time, or a token whose `exp`
+is not a number. The API reference introduction gives the full rules.
 
 See [Generating User Authentication Tokens](user-administration.md#generating-user-authentication-tokens)
 for details.
@@ -213,9 +215,11 @@ jobs get `503` with `Retry-After` until it stops.
 
 Long operations run as [background jobs](jobs.md). The route that starts one
 answers `202` with the job and a `Location: /api/v1/jobs/{id}` header to
-follow. The experiment name `all` in `POST /api/v1/experiments/all/start` and
-`POST /api/v1/experiments/all/trigger` starts such a job for every experiment
-you may start or trigger.
+follow. The experiment name `all` in `POST /api/v1/experiments/all/start`,
+`.../all/stop`, `.../all/restart` and `.../all/trigger` starts such a job for
+every experiment you may start, stop, restart or trigger. The start, stop and
+restart jobs act on the experiments at the same time, and an experiment that
+fails does not stop the others.
 
 Some of these routes take an `Idempotency-Key` header, so a retry returns the
 first job instead of starting another (see

@@ -2,6 +2,7 @@ package tmpl
 
 import (
 	"embed"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,11 @@ func escapeQuoted(s string) string {
 		"\r", `\r`,
 		"\t", `\t`,
 	).Replace(s)
+}
+
+// shellQuote returns v as one single-quoted POSIX shell word, so the shell reads it literally.
+func shellQuote(v any) string {
+	return "'" + strings.ReplaceAll(fmt.Sprint(v), "'", `'\''`) + "'"
 }
 
 // templateFuncs returns the functions that GenerateFromTemplate gives to each template.
@@ -71,6 +77,10 @@ func templateFuncs() template.FuncMap {
 		},
 		"stringsJoin":  strings.Join,
 		"escapeQuoted": escapeQuoted,
+		"shellQuote":   shellQuote,
+		"base64": func(v any) string {
+			return base64.StdEncoding.EncodeToString(fmt.Append(nil, v))
+		},
 	}
 }
 

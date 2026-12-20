@@ -302,14 +302,14 @@ func TestBridgeCheckRefusesWhenTheStoreCannotList(t *testing.T) { //nolint:paral
 	}
 }
 
-// The update hook refuses to change a running experiment.
-func TestUpdateHookRefusesARunningExperiment(t *testing.T) { //nolint:paralleltest // replaces the package store
+// The replace hook refuses an update that replaces a running experiment.
+func TestReplaceHookRefusesARunningExperiment(t *testing.T) { //nolint:paralleltest // replaces the package store
 	storetest.Use(t)
 
 	c := hookConfig("exp", map[string]any{"experimentName": "exp"}, map[string]any{"startTime": stopTestStart})
 
-	if err := experimentConfigHook(t.Context(), "update", c); err == nil || err.Error() != "cannot update running experiment" {
-		t.Errorf("experimentConfigHook(update, running) error = %v, want %q", err, "cannot update running experiment")
+	if err := experimentConfigHook(t.Context(), "replace", c); err == nil || err.Error() != "cannot update running experiment" {
+		t.Errorf("experimentConfigHook(replace, running) error = %v, want %q", err, "cannot update running experiment")
 	}
 }
 
@@ -382,7 +382,7 @@ func TestRenameKeepsTheBridgeOfTheExperiment(t *testing.T) { //nolint:parallelte
 	}
 }
 
-// The delete hook deletes the experiment's C2 responses, snapshots and base directory, and reports a failure to
+// The delete hook deletes the experiment's C2 responses, snapshots, staged startup scripts and base directory, and reports a failure to
 // delete the files after it deletes the base directory.
 func TestDeleteHookDeletesTheExperimentFiles(t *testing.T) { //nolint:paralleltest // replaces package globals
 	tests := []struct {
@@ -396,6 +396,7 @@ func TestDeleteHookDeletesTheExperimentFiles(t *testing.T) { //nolint:parallelte
 			err:  errors.New("mesh unreachable"),
 			wantErr: []string{
 				"deleting experiment snapshots and CC responses: deleting CC responses for experiment exp: mesh unreachable",
+				"deleting staged startup scripts: mesh unreachable",
 			},
 		},
 	}
@@ -429,9 +430,14 @@ func TestDeleteHookDeletesTheExperimentFiles(t *testing.T) { //nolint:parallelte
 				t.Errorf("experimentConfigHook(delete) errors mismatch (-want +got):\n%s", diff)
 			}
 
-			wantDeleted := []string{"exp/miniccc_responses", "head_exp_a_snapshot"}
+			scripts := []string{
+				"exp/a-hostname.sh", "exp/a-timezone.sh", "exp/a-interfaces.sh", "exp/a-domain.sh", "exp/a-startup.txt",
+				"exp/a-startup.ps1",
+			}
+
+			wantDeleted := append([]string{"exp/miniccc_responses", "head_exp_a_snapshot"}, scripts...)
 			if tc.err != nil {
-				wantDeleted = wantDeleted[:1]
+				wantDeleted = append([]string{"exp/miniccc_responses"}, scripts...)
 			}
 
 			if diff := cmp.Diff(wantDeleted, files.files()); diff != "" {

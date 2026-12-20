@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -414,6 +415,7 @@ func TestStartReportsProgress(t *testing.T) { //nolint:paralleltest // replaces 
 
 			exp := experimentNamed(t, "exp")
 			pre := app.PlannedApps(exp, app.Stage(app.ActionPreStart), app.DryRun(tc.dryrun))
+			launch := app.PlannedApps(exp, app.Stage(app.ActionPostLaunch), app.DryRun(tc.dryrun))
 			post := app.PlannedApps(exp, app.Stage(app.ActionPostStart), app.DryRun(tc.dryrun))
 
 			log := new(progressLog)
@@ -438,6 +440,10 @@ func TestStartReportsProgress(t *testing.T) { //nolint:paralleltest // replaces 
 					"start-vms 0/2 vm-start")
 			}
 
+			launchSteps := appStepTexts("post-launch-apps", launch, len(launch))
+			want = append(want, launchSteps...)
+			marked = append(marked, launchSteps...)
+
 			postSteps := appStepTexts("post-start-apps", post, len(post))
 			want = append(append(want, postSteps...), "done 0/0 ")
 			marked = append(append(marked, postSteps...), "none")
@@ -457,7 +463,7 @@ func TestStartReportsProgress(t *testing.T) { //nolint:paralleltest // replaces 
 	}
 }
 
-// A start whose post-start work runs in the background records the start in its start-vms phase, ends its marker
+// A start whose post-start work runs in the background records the start in its post-launch-apps phase, ends its marker
 // there, and reports the post-start apps and done after Start returns.
 func TestStartReportsBackgroundProgress(t *testing.T) { //nolint:paralleltest // replaces package globals
 	markers := &markerStore{BoltDB: storetest.NewBolt(t)}
@@ -467,7 +473,9 @@ func TestStartReportsBackgroundProgress(t *testing.T) { //nolint:paralleltest //
 	useDeletedFiles(t)
 	useLaunchMM(t, defaultLaunchReplies())
 
+	launch := app.PlannedApps(experimentNamed(t, "exp"), app.Stage(app.ActionPostLaunch))
 	post := app.PlannedApps(experimentNamed(t, "exp"), app.Stage(app.ActionPostStart))
+	total := len(launch) + 1
 
 	var (
 		log = new(progressLog)
@@ -486,12 +494,14 @@ func TestStartReportsBackgroundProgress(t *testing.T) { //nolint:paralleltest //
 
 	got := steps(log.sent)
 
-	i := slices.Index(got, "start-vms 0/3 vm-start")
+	i := slices.Index(got, "start-vms 0/2 vm-start")
 	if i < 0 {
-		t.Fatalf("Start(exp) progress = %q, want a start-vms phase of 3 steps", got)
+		t.Fatalf("Start(exp) progress = %q, want a start-vms phase of 2 steps", got)
 	}
 
-	want := append([]string{"start-vms 0/3 vm-start", "start-vms 1/3 vm-hosts-and-vlans", "start-vms 2/3 record"},
+	want := append([]string{"start-vms 0/2 vm-start", "start-vms 1/2 vm-hosts-and-vlans"},
+		appStepTexts("post-launch-apps", launch, total)...)
+	want = append(append(want, fmt.Sprintf("post-launch-apps %d/%d record", total-1, total)),
 		appStepTexts("post-start-apps", post, len(post))...)
 	want = append(want, "done 0/0 ")
 
@@ -507,7 +517,7 @@ func TestStartReportsBackgroundProgress(t *testing.T) { //nolint:paralleltest //
 		t.Errorf("start marker after the start = %q, want none", last)
 	}
 
-	if slices.ContainsFunc(markers.starting, func(m string) bool { return len(m) > 4 && m[:4] == "post" }) {
+	if slices.ContainsFunc(markers.starting, func(m string) bool { return strings.HasPrefix(m, PhasePostStartApps) }) {
 		t.Errorf("start markers stored = %q, want none of the post-start apps after the record", markers.starting)
 	}
 }
