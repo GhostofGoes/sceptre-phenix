@@ -668,12 +668,12 @@ func domainCheckHELICSBrokers(t *testing.T, c *domainCase) {
 	t.Run("the root broker counts every federate and its sub-broker", func(t *testing.T) {
 		script := domainFields(c.disk(t, "power").read(t, domainHELICSBroker))
 
-		if n := strings.Count(script, "helics_broker "); n != 1 {
+		if n := domainBrokerLaunches(script); n != 1 {
 			t.Errorf("power starts %d brokers, want 1: %q", n, script)
 		}
 
 		// fed-1 (2), fed-2 (1), fed-4 and fed-5 (1 each); fed-3 does not boot.
-		for _, want := range []string{"--name power", "--subbrokers 1 --web", "-f5", "--logfile /var/log/e2e/helics-root-broker.log"} {
+		for _, want := range []string{"--name power", "--web", "--subbrokers 1", "-f5", "--logfile /var/log/e2e/helics-root-broker.log"} {
 			domainWantContains(t, "power "+domainHELICSBroker, script, want)
 		}
 	})
@@ -681,7 +681,7 @@ func domainCheckHELICSBrokers(t *testing.T, c *domainCase) {
 	t.Run("every annotation form of the sub-broker lands on one sub-broker", func(t *testing.T) {
 		script := domainFields(c.disk(t, "sub").read(t, domainHELICSBroker))
 
-		if n := strings.Count(script, "helics_broker "); n != 1 {
+		if n := domainBrokerLaunches(script); n != 1 {
 			t.Errorf("sub starts %d brokers, want 1 for 10.20.0.12:24000, 10.20.0.12 and sub|eth0: %q", n, script)
 		}
 
@@ -3935,4 +3935,11 @@ func domainKeys[V any](m map[string]V) []string {
 	sort.Strings(out)
 
 	return out
+}
+
+// domainBrokerLaunches counts the helics_broker commands that script starts.
+// The helics app also runs helics_broker --help inside a broker's command
+// line, to see which flags that helics_broker takes; that is not a launch.
+func domainBrokerLaunches(script string) int {
+	return strings.Count(script, "helics_broker ") - strings.Count(script, "$(helics_broker --help")
 }
