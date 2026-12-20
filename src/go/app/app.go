@@ -64,6 +64,33 @@ func claimRunning(exp *types.Experiment, app string) (bool, error) {
 	return claimed, nil
 }
 
+// flagPostStart records whether app runs its post-start stage in exp and in its stored status, with the cleanup a
+// trigger queued for the app before it runs, and the status the app left in exp once the stage ends. The stored
+// write keeps the rest of the status: the experiment is already started, so another process, such as phenix
+// experiment stop, can change it while the app runs.
+func flagPostStart(exp *types.Experiment, app string, running bool) {
+	exp.Status.SetAppRunning(app, running)
+
+	cleanup := exp.Status.AppCleanup()[app]
+	status := exp.Status.AppStatus()[app]
+	stored := *exp // UpdateStatus replaces the status of stored, not of exp
+
+	err := stored.UpdateStatus(func(s ifaces.ExperimentStatus) {
+		s.SetAppRunning(app, running)
+
+		if running && cleanup {
+			s.SetAppCleanup(app, true)
+		}
+
+		if !running {
+			s.SetAppStatus(app, status) // nil deletes it
+		}
+	})
+	if err != nil {
+		plog.Warn(plog.TypePhenixApp, "recording post-start app", "exp", exp.Metadata.Name, "app", app, "err", err)
+	}
+}
+
 // releaseRunning clears the running flag of app in the stored status of exp,
 // and in memory when the store fails.
 func releaseRunning(exp *types.Experiment, app string) error {
@@ -99,11 +126,12 @@ type TriggerPublication struct {
 }
 
 const (
-	ActionConfigure Action = "configure"
-	ActionPreStart  Action = "pre-start"
-	ActionPostStart Action = "post-start"
-	ActionRunning   Action = "running"
-	ActionCleanup   Action = "cleanup"
+	ActionConfigure  Action = "configure"
+	ActionPreStart   Action = "pre-start"
+	ActionPostLaunch Action = "post-launch"
+	ActionPostStart  Action = "post-start"
+	ActionRunning    Action = "running"
+	ActionCleanup    Action = "cleanup"
 
 	defaultAppsAnnotation = "phenix/default-apps"
 	osWindows             = "windows"
@@ -117,6 +145,7 @@ func Actions() []Action {
 	return []Action{
 		ActionConfigure,
 		ActionPreStart,
+		ActionPostLaunch,
 		ActionPostStart,
 		ActionRunning,
 		ActionCleanup,
@@ -165,6 +194,8 @@ func (a Action) Shorthand() string {
 		return "config"
 	case ActionPreStart:
 		return "pre"
+	case ActionPostLaunch:
+		return "launch"
 	case ActionPostStart:
 		return "post"
 	case ActionRunning:
@@ -179,7 +210,7 @@ func (a Action) Shorthand() string {
 // Valid reports whether the action is a supported experiment app lifecycle action.
 func (a Action) Valid() bool {
 	switch a {
-	case ActionConfigure, ActionPreStart, ActionPostStart, ActionRunning, ActionCleanup:
+	case ActionConfigure, ActionPreStart, ActionPostLaunch, ActionPostStart, ActionRunning, ActionCleanup:
 		return true
 	default:
 		return false
@@ -343,6 +374,12 @@ type App interface {
 	// Start is called for an app at the `pre-start` experiment lifecycle phase.
 	PreStart(context.Context, *types.Experiment) error
 
+	// PostLaunch is called for an app at the `post-launch` experiment lifecycle
+	// phase: once minimega has launched the VMs, placed them on hosts and given
+	// the VLANs their IDs, and the VMs that are not delayed have started, but
+	// before phenix waits for the delayed VMs.
+	PostLaunch(context.Context, *types.Experiment) error
+
 	// PostStart is called for an app at the `post-start` experiment lifecycle
 	// phase.
 	PostStart(context.Context, *types.Experiment) error
@@ -441,7 +478,7 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 		}
 
 		switch options.Stage {
-		case ActionConfigure, ActionPreStart, ActionPostStart:
+		case ActionConfigure, ActionPreStart, ActionPostLaunch, ActionPostStart:
 			exp.Status.SetAppCleanup(name, true)
 		case ActionRunning, ActionCleanup:
 			// Running stage: apps handle cleanup at experiment stop time.
@@ -475,6 +512,8 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 			err = a.Configure(ctx, exp)
 		case ActionPreStart:
 			err = a.PreStart(ctx, exp)
+		case ActionPostLaunch:
+			err = a.PostLaunch(ctx, exp)
 		case ActionPostStart:
 			err = a.PostStart(ctx, exp)
 		case ActionRunning:
@@ -568,14 +607,20 @@ func ApplyApps(ctx context.Context, exp *types.Experiment, opts ...Option) error
 
 				exp.Status.SetAppRunning(app.Name(), false)
 				_ = exp.WriteToStore(true)
-			case ActionPostStart:
+			case ActionPostLaunch:
 				exp.Status.SetAppRunning(app.Name(), true)
 				_ = exp.WriteToStore(true)
 
-				err = a.PostStart(ctx, exp)
+				err = a.PostLaunch(ctx, exp)
 
 				exp.Status.SetAppRunning(app.Name(), false)
 				_ = exp.WriteToStore(true)
+			case ActionPostStart:
+				flagPostStart(exp, app.Name(), true)
+
+				err = a.PostStart(ctx, exp)
+
+				flagPostStart(exp, app.Name(), false)
 			case ActionRunning:
 				// Skip the app when another run, such as a periodic one, has the flag
 				// in the store; the copy of the caller can be older.

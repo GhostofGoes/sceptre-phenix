@@ -76,7 +76,10 @@ info:
     a token sent with them, so an expired token does not stop a new sign-in.
     With `--jwt-signing-key proxy-jwt`, the server reads the token only from
     the header, also on `/login` and `/signup`, and a missing or malformed
-    token answers 400. With
+    token answers 400. An expired proxy JWT answers 401, there too, as an
+    expired signed token does on other routes. So does a proxy JWT used
+    before its `nbf` time, or one whose `exp` is not a number. The server
+    does not check the `iat` of a proxy JWT. With
     auth disabled, every request acts as global-admin. Behind a proxy serving
     phenix under a base path (`ui.base-path`), the proxy strips it, and the
     `Location` headers of jobs and configs carry it.
@@ -1456,12 +1459,13 @@ paths:
         The name `all` starts each stopped experiment for which the role has
         that permission, as `phenix experiment start all` does. It answers
         202 at once with a background job of kind `experiments.start`, which
-        starts the experiments one after another and reports each one as an
-        item. The job leaves out the experiments the role may not start, and
-        skips an experiment that is running when its turn comes. A cancel of
-        the job stops it before its next experiment. A role without the
-        permission on any experiment gets 403. phenix refuses to create an
-        experiment named `all` in any letter case.
+        starts the experiments at the same time and reports each one as an
+        item, in the order of the names. A start that fails does not stop the
+        others. The job leaves out the experiments the role may not start,
+        and skips an experiment that already runs when the job starts it. The
+        job cannot be canceled, because all its starts begin at once. A role
+        without the permission on any experiment gets 403. phenix refuses to
+        create an experiment named `all` in any letter case.
 
 
         The optional body holds the start options of `phenix experiment
@@ -1619,11 +1623,24 @@ paths:
         minimega cannot kill them, the experiment stays running so the stop can
         be tried again, and the 502 error carries `metadata.retry` `force`.
         Needs the `experiments/stop` `update` permission.
+
+        The name `all` stops each running experiment for which the role has
+        that permission, as `phenix experiment stop all` does. It answers
+        202 at once with a background job of kind `experiments.stop`, which
+        stops the experiments at the same time and reports each one as an
+        item, in the order of the names. A stop that fails does not stop the
+        others. The `force` and `keepInjectionSnapshots` parameters apply to
+        each stop, and an item's `result` holds the warnings of its stop, if
+        any (see `StartAllItemResult`). The job leaves out the experiments
+        the role may not stop, and skips an experiment that does not run
+        when the job stops it. The job cannot be canceled, because all its
+        stops begin at once. A role without the permission on any experiment
+        gets 403.
       operationId: postExperimentsNameStop
       parameters:
         - name: name
           in: path
-          description: name of phenix experiment to stop
+          description: name of phenix experiment to stop, or `all`
           required: true
           example: exp1
           schema:
@@ -1679,6 +1696,19 @@ paths:
                         phenix marked experiment exp1 stopped, but minimega could
                         not kill its VMs: clear the VMs of namespace exp1 in
                         minimega by hand: killing experiment VMs: no route to host
+        "202":
+          description: >-
+            for the name `all`: the job of kind `experiments.stop`, started.
+            Each experiment is an item of the job.
+          headers:
+            Location:
+              description: the job, at /api/v1/jobs/{id} under the server's base path
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
         "400":
           description: the force or keepInjectionSnapshots value is not a boolean, or stopping it failed
           content:
@@ -1730,11 +1760,25 @@ paths:
         start with the start options. The websocket messages are those of a
         stop followed by those of a start. Needs both the `experiments/stop`
         `update` and the `experiments/start` `update` permissions.
+
+        The name `all` restarts each running experiment for which the role
+        has both permissions, as `phenix experiment restart all` does. It
+        answers 202 at once with a background job of kind
+        `experiments.restart`, which restarts the experiments at the same
+        time and reports each one as an item, in the order of the names. A
+        restart that fails does not stop the others. The restart options of
+        the body apply to each restart, and an item's `result` holds the
+        warnings of its restart and the job of its scheduled runs, if any
+        (see `StartAllItemResult`). The job leaves out the experiments the
+        role may not restart, and skips an experiment that does not run when
+        the job restarts it. The job cannot be canceled, because all its
+        restarts begin at once. A role without both permissions on any
+        experiment gets 403.
       operationId: postExperimentsNameRestart
       parameters:
         - name: name
           in: path
-          description: name of the phenix experiment to restart. The name `all` is refused with 400
+          description: name of the phenix experiment to restart, or `all`
           required: true
           example: exp1
           schema:
@@ -1787,8 +1831,10 @@ paths:
                     warnings: ["VM web: disk image ubuntu.qc2 is a qcow version 1 image"]
         "202":
           description: >-
-            with `honorRunPeriodically: true`: the experiment stopped and
-            started again, and this is its job of kind `experiments.periodic`
+            for the name `all`: the job of kind `experiments.restart`,
+            started. Each experiment is an item of the job. For a name with
+            `honorRunPeriodically: true`: the experiment stopped and started
+            again, and this is its job of kind `experiments.periodic`
           headers:
             Location:
               description: the job, at /api/v1/jobs/{id} under the server's base path
@@ -1800,7 +1846,7 @@ paths:
                 $ref: "#/components/schemas/Job"
         "400":
           description: >-
-            the name is `all`, the body is not restart options (an unknown
+            the body is not restart options (an unknown
             field, a value of the wrong type, or more than one JSON value), a
             VLAN ID is not from 1 to 4094, the VLAN range is not lowest first,
             or `dryRun` is `true`. Or the disk check refused the restart, and
@@ -4928,8 +4974,9 @@ paths:
           in: query
           description: >-
             the app lifecycle stage to run: `configure`, `pre-start`,
-            `post-start`, `running` or `cleanup`, or its shorthand, `config`,
-            `pre`, `post`, `run` or `clean`, as `phenix experiment trigger`
+            `post-launch`, `post-start`, `running` or `cleanup`, or its
+            shorthand, `config`, `pre`, `launch`, `post`, `run` or `clean`, as
+            `phenix experiment trigger`
             takes. Letter case and spaces around the value do not matter.
           required: false
           schema:
@@ -8575,6 +8622,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  "/topologies/{topo}/network-segments":
+    get:
+      tags:
+        - Topologies
+      summary: Get the layer-2 network segments of a topology
+      description: >-
+        Groups the interfaces of the stored topology's nodes by effective
+        `(bridge, vlan)`, in the order each segment and interface is first
+        seen. An interface without a bridge is on the `phenix` bridge, as the
+        stored topology has no experiment `defaultBridge`; an interface
+        without a VLAN is on the segment with VLAN `""`. External and
+        hardware-in-the-loop nodes are included. Needs the `topologies` `get`
+        permission on the named topology.
+      operationId: getTopologyNetworkSegments
+      parameters:
+        - name: topo
+          in: path
+          description: topology name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkSegments"
+        "403":
+          description: the role may not get the topology
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: the topology does not exist
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: the topology could not be read or decoded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   "/topologies/{topo}/scenarios":
     get:
       tags:
@@ -10623,8 +10716,9 @@ paths:
                 $ref: "#/components/schemas/Error"
         "401":
           description: >-
-            with proxy auth, the proxy names no user, or names a user other
-            than the username
+            with proxy auth, the proxy names no user, names a user other
+            than the username, or sends a JWT that is expired, is not yet
+            valid, or has an exp that is not a number
           content:
             application/json:
               schema:
@@ -10682,7 +10776,8 @@ paths:
           description: >-
             the user does not exist or the password is wrong (without proxy
             auth both get the same answer), or, with proxy auth, the proxy
-            names no user
+            names no user, or sends a JWT that is expired, is not yet valid,
+            or has an exp that is not a number
           content:
             application/json:
               schema:
@@ -10749,7 +10844,8 @@ paths:
           description: >-
             the user does not exist or the password is wrong (without proxy
             auth both get the same answer), or, with proxy auth, the proxy
-            names no user
+            names no user, or sends a JWT that is expired, is not yet valid,
+            or has an exp that is not a number
           content:
             application/json:
               schema:
@@ -10862,6 +10958,8 @@ paths:
               config:
                 contentType: application/json, application/x-yaml
               variables:
+                contentType: application/json
+              sets:
                 contentType: application/json
       responses:
         "200":
@@ -11070,6 +11168,8 @@ paths:
                 contentType: application/json, application/x-yaml
               variables:
                 contentType: application/json
+              sets:
+                contentType: application/json
       responses:
         "200":
           description: plan carried out, or only returned when dryRun is true
@@ -11157,7 +11257,8 @@ paths:
         phenix workflow apply refuses servers without it.
         workflow-variables is true when both routes take a multipart/form-data
         body with variables. phenix workflow apply refuses servers without it
-        too.
+        too. workflow-sets is true when that body may have a sets part;
+        phenix workflow apply with --set refuses servers without it.
       operationId: getOptions
       responses:
         "200":
@@ -14102,6 +14203,8 @@ paths:
               - files.archive
               - disk.clone
               - experiments.start
+              - experiments.stop
+              - experiments.restart
               - experiments.trigger
               - experiments.periodic
         - name: active
@@ -15711,8 +15814,8 @@ components:
       description: >-
         How far a start or stop of an experiment is. The `experiment`
         `progress` websocket message has the same fields. A start has the
-        phases `pre-start-apps`, `prepare`, `launch-vms`, `start-vms` and
-        `post-start-apps`. A stop has the phases `cleanup-apps`, `stop-vms`
+        phases `pre-start-apps`, `prepare`, `launch-vms`, `start-vms`,
+        `post-launch-apps` and `post-start-apps`. A stop has the phases `cleanup-apps`, `stop-vms`
         and `cleanup`. A phase with no work does not occur.
       properties:
         operation:
@@ -15735,6 +15838,7 @@ components:
             - prepare
             - launch-vms
             - start-vms
+            - post-launch-apps
             - post-start-apps
             - cleanup-apps
             - stop-vms
@@ -17468,6 +17572,108 @@ components:
           type: array
           items:
             type: string
+    NetworkSegments:
+      title: "Network Segments"
+      description: "The layer-2 network segments of a topology, in first-seen order."
+      type: object
+      properties:
+        network_segments:
+          title: "Network Segments"
+          description: >-
+            One entry per effective (bridge, vlan) of the topology's node
+            interfaces; empty when no node has an interface.
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkSegment"
+    NetworkSegment:
+      title: "Network Segment"
+      description: "The node interfaces that share an effective bridge and VLAN."
+      type: object
+      properties:
+        bridge:
+          title: "Bridge"
+          example: phenix
+          description: "The interface bridge, or `phenix` when the interface names none."
+          type: string
+        vlan:
+          title: "VLAN"
+          example: control
+          description: "The interface VLAN alias or ID, or `\"\"` when the interface names none."
+          type: string
+        endpoints:
+          title: "Endpoints"
+          description: "The interfaces on the segment, in topology and interface order."
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkSegmentEndpoint"
+    NetworkSegmentEndpoint:
+      title: "Network Segment Endpoint"
+      description: "One node interface on a network segment."
+      type: object
+      properties:
+        hostname:
+          title: "Hostname"
+          example: vm1
+          description: "The node's `general.hostname`."
+          type: string
+        interface:
+          title: "Interface"
+          example: eth0
+          description: "The interface's `name`."
+          type: string
+        type:
+          title: "Type"
+          example: ethernet
+          description: "The interface `type`, such as `ethernet` or `serial`."
+          type: string
+        proto:
+          title: "Protocol"
+          example: static
+          description: "The interface `proto`, such as `static`, `dhcp`, `manual`, or `ospf`."
+          type: string
+        address:
+          title: "Address"
+          example: 10.0.0.2
+          description: "The interface's IPv4 `address`, or `\"\"` when it has none."
+          type: string
+        mask:
+          title: "Mask"
+          example: 24
+          description: "The interface's network `mask` as a prefix length, or `0` when it has none."
+          type: integer
+        gateway:
+          title: "Gateway"
+          example: 10.0.0.1
+          description: "The interface's default `gateway`, or `\"\"` when it has none."
+          type: string
+        mac:
+          title: "MAC"
+          example: "00:00:00:00:00:01"
+          description: "The interface's `mac` address, or `\"\"` when minimega assigns one."
+          type: string
+        mtu:
+          title: "MTU"
+          example: 1500
+          description: "The interface's `mtu`, or `0` when it names none."
+          type: integer
+        qinq:
+          title: "QinQ"
+          example: false
+          description: "Whether the interface is a QinQ (802.1ad) interface (`qinq: true`)."
+          type: boolean
+        external:
+          title: "External"
+          example: false
+          description: "Whether the node is external or hardware-in-the-loop (`external: true`)."
+          type: boolean
+        launchable:
+          title: "Launchable"
+          example: true
+          description: >-
+            Whether Phenix launches the node in minimega: false for external
+            nodes and nodes marked `general.do_not_boot`, matching
+            GET /topologies/{topo}/launchable-vm-names.
+          type: boolean
     Topologies:
       title: "Topologies"
       description: "The names of the Topology configs from GET /topologies that the role may list."
@@ -18083,7 +18289,10 @@ components:
             type: string
         proxy_token:
           title: "Proxy Token"
-          description: "Authentication token supplied by a trusted proxy."
+          description: >-
+            A stored proxy JWT of the user, base64 encoded: the one with the
+            latest exp, which may have expired. A token without exp ranks
+            lowest.
           example: proxy-token-example
           type: string
           readOnly: true
@@ -22062,7 +22271,7 @@ components:
       description: >-
         A request body for POST /workflow/configs/{branch} and
         POST /workflow/apply/{branch} with exactly one `config` part and
-        exactly one `variables` part. Any other part, a second part of the
+        exactly one `variables` part, and at most one `sets` part. Any other part, a second part of the
         same name, a `config` part of another Content-Type, or a `variables`
         part that is larger than 1 MiB, that is not a JSON object of strings,
         that sets a name twice, that has a name that is not a variable name,
@@ -22100,6 +22309,22 @@ components:
           example:
             SITE: lab
           additionalProperties:
+            type: string
+        sets:
+          title: "Sets"
+          description: >-
+            A JSON array of fields to set after the variables are filled in
+            and before the config is validated, each as
+            [Kind/name:]spec.path=value. A list item is [index] or
+            [field.path=value], such as
+            spec.nodes[general.hostname=plc1].hardware.memory=4096. The value
+            is YAML. Kind/name, if given, must name the config of the request.
+            An unknown field, a list item that does not exist and a value of
+            the wrong type get 400. The sets are in the body because a value
+            can be a secret.
+          type: array
+          example: ["spec.nodes[0].hardware.memory=4096"]
+          items:
             type: string
     Options:
       title: "Options"
@@ -22140,6 +22365,12 @@ components:
           description: >
             true when POST /workflow/configs/{branch} and POST /workflow/apply/{branch}
             take a multipart/form-data body with a config part and a variables part
+        workflow-sets:
+          title: "Workflow Sets"
+          example: true
+          type: boolean
+          description: >
+            true when that multipart/form-data body may have a sets part
     VLANList:
       title: VLAN List
       type: object
@@ -23503,6 +23734,8 @@ components:
             - files.archive
             - disk.clone
             - experiments.start
+            - experiments.stop
+            - experiments.restart
             - experiments.trigger
             - experiments.periodic
         owner:
@@ -23880,6 +24113,13 @@ components:
           items:
             type: string
           example: [10.0.0.1]
+        macs:
+          title: MACs
+          type: array
+          description: the VM's MAC address on each interface
+          items:
+            type: string
+          example: ['00:16:3e:00:00:01']
         cpus:
           title: CPUs
           type: integer
@@ -24379,9 +24619,10 @@ components:
       title: Start All Item Result
       type: object
       description: >-
-        The result of an item of an `experiments.start` job: what the start
-        of that experiment reported. An item has no result when the start
-        has none of these to report.
+        The result of an item of an `experiments.start`, `experiments.stop`
+        or `experiments.restart` job: what the start, stop or restart of
+        that experiment reported. An item has no result when there is none
+        of these to report.
       properties:
         dryRun:
           title: Dry Run
@@ -24392,8 +24633,9 @@ components:
           title: Warnings
           type: array
           description: >-
-            with `dryRun` or `treatMinimegaErrorsAsWarnings`, the warnings of
-            the start. Absent when there are none
+            for a start, with `dryRun` or `treatMinimegaErrorsAsWarnings`,
+            the warnings of the start. For a stop or a restart, its warnings.
+            Absent when there are none
           items:
             type: string
           example: ["reading minimega script: VLAN 101 is in use"]
@@ -24406,7 +24648,7 @@ components:
           title: Periodic Job
           type: string
           example: j0f3a9c2e81b4d7a6
-          description: the ID of the `experiments.periodic` job that the start began
+          description: the ID of the `experiments.periodic` job that the start or restart began
     CaptureSubnetRequest:
       title: Capture Subnet Request
       type: object

@@ -125,7 +125,11 @@ func startupViaCCEnabled(node ifaces.NodeSpec) bool {
 		default:
 			return true
 		}
-	case int, int64, float64:
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	case float64:
 		return v != 0
 	default:
 		return true
@@ -313,6 +317,26 @@ func removeStartupC2Commands(exp *types.Experiment, node ifaces.NodeSpec) {
 	}
 
 	setter.SetCommands(filtered)
+}
+
+// StartupC2ScriptFiles returns the startup scripts that the startup app may
+// stage for the C2 delivery to exp's VMs, relative to minimega's files
+// directory, so the delete of exp can remove them.
+func StartupC2ScriptFiles(exp *types.Experiment) []string {
+	var files []string
+
+	for _, node := range exp.Spec.Topology().Nodes() {
+		if node.External() {
+			continue
+		}
+
+		for _, name := range startupC2ScriptNames(node.General().Hostname()) {
+			_, _, relPath := startupC2Commands(exp, name, startupC2Linux)
+			files = append(files, relPath)
+		}
+	}
+
+	return files
 }
 
 // startupC2ScriptNames returns the generated startup script names for a node.
@@ -657,6 +681,10 @@ func (s Startup) PreStart(ctx context.Context, exp *types.Experiment) error {
 		}
 	}
 
+	return nil
+}
+
+func (*Startup) PostLaunch(context.Context, *types.Experiment) error {
 	return nil
 }
 

@@ -373,6 +373,10 @@ func TestStartupViaCCAnnotationValues(t *testing.T) {
 		{name: "string zero", val: "0", want: false},
 		{name: "int zero", val: 0, want: false},
 		{name: "int one", val: 1, want: true},
+		{name: "int64 zero", val: int64(0), want: false},
+		{name: "int64 one", val: int64(1), want: true},
+		{name: "float zero", val: float64(0), want: false},
+		{name: "float one", val: float64(1), want: true},
 	}
 
 	for _, tt := range tests {
@@ -729,7 +733,7 @@ func TestStartupPreStartLinuxDomainScript(t *testing.T) {
 		{name: "no domain_controller", md: map[string]any{}},
 		{name: "null domain_controller", md: map[string]any{"domain_controller": nil}},
 		{name: "empty domain_controller", md: map[string]any{"domain_controller": map[string]any{}}},
-		{name: "complete", md: dc(""), want: `echo "pw" | realm join --user=admin example.test`},
+		{name: "complete", md: dc(""), want: `printf '%s\n' 'pw' | realm join --user='admin' 'example.test'`},
 		{name: "no domain", md: dc("domain"), wantErr: true, sentinel: ErrDomainControllerIncomplete},
 		{name: "no username", md: dc("username"), wantErr: true, sentinel: ErrDomainControllerIncomplete},
 		{name: "no password", md: dc("password"), wantErr: true, sentinel: ErrDomainControllerIncomplete},
