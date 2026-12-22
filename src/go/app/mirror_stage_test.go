@@ -406,6 +406,112 @@ func TestMirrorConfigureExperimentsCreatedBeforeStart(t *testing.T) { //nolint:p
 	}
 }
 
+// The configure and post-start stages refuse a mirror network that does not have an address for each cluster host
+// and each target. The stages gave two of them the same address, or an address outside the network.
+func TestMirrorRefusesSmallMirrorNetwork(t *testing.T) { //nolint:paralleltest // uses the fake minimega and the store
+	target := func(hostname string) map[string]any { return mirrorTestTarget(hostname, mirrorTestHostMetadata()) }
+
+	tests := []struct {
+		name      string
+		net       string
+		targets   []map[string]any
+		schedules map[string]string // the VMs on each cluster host at the post-start stage
+		stage     Action            // the stage that refuses the network, "" for none
+		want      []string          // the addresses of the targets after the configure stage
+	}{
+		{
+			name: "four addresses for one cluster host and one target", net: "10.0.0.0/30",
+			targets: []map[string]any{target("monitor")}, schedules: map[string]string{"vm1": "compute1"},
+			want: []string{"10.0.0.2"},
+		},
+		{
+			name: "four addresses for one cluster host and two targets", net: "10.0.0.0/30",
+			targets: []map[string]any{target("monitor"), target("monitor2")}, stage: ActionConfigure,
+		},
+		{
+			name: "four addresses for two cluster hosts and one target", net: "10.0.0.0/30",
+			targets: []map[string]any{target("monitor")}, schedules: map[string]string{"vm1": "compute1", "monitor": "compute2"},
+			stage: ActionPostStart, want: []string{"10.0.0.2"},
+		},
+		{
+			name: "two addresses for one cluster host and one target", net: "10.0.0.4/31",
+			targets: []map[string]any{target("monitor")}, schedules: map[string]string{"vm1": "compute1"},
+			want: []string{"10.0.0.4"},
+		},
+		{
+			name: "two addresses for one cluster host and two targets", net: "10.0.0.4/31",
+			targets: []map[string]any{target("monitor"), target("monitor2")}, stage: ActionConfigure,
+		},
+		{
+			name: "two addresses for two cluster hosts and one target", net: "10.0.0.4/31",
+			targets: []map[string]any{target("monitor")}, schedules: map[string]string{"vm1": "compute1", "monitor": "compute2"},
+			stage: ActionPostStart, want: []string{"10.0.0.4"},
+		},
+		{name: "one address", net: "10.0.0.5/32", targets: []map[string]any{target("monitor")}, stage: ActionConfigure},
+		{
+			name: "an IPv6 network", net: "fd00:1::/64",
+			targets: []map[string]any{target("monitor")}, schedules: map[string]string{"vm1": "compute1"},
+			want: []string{"fd00:1::ffff:ffff:ffff:fffe"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			storetest.Use(t)
+
+			sent := useMirrorMM(t, mirrorFake{})
+			md := mirrorTestMetadata()
+			md["mirrorNet"] = tc.net
+
+			exp := mirrorTestExperiment(t, md, tc.targets...)
+			exp.Status.SetSchedule(tc.schedules)
+
+			m := newMirror(t, false)
+
+			err := m.Configure(context.Background(), exp)
+			if tc.stage == ActionConfigure {
+				if !errors.Is(err, ErrMirrorNetTooSmall) {
+					t.Errorf("Configure() with mirror network %s error = %v, want %v", tc.net, err, ErrMirrorNetTooSmall)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Configure() with mirror network %s error = %v", tc.net, err)
+			}
+
+			var got []string
+			for _, target := range tc.targets {
+				for _, iface := range mirrorTestInterfaces(t, exp, target["hostname"].(string)) {
+					got = append(got, iface.Address)
+				}
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("addresses of the targets after Configure() mismatch (-want +got):\n%s", diff)
+			}
+
+			err = m.PostStart(context.Background(), exp)
+			if tc.stage != ActionPostStart {
+				if err != nil {
+					t.Errorf("PostStart() with mirror network %s error = %v, want nil", tc.net, err)
+				}
+
+				return
+			}
+
+			if !errors.Is(err, ErrMirrorNetTooSmall) {
+				t.Errorf("PostStart() with mirror network %s error = %v, want %v", tc.net, err, ErrMirrorNetTooSmall)
+			}
+
+			if got := sent(); len(got) != 0 {
+				t.Errorf("PostStart() with a mirror network that is too small sent %q, want no command", got)
+			}
+		})
+	}
+}
+
 // The configure stage returns the error of a store that cannot list the experiments: the network that it picks
 // can be in use.
 func TestMirrorConfigureReturnsStoreError(t *testing.T) { //nolint:paralleltest // replaces the phenix store

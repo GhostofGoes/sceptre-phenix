@@ -54,9 +54,15 @@ the action and shows the error.
 
 | Stage | What fails | Examples |
 | --- | --- | --- |
-| `configure` | `phenix experiment create`, and each later configuration of the apps | Metadata that is not valid, a host that is not in the topology, a host without `interface`, or no free mirror network |
+| `configure` | `phenix experiment create`, and each later configuration of the apps | Metadata that is not valid, a host that is not in the topology, a host without `interface`, no free mirror network, or a mirror network with fewer usable addresses than hosts |
 | `pre-start` | `phenix experiment start`, before the VMs launch | A host with `setupOVS` that is not in the topology, or a setup script that phēnix cannot write |
-| `post-start` | `phenix experiment start`. phēnix removes the taps and mirrors that the stage made, then stops the experiment | A tap, tunnel, or mirror that a cluster host cannot create, VMs that minimega cannot list, or a start that the user cancels |
+| `post-start` | `phenix experiment start`. phēnix removes the taps and mirrors that the stage made, then stops the experiment | A tap, tunnel, or mirror that a cluster host cannot create, a mirror network with fewer usable addresses than hosts, VMs that minimega cannot list, or a start that the user cancels |
+
+The mirror network (`mirrorNet`, default `10.248.171.0/24`) must have one
+usable address for each cluster host and one for each host of the app. The
+first and the last address of the network are not usable. A network of two
+addresses is the exception: it has an address for one cluster host and for
+one host of the app.
 
 The `cleanup` stage does not fail when a cluster host cannot remove a mirror
 or a tap. It writes the error to the log and continues. For another error of

@@ -34,6 +34,10 @@ const (
 	erspanVersion2      = 2
 )
 
+// ErrMirrorNetTooSmall is wrapped by the error of the mirror app for a mirror network that does not have an address
+// for each cluster host and each mirror host.
+var ErrMirrorNetTooSmall = errors.New("mirror network is too small")
+
 func init() { //nolint:gochecknoinits // app registration
 	err := RegisterUserApp(mirrorAppName, func() App { return new(Mirror) })
 	if err != nil {
@@ -79,6 +83,12 @@ func (m *Mirror) Configure(ctx context.Context, exp *types.Experiment) error {
 	nw, err := mirrorNet(mirrorLogger(ctx, exp, ActionConfigure), &amd, exp.Metadata.Name)
 	if err != nil {
 		return fmt.Errorf("determining mirror network: %w", err)
+	}
+
+	// The cluster hosts are not known yet. Each experiment has one or more.
+	err = checkMirrorNetSize(nw, 1, len(app.Hosts()))
+	if err != nil {
+		return err
 	}
 
 	// For configurations where multiple hosts are configured to receive mirrored
@@ -247,6 +257,11 @@ func (m *Mirror) PostStart(ctx context.Context, exp *types.Experiment) error {
 	}
 
 	cluster := mirrorCluster(exp)
+
+	err = checkMirrorNetSize(nw, len(cluster), len(app.Hosts()))
+	if err != nil {
+		return err
+	}
 
 	status := MirrorAppStatus{
 		TapName: mirrorTapName(amd),
@@ -906,6 +921,41 @@ func mirrorNet(log *slog.Logger, md *MirrorAppMetadataV1, name string) (netaddr.
 	}
 
 	return subnet, nil
+}
+
+// checkMirrorNetSize returns an error that wraps ErrMirrorNetTooSmall when the mirror network nw does not have an
+// address for each of hosts cluster hosts and targets mirror hosts. The cluster hosts get the addresses after the
+// first one, and the mirror hosts the addresses before the last one, so the first and the last are not used. A
+// network of two addresses is the exception: it has an address for one cluster host and one mirror host.
+func checkMirrorNetSize(nw netaddr.IPPrefix, hosts, targets int) error {
+	const (
+		enough = 31 // host bits that give more addresses than an experiment can use
+		pair   = 2  // the addresses of a point-to-point network
+	)
+
+	hostBits := int(nw.IP().BitLen()) - int(nw.Bits())
+	if hostBits >= enough {
+		return nil
+	}
+
+	var (
+		size   = 1 << hostBits
+		usable = max(size-2, 0) //nolint:mnd // without the first and the last address
+		fits   = hosts+targets <= usable
+	)
+
+	if size == pair {
+		usable, fits = pair, hosts <= 1 && targets <= 1
+	}
+
+	if fits {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s has %d usable addresses, and %d cluster hosts and %d mirror hosts each need one",
+		ErrMirrorNetTooSmall, nw, usable, hosts, targets,
+	)
 }
 
 // mirrorUsedSubnets returns the mirror subnets of every experiment except the one
