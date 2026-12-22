@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/activeshadow/structs"
@@ -19,6 +20,7 @@ import (
 	"phenix/store/storetest"
 	"phenix/types"
 	"phenix/util/mm/mmtest"
+	"phenix/util/plog/plogtest"
 )
 
 const (
@@ -145,6 +147,8 @@ func mirrorStage(m *Mirror, stage Action, exp *types.Experiment) error {
 type mirrorFake struct {
 	// fail has text of the commands that fail: a command that contains one of them gets an error.
 	fail []string
+	// failWhen, when set, also tells if a command fails.
+	failWhen func(command string) bool
 	// seen, when set, gets each command before its answer.
 	seen func(command string)
 	// partial makes a second host fail `vm info`, so the list of VMs has only the VMs of compute1.
@@ -173,7 +177,8 @@ func useMirrorMM(t *testing.T, fake mirrorFake) func() []string {
 			fake.seen(cmd.Base)
 		}
 
-		if slices.ContainsFunc(fake.fail, func(text string) bool { return strings.Contains(cmd.Base, text) }) {
+		if slices.ContainsFunc(fake.fail, func(text string) bool { return strings.Contains(cmd.Base, text) }) ||
+			fake.failWhen != nil && fake.failWhen(cmd.Base) {
 			return []*minicli.Response{mmtest.Error(mirrorTestHost, "command failed")}
 		}
 
@@ -938,6 +943,124 @@ func TestMirrorPostStartUsesConfiguredSubnet(t *testing.T) { //nolint:parallelte
 	}
 }
 
+// A second run of the post-start stage, as at a manual run of the stage for a running experiment, removes the
+// mirror, the port and the tap of the first run before it makes its own. The first tap stayed on the hosts, or a
+// second run that failed removed it. A second run that fails leaves no status of the first run. The stage logs a
+// tap or a port that a host cannot delete and continues. It also finds a first run that only the store has.
+func TestMirrorPostStartReplacesAnEarlierRun(t *testing.T) { //nolint:paralleltest // uses the fake minimega and the store
+	tests := []struct {
+		name     string
+		tapName  string // the configured tap name, "" for a random name
+		failPort bool   // the second run cannot make its port
+		failTap  bool   // a cluster host cannot delete the tap of the first run
+		failDel  bool   // a cluster host cannot delete the port of the first run
+		stored   bool   // only the store has the status of the first run, as after a manual run of the stage
+	}{
+		{name: "a configured tap name", tapName: "capture-mirror"},
+		{name: "a random tap name"},
+		{name: "a second run that fails", tapName: "capture-mirror", failPort: true},
+		{name: "a first tap that a host cannot delete", failTap: true},
+		{name: "a first port that a host cannot delete", failDel: true},
+		{name: "a first run that only the store has", stored: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			storetest.Use(t)
+
+			var second atomic.Bool
+
+			logs := plogtest.Capture(t)
+			sent := useMirrorMM(t, mirrorFake{failWhen: func(command string) bool {
+				if !second.Load() {
+					return false
+				}
+
+				return tc.failPort && strings.Contains(command, "type=gre") ||
+					tc.failTap && strings.Contains(command, "tap delete") ||
+					tc.failDel && strings.Contains(command, "ovs-vsctl del-port")
+			}})
+
+			md := map[string]any{"version": "v1"}
+			if tc.tapName != "" {
+				md["tapName"] = tc.tapName
+			}
+
+			exp := mirrorTestExperiment(t, md, mirrorTestTarget("monitor", mirrorTestHostMetadata()))
+			m := newMirror(t, false)
+
+			if err := m.Configure(context.Background(), exp); err != nil {
+				t.Fatalf("Configure() error = %v", err)
+			}
+
+			if err := m.PostStart(context.Background(), exp); err != nil {
+				t.Fatalf("first PostStart() error = %v", err)
+			}
+
+			var (
+				first = mirrorTestStatus(t, exp).TapName
+				name  = mirrorName(mirrorTestExp, "monitor")
+				count = len(sent())
+			)
+
+			if tc.stored {
+				storeMirrorExperiment(t, exp, mirrorTestExp)
+
+				// the copy of the experiment that the start holds has no status of the manual run
+				exp.Status.SetAppStatus(mirrorAppName, nil)
+			}
+
+			second.Store(true)
+
+			err := m.PostStart(context.Background(), exp)
+
+			got := sent()[count:]
+			if len(got) > 3 {
+				got = got[:3]
+			}
+
+			want := []string{
+				"compute1 shell ovs-vsctl -- --id=@m get mirror " + name + " -- remove bridge phenix mirrors @m",
+				"compute1 shell ovs-vsctl del-port phenix " + name,
+				`compute1 namespace "mirror-exp" tap delete ` + first,
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("first commands of the second PostStart() mismatch (-want +got):\n%s", diff)
+			}
+
+			if tc.failPort {
+				if err == nil {
+					t.Error("second PostStart() error = nil, want the error of the port")
+				}
+
+				if status, ok := exp.Status.AppStatus()[mirrorAppName]; ok {
+					t.Errorf("status after a second PostStart() that failed = %v, want none", status)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("second PostStart() error = %v", err)
+			}
+
+			if now := mirrorTestStatus(t, exp).TapName; tc.tapName == "" && now == first {
+				t.Errorf("tap name after the second PostStart() = %q, want a new random name", now)
+			}
+
+			warned := len(logs.Records(t, plogtest.Message("deleting tap of an earlier run"))) > 0
+			if warned != tc.failTap {
+				t.Errorf("second PostStart() logged a tap that it cannot delete = %t, want %t", warned, tc.failTap)
+			}
+
+			warned = len(logs.Records(t, plogtest.Message("removing mirror of an earlier run"))) > 0
+			if warned != tc.failDel {
+				t.Errorf("second PostStart() logged a mirror that it cannot remove = %t, want %t", warned, tc.failDel)
+			}
+		})
+	}
+}
+
 // The post-start stage picks the first free mirror network when the configure stage gave the target no address.
 func TestMirrorPostStartPicksNetworkWithoutConfiguredSubnet(t *testing.T) { //nolint:paralleltest // uses the fake minimega and the store
 	storetest.Use(t)
@@ -1167,8 +1290,8 @@ func TestMirrorPostStartRefusesTargetAddress(t *testing.T) { //nolint:parallelte
 	}
 }
 
-// In a dry run, the post-start stage records its status and sends no command. The pre-start stage after it and the
-// cleanup stage send none.
+// In a dry run, the post-start stage records its status and sends no command. A second post-start stage, the
+// pre-start stage after it, and the cleanup stage send none.
 func TestMirrorDryRunSendsNoCommand(t *testing.T) { //nolint:paralleltest // uses the fake minimega and the store
 	storetest.Use(t)
 
@@ -1176,7 +1299,9 @@ func TestMirrorDryRunSendsNoCommand(t *testing.T) { //nolint:paralleltest // use
 	exp := mirrorTestDefault(t)
 	m := newMirror(t, true)
 
-	for _, stage := range []Action{ActionConfigure, ActionPreStart, ActionPostStart, ActionPreStart, ActionCleanup} {
+	for _, stage := range []Action{
+		ActionConfigure, ActionPreStart, ActionPostStart, ActionPostStart, ActionPreStart, ActionCleanup,
+	} {
 		if err := mirrorStage(m, stage, exp); err != nil {
 			t.Fatalf("%s stage in a dry run error = %v", stage, err)
 		}
