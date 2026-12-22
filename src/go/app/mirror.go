@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/go-multierror"
 	"inet.af/netaddr"
 
+	"phenix/store"
 	"phenix/tmpl"
 	"phenix/types"
 	ifaces "phenix/types/interfaces"
@@ -263,6 +264,11 @@ func (m *Mirror) PostStart(ctx context.Context, exp *types.Experiment) error {
 		return err
 	}
 
+	// A second run of the stage, such as a manual run for a running experiment, replaces what the first run made.
+	if !dryrun {
+		removeEarlierMirrorRun(ctx, log, exp, cluster)
+	}
+
 	status := MirrorAppStatus{
 		TapName: mirrorTapName(amd),
 		Subnet:  nw.Masked().String(),
@@ -307,6 +313,63 @@ func (m *Mirror) PostStart(ctx context.Context, exp *types.Experiment) error {
 
 func (*Mirror) Running(context.Context, *types.Experiment) error {
 	return nil
+}
+
+// removeEarlierMirrorRun asks each cluster host to remove the mirrors and the tap of an earlier run of the
+// post-start stage for exp, and clears the status of that run. The status is in exp, or only in the store when
+// another copy of the experiment ran the stage: a manual run while the start waits for delayed VMs. It logs a
+// removal that fails and continues, as the cleanup stage does.
+func removeEarlierMirrorRun(ctx context.Context, log *slog.Logger, exp *types.Experiment, cluster map[string][]string) {
+	var earlier MirrorAppStatus
+
+	if exp.Status.ParseAppStatus(mirrorAppName, &earlier) != nil {
+		var ok bool
+
+		earlier, ok = storedMirrorStatus(exp.Metadata.Name)
+		if !ok {
+			return
+		}
+	}
+
+	for _, cfg := range earlier.Mirrors {
+		err := deleteMirror(log, cfg.MirrorName, cfg.MirrorBridge, cluster)
+		if err != nil {
+			log.WarnContext(ctx, "removing mirror of an earlier run", "mirror", cfg.MirrorName, "err", err)
+		}
+	}
+
+	err := deleteMirrorTap(log, earlier.TapName, exp.Metadata.Name, cluster)
+	if err != nil {
+		log.WarnContext(ctx, "deleting tap of an earlier run", "tap", earlier.TapName, "err", err)
+	}
+
+	exp.Status.SetAppStatus(mirrorAppName, nil)
+}
+
+// storedMirrorStatus returns the status of the mirror app that the store has for the experiment name.
+func storedMirrorStatus(name string) (MirrorAppStatus, bool) {
+	var status, none MirrorAppStatus
+
+	c, err := store.NewConfig("experiment/" + name)
+	if err != nil {
+		return none, false
+	}
+
+	err = store.Get(c)
+	if err != nil {
+		return none, false
+	}
+
+	stored, err := types.DecodeExperimentFromConfig(*c)
+	if err != nil || stored.Status == nil {
+		return none, false
+	}
+
+	if stored.Status.ParseAppStatus(mirrorAppName, &status) != nil {
+		return none, false
+	}
+
+	return status, true
 }
 
 func mirrorTapName(md MirrorAppMetadataV1) string {
