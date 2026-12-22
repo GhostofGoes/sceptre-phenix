@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"phenix/app"
 	"phenix/store"
 	"phenix/util/mm"
 	"phenix/web"
@@ -73,7 +74,8 @@ func toolCheck(lookPath func(string) (string, error), name string, missing docto
 
 // appsCheck lists the user apps, SCORCH components and user schedulers in bin and on PATH, by the name a config
 // gives them, each the first executable of its name. It names the programs that phenix runs from bin, and the
-// program of the same name on PATH that each one hides, when that is another file.
+// program of the same name on PATH that each one hides, when that is another file. It also names the user app
+// programs that phenix runs in place of a built-in app of the same name.
 func (e doctorEnv) appsCheck(bin string) doctorCheck {
 	path, _ := e.lookup("PATH")
 
@@ -163,7 +165,28 @@ func (e doctorEnv) appsCheck(bin string) doctorCheck {
 		detail += ". From " + bin + ": " + list(fromBin)
 	}
 
+	if replace := programsOfBuiltInApps(found[userAppPrefix]); len(replace) > 0 {
+		detail += ". Run in place of a built-in app: " + list(replace)
+	}
+
 	return passCheck(detail)
+}
+
+// programsOfBuiltInApps returns the user app program of each of names that is also the name of a built-in app.
+// phenix runs such a program in place of the built-in app.
+func programsOfBuiltInApps(names []string) []string {
+	var (
+		builtin  = app.BuiltinApps()
+		programs []string
+	)
+
+	for _, name := range names {
+		if slices.Contains(builtin, name) {
+			programs = append(programs, userAppPrefix+name)
+		}
+	}
+
+	return programs
 }
 
 // sameFile tells if the paths a and b name the same file, such as when bin is also on PATH.

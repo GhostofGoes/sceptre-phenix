@@ -3,7 +3,7 @@
 phēnix defines, deploys, and manages cyber experiments on minimega. The core,
 CLI, REST API, and server are Go (`src/go/`). The web UI is Vue 3 (`src/js/`).
 The official apps are the Python package `phenix-apps` (`src/python/`) and the
-Go `mirror` app (`src/go/cmd/phenix-app-mirror/`). `examples/` has a Go app.
+built-in Go apps (`src/go/app/`). `examples/` has a Go app.
 
 ## Read first
 
@@ -67,7 +67,7 @@ request:
 | REST route | Domain API, route registration, RBAC, OpenAPI, UI client, and tests |
 | RBAC role or policy | Policy generation, migrations, each place that authorizes, and migration tests |
 | Log or error message text | Text that quotes it: search `docs/content/` and `skills/` for the old message |
-| App contract, or the experiment JSON or environment variables that apps get (`src/go/app/user.go`) | `AppBase` (`src/python/phenix_apps/apps/__init__.py`), `src/python/phenix_apps/common/settings.py`, the mirror app, `examples/`, and `docs/content/apps.md` |
+| App contract, or the experiment JSON or environment variables that apps get (`src/go/app/user.go`) | `AppBase` (`src/python/phenix_apps/apps/__init__.py`), `src/python/phenix_apps/common/settings.py`, `examples/`, and `docs/content/apps.md` |
 | New setting, external program, file, directory, service, port, or feature flag | A `phenix doctor` check (see [`src/go/AGENTS.md`](src/go/AGENTS.md)) |
 | New user-facing feature | A page in `docs/content/` and a minimal example in `README.md`. A feature of a built-in app (`src/go/app/`) needs no `README.md` example |
 | File or directory added, removed, or with a new owner | `CODEOWNERS` |

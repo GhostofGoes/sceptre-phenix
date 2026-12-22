@@ -150,14 +150,17 @@ The tests also enforce these:
   check that cannot get its data gives `skip` with the reason. A check waits
   on minimega, the server, or the store lock only up to `--timeout`.
 
-## The mirror app
+## Built-in apps
 
-`cmd/phenix-app-mirror/` is the `mirror` user app, a separate binary that
-`make phenix-app-mirror` writes to `bin/phenix-app-mirror`. Read its
-[`README.md`](cmd/phenix-app-mirror/README.md) before you change its behavior
-or its metadata. When a stage fails, the app must exit with a status other than
-0, or the core takes it as a success: return errors from the stage functions,
-and do not only log them.
+- A stage returns its error, so that the core can fail the action of the
+  experiment. Do not log an error and return `nil`. The mirror app does that in
+  a few places on purpose: do not add more.
+- A panic in a built-in app can stop phēnix. Do not use a `Must` function on
+  data from a config, the store, or minimega.
+- A `phenix-app-<name>` program in `<base-dir.apps>/bin` or on `PATH` runs in
+  place of the built-in app with that name.
+- Read [`docs/content/apps/mirror/README.md`](../../docs/content/apps/mirror/README.md)
+  before you change the behavior or the metadata of the mirror app.
 
 ## Dead code
 

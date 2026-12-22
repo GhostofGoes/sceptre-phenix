@@ -1,0 +1,122 @@
+package app
+
+import (
+	"testing"
+)
+
+func TestValidateMirrorOVSToken(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"phenix", "br-0", "eth1.100", "mirror", "a_b", "abcdefghijklmno"} {
+		t.Run("valid "+value, func(t *testing.T) {
+			t.Parallel()
+
+			if err := validateMirrorOVSToken("field", value); err != nil {
+				t.Errorf("validateMirrorOVSToken(%q) = %v, want nil", value, err)
+			}
+		})
+	}
+
+	for _, value := range []string{"", "--", "two words", "tab\there", "new\nline", "br0;reboot", "abcdefghijklmnop", "$(id)"} {
+		t.Run("invalid "+value, func(t *testing.T) {
+			t.Parallel()
+
+			if err := validateMirrorOVSToken("field", value); err == nil {
+				t.Errorf("validateMirrorOVSToken(%q) = nil, want an error", value)
+			}
+		})
+	}
+}
+
+func TestExtractMirrorMetadataRejectsUnsafeTokens(t *testing.T) {
+	t.Parallel()
+
+	_, err := extractMirrorMetadata(map[string]any{"version": "v1", "mirrorBridge": "phenix -- del-br phenix"}, "phenix")
+	if err == nil {
+		t.Error("extractMirrorMetadata(mirrorBridge with `--`) = nil error, want an error")
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"version": "v1", "mirrorVLAN": "mirror;id"}, "phenix")
+	if err == nil {
+		t.Error("extractMirrorMetadata(mirrorVLAN with `;`) = nil error, want an error")
+	}
+
+	amd, err := extractMirrorMetadata(map[string]any{"version": "v1", "mirrorBridge": "phenix", "mirrorVLAN": "mirror"}, "")
+	if err != nil {
+		t.Fatalf("extractMirrorMetadata(mirrorBridge phenix) = %v, want nil", err)
+	}
+
+	if amd.MirrorBridge != "phenix" {
+		t.Errorf("extractMirrorMetadata(mirrorBridge phenix).MirrorBridge = %q, want %q", amd.MirrorBridge, "phenix")
+	}
+
+	// VLAN aliases are phenix names, not OVS interface names: no 15-character cap.
+	amd, err = extractMirrorMetadata(map[string]any{"version": "v1", "mirrorVLAN": "mirror_capture_net"}, "phenix")
+	if err != nil {
+		t.Fatalf("extractMirrorMetadata(long mirrorVLAN) = %v, want nil", err)
+	}
+
+	if amd.MirrorVLAN != "mirror_capture_net" {
+		t.Errorf("extractMirrorMetadata(long mirrorVLAN).MirrorVLAN = %q, want %q", amd.MirrorVLAN, "mirror_capture_net")
+	}
+
+	// Defaults are applied before validation, so a bad default bridge is caught.
+	amd, err = extractMirrorMetadata(map[string]any{"version": "v1"}, "phenix")
+	if err != nil {
+		t.Fatalf("extractMirrorMetadata(defaults) = %v, want nil", err)
+	}
+
+	if amd.MirrorBridge != "phenix" {
+		t.Errorf("extractMirrorMetadata(defaults).MirrorBridge = %q, want %q", amd.MirrorBridge, "phenix")
+	}
+
+	if amd.MirrorVLAN != "mirror" {
+		t.Errorf("extractMirrorMetadata(defaults).MirrorVLAN = %q, want %q", amd.MirrorVLAN, "mirror")
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"version": "v1"}, "br0 -- del-br br0")
+	if err == nil {
+		t.Error("extractMirrorMetadata(unsafe default bridge) = nil error, want an error")
+	}
+
+	_, err = extractMirrorHostMetadata(map[string]any{"hilInterfaces": []any{"eth1", "eth2 eth3"}})
+	if err == nil {
+		t.Error("extractMirrorHostMetadata(hilInterfaces with a space) = nil error, want an error")
+	}
+}
+
+func TestExtractMirrorMetadataValidatesTapName(t *testing.T) {
+	t.Parallel()
+
+	amd, err := extractMirrorMetadata(map[string]any{"version": "v1", "tapName": "guarded-mirror"}, "phenix")
+	if err != nil {
+		t.Fatalf("extractMirrorMetadata(tapName guarded-mirror) = %v, want nil", err)
+	}
+
+	if amd.TapName != "guarded-mirror" {
+		t.Errorf("extractMirrorMetadata(tapName guarded-mirror).TapName = %q, want %q", amd.TapName, "guarded-mirror")
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"version": "v1", "tapName": "bad name"}, "phenix")
+	if err == nil {
+		t.Error("extractMirrorMetadata(tapName with a space) = nil error, want an error")
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"version": "v1", "tapName": ""}, "phenix")
+	if err == nil {
+		t.Error("extractMirrorMetadata(empty tapName) = nil error, want an error")
+	}
+}
+
+func TestMirrorUpgradeLeavesTapNameUnset(t *testing.T) {
+	t.Parallel()
+
+	amd, err := extractMirrorMetadata(map[string]any{"version": "v0", "directGRE": map[string]any{}}, "phenix")
+	if err != nil {
+		t.Fatalf("extractMirrorMetadata(v0) = %v, want nil", err)
+	}
+
+	if amd.TapName != "" {
+		t.Errorf("extractMirrorMetadata(v0).TapName = %q, want empty", amd.TapName)
+	}
+}

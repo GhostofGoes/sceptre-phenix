@@ -5,8 +5,8 @@ under `src/python/`.
 
 `src/python/` is the Python package `phenix-apps` (import name `phenix_apps`).
 It holds most official apps, the `single-node` scheduler, shared helpers, Scale
-plugins, SCORCH components, and an auto-loaded pytest plugin. The Go `mirror`
-app is in [`src/go/cmd/phenix-app-mirror/`](../go/cmd/phenix-app-mirror/), and
+plugins, SCORCH components, and an auto-loaded pytest plugin. The `mirror`
+app is built into phēnix ([`src/go/app/`](../go/app/)), and
 [`src/go/AGENTS.md`](../go/AGENTS.md) covers it.
 
 The core runs apps from `src/go/app/`. The user docs for apps and SCORCH are
@@ -279,9 +279,8 @@ runs an app (`src/go/app/user.go`). Most environment variables are read in
 
 Read elsewhere: `PHENIX_DRYRUN` (literal `true`) in
 `phenix_apps/apps/__init__.py` and `phenix_apps/apps/scorch/app.py`;
-`PHENIX_FILES_DIR` in `phenix_apps/apps/scorch/app.py`. The mirror app reads
-`PHENIX_DRYRUN`, `PHENIX_LOG_FILE`, `PHENIX_LOG_LEVEL`, and
-`PHENIX_STORE_ENDPOINT` in its Go code.
+`PHENIX_FILES_DIR` in `phenix_apps/apps/scorch/app.py`. No app in this
+repository reads `PHENIX_STORE_ENDPOINT`.
 
 Security requirements:
 

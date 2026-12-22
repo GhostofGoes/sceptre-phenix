@@ -8,16 +8,17 @@ repository. The old repository is archived. This page lists what moved, what
 breaks, and what you must change.
 
 If you only pull the published `phenix` image, you do not have to change
-anything. The image has the same apps at the same paths.
+anything. The image has the same apps. The Python apps are at the same paths,
+and the `mirror` app is built into the `phenix` program.
 
 ## What Moved
 
 | Old location (`sceptre-phenix-apps`) | New location (`sceptre-phenix`) |
 |---|---|
 | `src/python/` (the `phenix-apps` Python package) | [`src/python/`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python), the same path |
-| `src/go/cmd/phenix-app-mirror/` | [`src/go/cmd/phenix-app-mirror/`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/cmd/phenix-app-mirror), the same path, in the `phenix` Go module |
-| `src/go/util/`, `src/go/version/` | Removed. The helpers that the mirror app uses are in its package. |
-| `src/go/build.sh`, `src/go/docker-build.sh` | Removed. Use `make -C src/go phenix-app-mirror`. |
+| `src/go/cmd/phenix-app-mirror/` | [`src/go/app/`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/app) (`mirror*.go`). The `mirror` app is a [core app](apps.md#additional-core-apps), and the `phenix-app-mirror` program is gone. |
+| `src/go/util/`, `src/go/version/` | Removed. The mirror app uses the packages of phēnix. |
+| `src/go/build.sh`, `src/go/docker-build.sh` | Removed. The `phenix` program contains the mirror app. |
 | `debian/`, `src/go/debian/` | Removed. The phēnix image and `.deb` package include the apps. |
 | `python-3.8.9-amd64.exe` and `opc_pip_packages.zip` of the `opcexport` component | Removed from the repository. The image build downloads them. |
 | `README.md` of each app and component | The same path, next to the code |
@@ -33,13 +34,15 @@ anything. The image has the same apps at the same paths.
   `phenix_apps`.
 * The programs have the same names: `phenix-app-<name>`,
   `phenix-scorch-component-<type>`, `phenix-scheduler-single-node` and
-  `phenix-scorch-validate`.
+  `phenix-scorch-validate`. The one exception is `phenix-app-mirror`, which
+  is gone.
 * The `phenix.scale.plugins` entry point group and the pytest plugin have the
   same names.
 * A [Scenario](configuration.md#scenario) does not change. App names,
   component types and metadata are the same.
 * The [app contract](apps.md#user-apps) is the same.
-* The `phenix` image has the same name, and its apps are at the same paths.
+* The `phenix` image has the same name, and its Python apps are at the same
+  paths.
 * The subdirectory of the package in the repository is `src/python`.
 
 ## What Breaks
@@ -98,9 +101,17 @@ anything. The image has the same apps at the same paths.
   component that phēnix cannot find now names `<base-dir.apps>/bin` and
   `PATH`. A script that matches the old text must change. See
   [Troubleshooting](troubleshooting.md#an-app-or-scorch-component-is-not-found).
-* **The mirror app version.** The `version` stage of `phenix-app-mirror`
-  prints the version of the phēnix build. It printed the version of the apps
-  repository before.
+* **The mirror program.** The `phenix-app-mirror` program is gone from the
+  image and the `.deb` package. The `phenix` program contains the `mirror`
+  app. The `version` stage of the program is gone too. The app has the
+  version that `phenix version` prints.
+* **Failed stages of the mirror app.** When the `configure`, `pre-start`,
+  or `post-start` stage of the mirror app fails, phēnix stops the action. A
+  failed `post-start` stage stops the experiment. Older versions of the
+  program wrote the error to the log, and phēnix continued. See
+  [Failed Stages](apps/mirror/README.md#failed-stages).
+* **An old mirror program.** A `phenix-app-mirror` program in
+  `<base-dir.apps>/bin` or on `PATH` replaces the built-in app. Remove it.
 * **The `opcexport` files.** The Python installer and the wheel archive
   that the `opcexport` SCORCH component copies to the OPC VM are not in the
   repository and not in the `phenix-apps` wheel. The phēnix image has them.
@@ -123,7 +134,8 @@ anything. The image has the same apps at the same paths.
    your build command, Compose file, and CI. If one is set, the build stops.
 2. Build from a full checkout of `sceptre-phenix`.
 3. To build an image with changed apps, change them in your checkout or fork
-   of `sceptre-phenix`, under `src/python` or `src/go/cmd/phenix-app-mirror`.
+   of `sceptre-phenix`, under `src/python` or, for the mirror app, in
+   `src/go/app`.
 
 ```bash title="before"
 docker build -f docker/Dockerfile \
@@ -160,7 +172,7 @@ you can install the package with `pip install -e src/python`.
    above.
 2. If your app is Go code that imports `phenix-apps/util`, copy the helpers
    that you use into your app. The
-   [mirror app package](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/cmd/phenix-app-mirror)
+   [archived repository](https://github.com/sandialabs/sceptre-phenix-apps/tree/main/src/go/util)
    has them.
 3. If you build a custom image only to add your app, you can stop. Install
    the app in the running container as
@@ -184,8 +196,8 @@ image, name `phenix-apps` without a URL, or add `--no-deps` to the command.
 
 ### You Have a Branch or a Pull Request on `sceptre-phenix-apps`
 
-The paths under `src/python` and `src/go/cmd/phenix-app-mirror` are the same
-in the two repositories, so the commits of your branch apply as patches.
+The paths under `src/python` are the same in the two repositories, so the
+commits of your branch apply as patches.
 
 1. In your clone of `sceptre-phenix-apps`, rebase your branch on commit
    `092045c` of `main`, or on a later commit that `sceptre-phenix` has.
@@ -200,16 +212,17 @@ in the two repositories, so the commits of your branch apply as patches.
 
     ```bash
     git switch -c my-branch upstream/main
-    git am --include='src/python/*' --include='src/go/cmd/phenix-app-mirror/*' /tmp/apps-patches/*.patch
+    git am --include='src/python/*' /tmp/apps-patches/*.patch
     ```
 
-4. Make the changes to files outside those two directories again by hand,
-   for example to `CODEOWNERS`.
+4. Make the changes to files outside that directory again by hand, for
+   example to `CODEOWNERS`.
 5. Open a pull request on `sceptre-phenix`, and link the old pull request.
 6. Close the old pull request.
 
-A change to the Go code of the mirror app can need more work: its imports
-and its tests changed in the move.
+A change to the Go code of the mirror app does not apply as a patch. The
+app is now in `src/go/app` (`mirror*.go`), and its stages are methods of a
+built-in app. Make the change again by hand.
 
 ### You Have a Fork of `sceptre-phenix-apps`
 
@@ -241,8 +254,9 @@ redirects the old issue link to the new issue. Open new issues on
   [user app](apps.md#available-user-apps) that has one, and of each
   [SCORCH component](scorch.md#user-defined-components).
 * **One set of checks.** The apps use the lint hooks of `sceptre-phenix`.
-  The mirror app builds and tests with the core, against the current phēnix
-  packages.
+  The mirror app is part of the core, and builds and tests with it.
+* **A built-in mirror app.** The `mirror` app needs no program. phēnix shows
+  the error of a stage that fails.
 
 ## For Maintainers
 

@@ -14,7 +14,7 @@ func TestBuiltinApps(t *testing.T) {
 
 	got := app.BuiltinApps()
 
-	for _, name := range []string{"ntp", "serial", "startup", "tap", "vrouter"} {
+	for _, name := range []string{"mirror", "ntp", "serial", "startup", "tap", "vrouter"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("BuiltinApps() = %v, want it to hold %s", got, name)
 		}

@@ -1,15 +1,12 @@
-package main
+package app
 
 import (
 	"context"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,127 +15,68 @@ import (
 	"github.com/hashicorp/go-multierror"
 	"inet.af/netaddr"
 
-	"phenix/store"
+	"phenix/tmpl"
 	"phenix/types"
 	ifaces "phenix/types/interfaces"
-	putil "phenix/util"
+	"phenix/util"
 	"phenix/util/mm"
-	"phenix/version"
+	"phenix/util/plog"
 )
-
-//go:embed templates/*
-var templates embed.FS
 
 const (
-	expectedArgs     = 2
-	tapNameLength    = 8
-	mirrorNameLength = 15
-	erspanVersion2   = 2
+	mirrorAppName = "mirror"
+
+	// mirrorSetupOVSTemplate is the script that makes the OVS bridge and the GRE port in a target VM.
+	mirrorSetupOVSTemplate = "mirror_setup_ovs.tmpl"
+
+	mirrorTapNameLength = 8
+	mirrorNameLength    = 15
+	erspanVersion2      = 2
 )
 
-func main() {
-	setupLogging()
-	log := slog.Default()
-
-	if len(os.Args) != expectedArgs {
-		log.Error("incorrect amount of args provided")
-		os.Exit(1)
-	}
-
-	var (
-		stage  = os.Args[1]
-		dryrun = isDryRun()
-	)
-
-	if stage == "version" {
-		printVersion()
-
-		return
-	}
-
-	err := processExperiment(log, stage, dryrun)
+func init() { //nolint:gochecknoinits // app registration
+	err := RegisterUserApp(mirrorAppName, func() App { return new(Mirror) })
 	if err != nil {
-		log.Error("mirror app failed", "stage", stage, "err", err)
-		os.Exit(1)
+		panic(err)
 	}
 }
 
-func printVersion() {
-	fmt.Fprintf(os.Stdout, "%s - %s (%s)\n", version.Tag, version.Commit, version.Date)
+// Mirror is the mirror app. It mirrors the traffic of VLANs from each cluster host to an interface of a VM, through
+// GRE or ERSPAN tunnels. A stage returns the error that stops it, so a failed stage fails the action of the
+// experiment. The cleanup stage only logs a mirror or tap that it cannot remove: it asks each cluster host to remove
+// each mirror, and a host without VMs on the mirrored VLANs has none.
+type Mirror struct {
+	options Options
 }
 
-func processExperiment(log *slog.Logger, stage string, dryrun bool) error {
-	body, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		return fmt.Errorf("reading JSON from STDIN: %w", err)
-	}
-
-	exp, err := decodeExperiment(body)
-	if err != nil {
-		return fmt.Errorf("decoding experiment: %w", err)
-	}
-
-	endpoint := os.Getenv("PHENIX_STORE_ENDPOINT")
-
-	err = store.Init(store.Endpoint(endpoint))
-	if err != nil {
-		log.Error("initializing store", "err", err)
-	}
-
-	handled, err := runStage(log, stage, exp, dryrun)
-	if err != nil {
-		return err
-	}
-
-	if !handled {
-		_, _ = os.Stdout.Write(body)
-
-		return nil
-	}
-
-	body, err = json.Marshal(exp)
-	if err != nil {
-		return fmt.Errorf("converting experiment to JSON: %w", err)
-	}
-
-	_, _ = os.Stdout.Write(body)
+func (m *Mirror) Init(opts ...Option) error {
+	m.options = NewOptions(opts...)
 
 	return nil
 }
 
-// runStage runs the given stage and reports whether the app handles it.
-func runStage(log *slog.Logger, stage string, exp *types.Experiment, dryrun bool) (bool, error) {
-	var err error
-
-	switch stage {
-	case "configure":
-		err = configure(log, exp)
-	case "pre-start":
-		err = preStart(log, exp, dryrun)
-	case "post-start":
-		err = postStart(log, exp, dryrun)
-	case "cleanup":
-		err = cleanup(log, exp, dryrun)
-	default:
-		return false, nil
-	}
-
-	if err != nil {
-		return true, fmt.Errorf("executing %s stage: %w", stage, err)
-	}
-
-	return true, nil
+func (*Mirror) Name() string {
+	return mirrorAppName
 }
 
-func configure(log *slog.Logger, exp *types.Experiment) error {
-	app := extractMirrorApp(exp.Spec.Scenario())
+// mirrorLogger returns the app logger of ctx with the fields that phenix adds to the logs of a user app.
+func mirrorLogger(ctx context.Context, exp *types.Experiment, stage Action) *slog.Logger {
+	return plog.LoggerFromContext(ctx, plog.TypePhenixApp).
+		With("app", mirrorAppName, "action", string(stage), "exp", exp.Metadata.Name)
+}
 
-	amd, err := extractMetadata(app.Metadata(), exp.Spec.DefaultBridge())
+func (m *Mirror) Configure(ctx context.Context, exp *types.Experiment) error {
+	app := exp.App(m.Name())
+	if app == nil {
+		return fmt.Errorf("%s app not defined in experiment scenario", m.Name())
+	}
+
+	amd, err := extractMirrorMetadata(app.Metadata(), exp.Spec.DefaultBridge())
 	if err != nil {
 		return fmt.Errorf("extracting app metadata: %w", err)
 	}
 
-	nw, err := mirrorNet(log, &amd, exp.Metadata.Name)
+	nw, err := mirrorNet(mirrorLogger(ctx, exp, ActionConfigure), &amd, exp.Metadata.Name)
 	if err != nil {
 		return fmt.Errorf("determining mirror network: %w", err)
 	}
@@ -151,7 +89,7 @@ func configure(log *slog.Logger, exp *types.Experiment) error {
 
 	for _, host := range app.Hosts() {
 		var hmd MirrorHostMetadata
-		hmd, err = extractHostMetadata(host.Metadata())
+		hmd, err = extractMirrorHostMetadata(host.Metadata())
 		if err != nil {
 			return fmt.Errorf("extracting host metadata for %s: %w", host.Hostname(), err)
 		}
@@ -196,12 +134,18 @@ func configure(log *slog.Logger, exp *types.Experiment) error {
 	return nil
 }
 
-func preStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
-	app := extractMirrorApp(exp.Spec.Scenario())
+func (m *Mirror) PreStart(ctx context.Context, exp *types.Experiment) error {
+	log := mirrorLogger(ctx, exp, ActionPreStart)
+
+	app := exp.App(m.Name())
+	if app == nil {
+		return fmt.Errorf("%s app not defined in experiment scenario", m.Name())
+	}
+
 	startupDir := exp.Spec.BaseDir() + "/startup"
 
 	for _, host := range app.Hosts() {
-		hmd, err := extractHostMetadata(host.Metadata())
+		hmd, err := extractMirrorHostMetadata(host.Metadata())
 		if err != nil {
 			return fmt.Errorf("extracting host metadata for %s: %w", host.Hostname(), err)
 		}
@@ -215,8 +159,8 @@ func preStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 			return fmt.Errorf("no node found in topology for %s", host.Hostname())
 		}
 
-		if strings.EqualFold(node.Hardware().OSType(), "windows") {
-			log.Error("setting up OVS not supported on Windows", "host", host.Hostname())
+		if strings.EqualFold(node.Hardware().OSType(), osWindows) {
+			log.ErrorContext(ctx, "setting up OVS not supported on Windows", "host", host.Hostname())
 
 			continue
 		}
@@ -229,14 +173,15 @@ func preStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 			"0755", "",
 		)
 
-		err = restoreAsset(templates, setupFile, "templates/setup-ovs.tmpl")
+		// The rename in CreateFileFromTemplate also replaces the file of an earlier start, which can be read-only.
+		err = tmpl.CreateFileFromTemplate(mirrorSetupOVSTemplate, nil, setupFile)
 		if err != nil {
 			return fmt.Errorf("writing OVS setup script to file: %w", err)
 		}
 	}
 
 	// no need to try to clean up previous experiments if this is a dry run
-	if dryrun {
+	if m.options.DryRun {
 		return nil
 	}
 
@@ -248,13 +193,13 @@ func preStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 
 	var status MirrorAppStatus
 
-	err := exp.Status.ParseAppStatus("mirror", &status)
+	err := exp.Status.ParseAppStatus(m.Name(), &status)
 	if err != nil {
 		//nolint:nilerr // Likely no mirror app data in experiment status, so nothing else to do here.
 		return nil
 	}
 
-	cluster := cluster(exp)
+	cluster := mirrorCluster(exp)
 
 	for _, cfg := range status.Mirrors {
 		// Ignoring errors here since in most cases all the mirrors would have
@@ -264,25 +209,36 @@ func preStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 
 	// Ignoring errors here since in most cases all the taps would have already
 	// been removed when the previous experiment was stopped.
-	_ = deleteTap(log, status.TapName, exp.Metadata.Name, cluster)
+	_ = deleteMirrorTap(log, status.TapName, exp.Metadata.Name, cluster)
 
 	return nil
 }
 
-func postStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
-	var err error
+func (*Mirror) PostLaunch(context.Context, *types.Experiment) error {
+	return nil
+}
 
-	app := extractMirrorApp(exp.Spec.Scenario())
+func (m *Mirror) PostStart(ctx context.Context, exp *types.Experiment) error {
+	var (
+		err    error
+		log    = mirrorLogger(ctx, exp, ActionPostStart)
+		dryrun = m.options.DryRun
+	)
+
+	app := exp.App(m.Name())
+	if app == nil {
+		return fmt.Errorf("%s app not defined in experiment scenario", m.Name())
+	}
 
 	var amd MirrorAppMetadataV1
-	amd, err = extractMetadata(app.Metadata(), exp.Spec.DefaultBridge())
+	amd, err = extractMirrorMetadata(app.Metadata(), exp.Spec.DefaultBridge())
 	if err != nil {
 		return fmt.Errorf("extracting app metadata: %w", err)
 	}
 
 	// Use the subnet configure gave the mirror hosts, so the cluster host taps
 	// end up on the same network as the hosts receiving the mirrored traffic.
-	nw, ok := sensorSubnet(exp)
+	nw, ok := mirrorSensorSubnet(exp)
 	if !ok {
 		nw, err = mirrorNet(log, &amd, exp.Metadata.Name)
 		if err != nil {
@@ -290,7 +246,7 @@ func postStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 		}
 	}
 
-	cluster := cluster(exp)
+	cluster := mirrorCluster(exp)
 
 	status := MirrorAppStatus{
 		TapName: mirrorTapName(amd),
@@ -305,7 +261,7 @@ func postStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 		}
 
 		// clean up any taps already created for this mirror
-		_ = deleteTap(log, status.TapName, exp.Metadata.Name, cluster)
+		_ = deleteMirrorTap(log, status.TapName, exp.Metadata.Name, cluster)
 
 		// clean up any mirrors already created for this mirror
 		for _, mirror := range status.Mirrors {
@@ -313,18 +269,28 @@ func postStart(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 		}
 	}()
 
-	err = createMirrorTaps(log, exp, amd, nw, status, cluster, dryrun)
+	err = createMirrorTaps(ctx, log, exp, amd, nw, status, cluster, dryrun)
 	if err != nil {
 		return err
 	}
 
-	err = setupMirrors(log, exp, app, amd, status, cluster, dryrun)
+	err = setupMirrors(ctx, log, exp, app, amd, status, cluster, dryrun)
 	if err != nil {
 		return err
 	}
 
-	exp.Status.SetAppStatus("mirror", status)
+	// A canceled start records no status, so the removal above runs: the stop that follows cannot remove the mirrors.
+	err = ctx.Err()
+	if err != nil {
+		return fmt.Errorf("setting up mirrors: %w", err)
+	}
 
+	exp.Status.SetAppStatus(m.Name(), status)
+
+	return nil
+}
+
+func (*Mirror) Running(context.Context, *types.Experiment) error {
 	return nil
 }
 
@@ -334,10 +300,11 @@ func mirrorTapName(md MirrorAppMetadataV1) string {
 	}
 
 	// Keep the historical random default when no tap name is configured.
-	return putil.RandomString(tapNameLength) + "-mirror"
+	return util.RandomString(mirrorTapNameLength) + "-mirror"
 }
 
 func createMirrorTaps(
+	ctx context.Context,
 	log *slog.Logger,
 	exp *types.Experiment,
 	amd MirrorAppMetadataV1,
@@ -360,7 +327,12 @@ func createMirrorTaps(
 	// experiments on the same cluster hosts that might be using the same mirror
 	// network.
 	for host := range cluster {
-		log.Info(
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("creating mirror taps: %w", err)
+		}
+
+		log.InfoContext(
+			ctx,
 			"creating mirror tap",
 			"tap",
 			status.TapName,
@@ -373,7 +345,7 @@ func createMirrorTaps(
 		addr := fmt.Sprintf("%s/%d", ip, nw.Bits())
 
 		if dryrun {
-			log.Debug("[DRYRUN] using IP %s for tap", "ip", addr)
+			log.DebugContext(ctx, "[DRYRUN] using IP for tap", "ip", addr)
 		} else {
 			opts := []mm.TapOption{
 				mm.TapHost(host), mm.TapNS(exp.Metadata.Name), mm.TapName(status.TapName),
@@ -399,6 +371,7 @@ func createMirrorTaps(
 }
 
 func setupMirrors(
+	ctx context.Context,
 	log *slog.Logger,
 	exp *types.Experiment,
 	app ifaces.ScenarioApp,
@@ -412,12 +385,13 @@ func setupMirrors(
 	// stage) and create a mirror on each host using the GRE tunnel as the
 	// mirror's output port.
 	for _, host := range app.Hosts() {
-		hmd, err := extractHostMetadata(host.Metadata())
+		hmd, err := extractMirrorHostMetadata(host.Metadata())
 		if err != nil {
 			return fmt.Errorf("extracting host metadata for %s: %w", host.Hostname(), err)
 		}
 
-		log.Info(
+		log.InfoContext(
+			ctx,
 			"setting up mirror",
 			"to",
 			host.Hostname(),
@@ -430,21 +404,24 @@ func setupMirrors(
 		node := exp.Spec.Topology().FindNodeByName(host.Hostname())
 
 		if node == nil {
-			log.Warn("no node found in topology", "host", host.Hostname())
+			log.WarnContext(ctx, "no node found in topology", "host", host.Hostname())
 
 			continue
 		}
 
 		if hmd.Interface == "" {
-			log.Warn("no target interface provided for host", "host", host.Hostname())
+			log.WarnContext(ctx, "no target interface provided for host", "host", host.Hostname())
 
 			continue
 		}
 
-		targetIP := getTargetIP(node, hmd.Interface)
+		targetIP, err := mirrorTargetIP(node, hmd.Interface)
+		if err != nil {
+			return fmt.Errorf("getting target IP for %s: %w", host.Hostname(), err)
+		}
 
 		if targetIP.IsZero() {
-			log.Warn("no target interface IP configured for host", "host", host.Hostname())
+			log.WarnContext(ctx, "no target interface IP configured for host", "host", host.Hostname())
 
 			continue
 		}
@@ -455,7 +432,13 @@ func setupMirrors(
 		status.Mirrors[host.Hostname()] = cfg
 
 		for h := range cluster {
+			err = ctx.Err()
+			if err != nil {
+				return fmt.Errorf("setting up mirror to %s: %w", host.Hostname(), err)
+			}
+
 			err = setupTunnelAndMirror(
+				ctx,
 				log,
 				exp,
 				amd,
@@ -488,14 +471,14 @@ func mirrorName(exp, host string) string {
 // clearMirror removes the port and mirrors named name from bridge on host. A
 // start that was killed in post-start never records them in its status, and the
 // stale port makes the next add-port fail.
-func clearMirror(log *slog.Logger, bridge, name, host string) error {
-	ids, err := mm.MeshShellRead(context.Background(), host, "ovs-vsctl --bare --columns=_uuid find mirror name="+name)
+func clearMirror(ctx context.Context, log *slog.Logger, bridge, name, host string) error {
+	ids, err := mm.MeshShellRead(ctx, host, "ovs-vsctl --bare --columns=_uuid find mirror name="+name)
 	if err != nil {
 		return fmt.Errorf("finding mirror %s on cluster host %s: %w", name, host, err)
 	}
 
 	for id := range strings.FieldsSeq(ids) {
-		log.Info("removing stale mirror", "mirror", name, "host", host)
+		log.InfoContext(ctx, "removing stale mirror", "mirror", name, "host", host)
 
 		err = mm.MeshShell(host, fmt.Sprintf("ovs-vsctl remove bridge %s mirrors %s", bridge, id))
 		if err != nil {
@@ -511,18 +494,26 @@ func clearMirror(log *slog.Logger, bridge, name, host string) error {
 	return nil
 }
 
-func getTargetIP(node ifaces.NodeSpec, ifaceName string) netaddr.IP {
+// mirrorTargetIP returns the address of the interface ifaceName of node, or the zero IP when node has no such
+// interface.
+func mirrorTargetIP(node ifaces.NodeSpec, ifaceName string) (netaddr.IP, error) {
 	// Get IP to mirror packets to via GRE
 	for _, iface := range node.Network().Interfaces() {
 		if iface.Name() == ifaceName {
-			return netaddr.MustParseIP(iface.Address())
+			ip, err := netaddr.ParseIP(iface.Address())
+			if err != nil {
+				return netaddr.IP{}, fmt.Errorf("parsing address %q of interface %s: %w", iface.Address(), ifaceName, err)
+			}
+
+			return ip, nil
 		}
 	}
 
-	return netaddr.IP{}
+	return netaddr.IP{}, nil
 }
 
 func setupTunnelAndMirror(
+	ctx context.Context,
 	log *slog.Logger,
 	exp *types.Experiment,
 	amd MirrorAppMetadataV1,
@@ -535,7 +526,7 @@ func setupTunnelAndMirror(
 	dryrun bool,
 ) error {
 	if !dryrun {
-		err := clearMirror(log, amd.MirrorBridge, name, clusterHost)
+		err := clearMirror(ctx, log, amd.MirrorBridge, name, clusterHost)
 		if err != nil {
 			return err
 		}
@@ -546,8 +537,12 @@ func setupTunnelAndMirror(
 		return err
 	}
 
-	vms := filterVMs(log, clusterVMs, hmd, host.Hostname(), func(name string) string {
+	vms := mirrorFilterVMs(log, clusterVMs, hmd, host.Hostname(), func(name string) string {
 		node := exp.Spec.Topology().FindNodeByName(name)
+		if node == nil {
+			// a VM that the topology does not have is not a router or a firewall
+			return ""
+		}
 
 		return node.Type()
 	})
@@ -558,7 +553,10 @@ func setupTunnelAndMirror(
 	// building the mirror command uses info about VMs actually deployed
 	if !dryrun {
 		// Create mirror, using GRE tunnel as the output port
-		command = buildMirrorCommand(log, exp, name, amd.MirrorBridge, name, vms, hmd)
+		command, err = buildMirrorCommand(ctx, log, exp, name, amd.MirrorBridge, name, vms, hmd)
+		if err != nil {
+			return fmt.Errorf("finding taps to mirror on cluster host %s: %w", clusterHost, err)
+		}
 
 		if command == nil {
 			// Likely means no VMs scheduled on this cluster host have interfaces in
@@ -567,7 +565,7 @@ func setupTunnelAndMirror(
 		}
 	}
 
-	log.Info("creating mirror", "name", name, "for", host.Hostname(), "host", clusterHost)
+	log.InfoContext(ctx, "creating mirror", "name", name, "for", host.Hostname(), "host", clusterHost)
 
 	// only create the mirror if this is not a dry run
 	if !dryrun {
@@ -699,7 +697,7 @@ func createGRETunnel(
 	return nil
 }
 
-func filterVMs(
+func mirrorFilterVMs(
 	log *slog.Logger,
 	clusterVMs []string,
 	hmd MirrorHostMetadata,
@@ -747,34 +745,39 @@ func filterVMs(
 	return vms
 }
 
-func cleanup(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
+func (m *Mirror) Cleanup(ctx context.Context, exp *types.Experiment) error {
+	log := mirrorLogger(ctx, exp, ActionCleanup)
+
 	// cleanup is not needed if this is a dry run
-	if dryrun {
-		log.Debug("[DRYRUN] skipping cleanup code")
+	if m.options.DryRun {
+		log.DebugContext(ctx, "[DRYRUN] skipping cleanup code")
 
 		return nil
 	}
 
-	app := extractMirrorApp(exp.Spec.Scenario())
+	app := exp.App(m.Name())
+	if app == nil {
+		return fmt.Errorf("%s app not defined in experiment scenario", m.Name())
+	}
 
-	_, err := extractMetadata(app.Metadata(), exp.Spec.DefaultBridge())
+	_, err := extractMirrorMetadata(app.Metadata(), exp.Spec.DefaultBridge())
 	if err != nil {
 		return fmt.Errorf("extracting app metadata: %w", err)
 	}
 
 	// post-start records the status, and it does not run when the experiment
 	// stops first, for example while delayed VMs still wait to start.
-	if exp.Status == nil || exp.Status.AppStatus()["mirror"] == nil {
-		log.Info("no mirror app status in experiment, nothing to clean up")
+	if exp.Status == nil || exp.Status.AppStatus()[m.Name()] == nil {
+		log.InfoContext(ctx, "no mirror app status in experiment, nothing to clean up")
 
 		return nil
 	}
 
-	cluster := cluster(exp)
+	cluster := mirrorCluster(exp)
 
 	var status MirrorAppStatus
 
-	err = exp.Status.ParseAppStatus("mirror", &status)
+	err = exp.Status.ParseAppStatus(m.Name(), &status)
 	if err != nil {
 		return fmt.Errorf("decoding app status: %w", err)
 	}
@@ -782,30 +785,30 @@ func cleanup(log *slog.Logger, exp *types.Experiment, dryrun bool) error {
 	for _, cfg := range status.Mirrors {
 		err = deleteMirror(log, cfg.MirrorName, cfg.MirrorBridge, cluster)
 		if err != nil {
-			log.Error("removing mirror from cluster", "mirror", cfg.MirrorName, "err", err)
+			log.ErrorContext(ctx, "removing mirror from cluster", "mirror", cfg.MirrorName, "err", err)
 		}
 	}
 
-	err = deleteTap(log, status.TapName, exp.Metadata.Name, cluster)
+	err = deleteMirrorTap(log, status.TapName, exp.Metadata.Name, cluster)
 	if err != nil {
-		log.Error("deleting tap from cluster", "tap", status.TapName, "err", err)
+		log.ErrorContext(ctx, "deleting tap from cluster", "tap", status.TapName, "err", err)
 	}
 
 	return nil
 }
 
-func deleteTap(log *slog.Logger, name, exp string, cluster map[string][]string) error {
+func deleteMirrorTap(log *slog.Logger, name, exp string, cluster map[string][]string) error {
 	var errs *multierror.Error
 
 	for host := range cluster {
-		errs = multierror.Append(errs, deleteTapFromHost(log, name, exp, host))
+		errs = multierror.Append(errs, deleteMirrorTapFromHost(log, name, exp, host))
 	}
 
 	//nolint:wrapcheck // multierror already wraps errors
 	return errs.ErrorOrNil()
 }
 
-func deleteTapFromHost(log *slog.Logger, name, exp, host string) error {
+func deleteMirrorTapFromHost(log *slog.Logger, name, exp, host string) error {
 	log.Info("deleting mirror tap", "mirror", name, "host", host)
 
 	opts := []mm.TapOption{
@@ -887,13 +890,17 @@ func mirrorNet(log *slog.Logger, md *MirrorAppMetadataV1, name string) (netaddr.
 		return netaddr.IPPrefix{}, fmt.Errorf("parsing mirror net: %w", err)
 	}
 
-	stored, err := storedExperiments(log)
+	stored, failed, err := types.DecodableExperiments(false)
 	if err != nil {
 		// Without the other experiments, the subnet picked could already be in use.
 		return netaddr.IPPrefix{}, fmt.Errorf("getting stored experiments: %w", err)
 	}
 
-	subnet, err = putil.UnusedSubnet(subnet, usedSubnets(stored, name))
+	for _, f := range failed {
+		log.Error("decoding experiment from config", "name", f.Name, "err", f.Err)
+	}
+
+	subnet, err = util.UnusedSubnet(subnet, mirrorUsedSubnets(stored, name))
 	if err != nil {
 		return netaddr.IPPrefix{}, fmt.Errorf("searching for unused subnet for mirror net: %w", err)
 	}
@@ -901,11 +908,11 @@ func mirrorNet(log *slog.Logger, md *MirrorAppMetadataV1, name string) (netaddr.
 	return subnet, nil
 }
 
-// usedSubnets returns the mirror subnets of every experiment except the one
+// mirrorUsedSubnets returns the mirror subnets of every experiment except the one
 // named name. Mirror hosts are addressed in configure, which runs when an
 // experiment is created, but the mirror status is only written at the end of
 // post-start, so both are checked.
-func usedSubnets(exps []*types.Experiment, name string) []netaddr.IPPrefix {
+func mirrorUsedSubnets(exps []*types.Experiment, name string) []netaddr.IPPrefix {
 	var used []netaddr.IPPrefix
 
 	for _, exp := range exps {
@@ -916,14 +923,14 @@ func usedSubnets(exps []*types.Experiment, name string) []netaddr.IPPrefix {
 		var status MirrorAppStatus
 
 		// Not every experiment uses the mirror app, so don't worry about errors.
-		if exp.Status != nil && exp.Status.ParseAppStatus("mirror", &status) == nil {
+		if exp.Status != nil && exp.Status.ParseAppStatus(mirrorAppName, &status) == nil {
 			prefix, err := netaddr.ParseIPPrefix(status.Subnet)
 			if err == nil {
 				used = append(used, prefix.Masked())
 			}
 		}
 
-		if subnet, ok := sensorSubnet(exp); ok {
+		if subnet, ok := mirrorSensorSubnet(exp); ok {
 			used = append(used, subnet)
 		}
 	}
@@ -931,20 +938,20 @@ func usedSubnets(exps []*types.Experiment, name string) []netaddr.IPPrefix {
 	return used
 }
 
-// sensorSubnet returns the mirror network configure assigned to the mirror
+// mirrorSensorSubnet returns the mirror network configure assigned to the mirror
 // hosts' interfaces in the experiment topology.
-func sensorSubnet(exp *types.Experiment) (netaddr.IPPrefix, bool) {
+func mirrorSensorSubnet(exp *types.Experiment) (netaddr.IPPrefix, bool) {
 	if exp.Spec == nil || exp.Spec.Topology() == nil {
 		return netaddr.IPPrefix{}, false
 	}
 
-	app := extractMirrorApp(exp.Spec.Scenario())
+	app := exp.App(mirrorAppName)
 	if app == nil {
 		return netaddr.IPPrefix{}, false
 	}
 
 	for _, host := range app.Hosts() {
-		hmd, err := extractHostMetadata(host.Metadata())
+		hmd, err := extractMirrorHostMetadata(host.Metadata())
 		if err != nil || hmd.Interface == "" {
 			continue
 		}
@@ -971,7 +978,7 @@ func sensorSubnet(exp *types.Experiment) (netaddr.IPPrefix, bool) {
 
 // Returns a map of cluster hosts, each referencing a slice of names of VMs
 // scheduled on the host.
-func cluster(exp *types.Experiment) map[string][]string {
+func mirrorCluster(exp *types.Experiment) map[string][]string {
 	cluster := make(map[string][]string)
 
 	for vm, host := range exp.Status.Schedules() {
@@ -982,12 +989,13 @@ func cluster(exp *types.Experiment) map[string][]string {
 }
 
 func buildMirrorCommand(
+	ctx context.Context,
 	log *slog.Logger,
 	exp *types.Experiment,
 	name, bridge, port string,
 	vms []string,
 	hmd MirrorHostMetadata,
-) []string {
+) ([]string, error) {
 	var (
 		vlans   []string
 		command = []string{"ovs-vsctl"}
@@ -1001,14 +1009,17 @@ func buildMirrorCommand(
 		}
 	}
 
-	taps := vlanTaps(log, exp.Spec.ExperimentName(), vms, vlans)
+	taps, err := mirrorVLANTaps(ctx, log, exp.Spec.ExperimentName(), vms, vlans)
+	if err != nil {
+		return nil, err
+	}
 
 	// add HIL interfaces to list of taps to mirror
-	log.Info("adding HIL taps to list of taps to mirror", "taps", hmd.HIL)
+	log.InfoContext(ctx, "adding HIL taps to list of taps to mirror", "taps", hmd.HIL)
 	taps = append(taps, hmd.HIL...)
 
 	if len(taps) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	ids := make([]string, len(taps))
@@ -1032,10 +1043,12 @@ func buildMirrorCommand(
 	)
 	command = append(command, fmt.Sprintf(`add bridge %s mirrors @m`, bridge))
 
-	return command
+	return command, nil
 }
 
-func vlanTaps(log *slog.Logger, ns string, vms, vlans []string) []string {
+// mirrorVLANTaps returns the taps that the VMs vms of the namespace ns have on the VLAN IDs vlans. Its error wraps
+// ErrRuntimeUnknown when minimega does not report every VM: a mirror would then lack the taps of the other VMs.
+func mirrorVLANTaps(ctx context.Context, log *slog.Logger, ns string, vms, vlans []string) ([]string, error) {
 	var (
 		vmSet = make(map[string]struct{})
 		taps  []string
@@ -1045,9 +1058,14 @@ func vlanTaps(log *slog.Logger, ns string, vms, vlans []string) []string {
 		vmSet[vm] = struct{}{}
 	}
 
-	vlanAliasRegex := regexp.MustCompile(`(.*) \((\d*)\)`)
+	aliasRegex := regexp.MustCompile(`(.*) \((\d*)\)`)
 
-	for _, vm := range mm.GetVMInfo(mm.NS(ns)) {
+	info, observed := mm.GetVMInfoObserved(mm.NS(ns), mm.Context(ctx))
+	if !observed.Known {
+		return nil, errors.Join(ErrRuntimeUnknown, observed.Err)
+	}
+
+	for _, vm := range info {
 		if _, ok := vmSet[vm.Name]; !ok {
 			continue
 		}
@@ -1057,42 +1075,19 @@ func vlanTaps(log *slog.Logger, ns string, vms, vlans []string) []string {
 			vlanID := alias
 
 			// check to see if `alias` is indeed a VLAN alias (e.g., EXP_1 (101), EXP_2 (102))
-			if match := vlanAliasRegex.FindStringSubmatch(alias); match != nil {
+			if match := aliasRegex.FindStringSubmatch(alias); match != nil {
 				// `match` will be a slice of regex matches (e.g., EXP_1 (101), EXP_1, 101)
 				vlanID = match[2]
 			}
 
 			// `vlans` will be a slice of VLAN IDs (e.g., 101, 102)
-			if slices.Contains(vlans, vlanID) {
-				log.Info("adding tap for VM", "tap", vm.Taps[idx], "vlan", vlanID, "vm", vm)
+			if slices.Contains(vlans, vlanID) && idx < len(vm.Taps) {
+				log.InfoContext(ctx, "adding tap for VM", "tap", vm.Taps[idx], "vlan", vlanID, "vm", vm.Name)
 
 				taps = append(taps, vm.Taps[idx])
 			}
 		}
 	}
 
-	return taps
-}
-
-func storedExperiments(log *slog.Logger) ([]*types.Experiment, error) {
-	configs, err := store.List("Experiment")
-	if err != nil {
-		return nil, fmt.Errorf("getting list of experiment configs from store: %w", err)
-	}
-
-	var experiments []*types.Experiment
-
-	for _, c := range configs {
-		var exp *types.Experiment
-		exp, err = types.DecodeExperimentFromConfig(c)
-		if err != nil {
-			log.Error("decoding experiment from config", "name", c.Metadata.Name, "err", err)
-
-			continue
-		}
-
-		experiments = append(experiments, exp)
-	}
-
-	return experiments, nil
+	return taps, nil
 }
