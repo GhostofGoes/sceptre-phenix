@@ -199,8 +199,9 @@ func TestExpCmdListOutputFormats(t *testing.T) { //nolint:paralleltest // replac
 			t.Fatalf("experiment apps -o %s: %v\n%s", format, err, out)
 		}
 
-		if !cmp.Equal(apps, []string{"tap", "soh", "scorch"}, cmpopts.SortSlices(func(a, b string) bool { return a < b })) {
-			t.Errorf("experiment apps -o %s = %q, want tap, soh and scorch", format, apps)
+		want := []string{"mirror", "tap", "soh", "scorch"}
+		if !cmp.Equal(apps, want, cmpopts.SortSlices(func(a, b string) bool { return a < b })) {
+			t.Errorf("experiment apps -o %s = %q, want mirror, tap, soh and scorch", format, apps)
 		}
 	}
 

@@ -152,9 +152,6 @@ RUN --mount=type=bind,source=.git,target=/phenix/.git \
 RUN --mount=type=bind,source=.git,target=/phenix/.git \
   --mount=type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build \
   COMMIT=${PHENIX_COMMIT} make -C src/go phenix-tunneler
-RUN --mount=type=bind,source=.git,target=/phenix/.git \
-  --mount=type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build \
-  COMMIT=${PHENIX_COMMIT} TAG=${PHENIX_TAG} make -C src/go phenix-app-mirror
 
 
 # ** Build the phenix image **
@@ -286,7 +283,6 @@ RUN --mount=type=bind,source=src/python,target=/tmp/phenix-apps-src \
   && rm -rf /tmp/phenix-apps
 
 # Copy binaries from the build stages
-COPY --from=gobuilder /phenix/src/go/bin/phenix-app-mirror /usr/local/bin/phenix-app-mirror
 COPY --from=gobuilder /phenix/bin/phenix   /usr/local/bin/phenix
 
 COPY --from=gobuilder /phenix/src/go/bin/phenix-tunneler-* /opt/phenix/downloads/tunneler/

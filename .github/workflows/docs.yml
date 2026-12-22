@@ -10,7 +10,6 @@ on:
       - 'src/go/types/version/schemas/**'
       # the docs include these READMEs (docs/content/apps and docs/content/scorch)
       - 'src/python/phenix_apps/apps/**/README.md'
-      - 'src/go/cmd/phenix-app-mirror/README.md'
       - 'scripts/api-docs.sh'
       - '.github/workflows/docs.yml'
   pull_request:

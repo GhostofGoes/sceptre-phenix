@@ -213,7 +213,7 @@ output gives the fix, often with the exact command.
 
 | Check | Group | What it reports |
 | :--- | :--- | :--- |
-| `apps` | `apps` | The user apps, SCORCH components, and user schedulers in `<base-dir.apps>/bin` and on `PATH`, and each program on `PATH` that one in the directory hides. |
+| `apps` | `apps` | The user apps, SCORCH components, and user schedulers in `<base-dir.apps>/bin` and on `PATH`, each program on `PATH` that one in the directory hides, and each user app that phēnix runs in place of a built-in app. |
 | `webshark` | `features` | Whether `phenix ui` serves WebShark (it does when it finds a build). |
 | `minimega-captures` | `features` | Whether minimega supports experiment captures (3.4.0 or later). |
 
