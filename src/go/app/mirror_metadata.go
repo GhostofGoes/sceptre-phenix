@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -15,6 +16,9 @@ var (
 	mirrorOVSTokenRegex  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`)
 	mirrorVLANAliasRegex = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
+
+// errMirrorTapNameVersion is wrapped by the error for a tap name in metadata that is not v1 metadata.
+var errMirrorTapNameVersion = errors.New("tapName in mirror app metadata needs `version: v1`")
 
 // validateMirrorOVSToken ensures a metadata-provided value is a single, safe token
 // before it gets interpolated into an ovs-vsctl command. It explicitly rejects
@@ -92,6 +96,16 @@ func extractMirrorMetadata(data map[string]any, defaultBridge string) (MirrorApp
 	}
 
 	if _, ok := data["tapName"]; ok {
+		// only the v1 metadata has a tap name, so the decode of another version does not read the key
+		if version != "v1" {
+			found := "no `version` key"
+			if value, ok := data["version"]; ok {
+				found = fmt.Sprintf("version %v", value)
+			}
+
+			return amd, fmt.Errorf("%w: the metadata has %s", errMirrorTapNameVersion, found)
+		}
+
 		err = validateMirrorOVSToken("tapName", amd.TapName)
 		if err != nil {
 			return amd, err

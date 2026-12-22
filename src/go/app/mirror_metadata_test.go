@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -105,6 +106,28 @@ func TestExtractMirrorMetadataValidatesTapName(t *testing.T) {
 	_, err = extractMirrorMetadata(map[string]any{"version": "v1", "tapName": ""}, "phenix")
 	if err == nil {
 		t.Error("extractMirrorMetadata(empty tapName) = nil error, want an error")
+	}
+}
+
+// A tap name is a key of the v1 metadata. For metadata of another version, the error says that the key needs
+// version v1. It said that the tap name was empty.
+func TestExtractMirrorMetadataTapNameNeedsV1(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]map[string]any{
+		"no version":                 {"tapName": "capture"},
+		"version v0":                 {"version": "v0", "tapName": "capture", "directGRE": map[string]any{}},
+		"a version that is a number": {"version": 1, "tapName": "capture"},
+	}
+
+	for name, data := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := extractMirrorMetadata(data, "phenix"); !errors.Is(err, errMirrorTapNameVersion) {
+				t.Errorf("extractMirrorMetadata(%v) error = %v, want %v", data, err, errMirrorTapNameVersion)
+			}
+		})
 	}
 }
 
