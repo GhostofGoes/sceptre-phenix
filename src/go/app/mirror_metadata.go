@@ -53,6 +53,17 @@ func mirrorMetadataVersion(md map[string]any) string {
 	return "v0"
 }
 
+// mirrorHasKey tells if data has key in any letter case.
+func mirrorHasKey(data map[string]any, key string) bool {
+	for name := range data {
+		if strings.EqualFold(name, key) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // extractMirrorMetadata decodes the app metadata, applies defaults (defaultBridge is
 // the experiment's default bridge) and validates the result, so a defaulted
 // value is checked like one from the scenario.
@@ -95,7 +106,8 @@ func extractMirrorMetadata(data map[string]any, defaultBridge string) (MirrorApp
 		return amd, err
 	}
 
-	if _, ok := data["tapName"]; ok {
+	// the decode reads a key in any letter case, so this check does too
+	if mirrorHasKey(data, "tapName") {
 		// only the v1 metadata has a tap name, so the decode of another version does not read the key
 		if version != "v1" {
 			found := "no `version` key"

@@ -131,6 +131,27 @@ func TestExtractMirrorMetadataTapNameNeedsV1(t *testing.T) {
 	}
 }
 
+// The decode of the metadata reads the tap name key in any letter case, and so do the checks of the tap name. A
+// key such as tapname skipped them.
+func TestExtractMirrorMetadataChecksTapNameInAnyLetterCase(t *testing.T) {
+	t.Parallel()
+
+	amd, err := extractMirrorMetadata(map[string]any{"version": "v1", "TapName": "capture"}, "phenix")
+	if err != nil || amd.TapName != "capture" {
+		t.Errorf("extractMirrorMetadata(TapName capture) = %q, %v, want capture, nil", amd.TapName, err)
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"version": "v1", "tapname": "a b -- x"}, "phenix")
+	if err == nil {
+		t.Error("extractMirrorMetadata(tapname with spaces) error = nil, want an error")
+	}
+
+	_, err = extractMirrorMetadata(map[string]any{"tapname": "capture"}, "phenix")
+	if !errors.Is(err, errMirrorTapNameVersion) {
+		t.Errorf("extractMirrorMetadata(tapname without a version) error = %v, want %v", err, errMirrorTapNameVersion)
+	}
+}
+
 func TestMirrorUpgradeLeavesTapNameUnset(t *testing.T) {
 	t.Parallel()
 
