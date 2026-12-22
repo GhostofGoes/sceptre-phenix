@@ -173,7 +173,10 @@ you can install the package with `pip install -e src/python`.
 2. If your app is Go code that imports `phenix-apps/util`, copy the helpers
    that you use into your app. The
    [archived repository](https://github.com/sandialabs/sceptre-phenix-apps/tree/main/src/go/util)
-   has them.
+   has them. The
+   [Go example app](https://github.com/sandialabs/sceptre-phenix/tree/main/examples/go)
+   reads the experiment with the phēnix packages, and it writes its log with
+   `log/slog`.
 3. If you build a custom image only to add your app, you can stop. Install
    the app in the running container as
    [Adding Apps at Runtime](apps.md#adding-apps-at-runtime)

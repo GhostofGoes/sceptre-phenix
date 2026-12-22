@@ -14,7 +14,7 @@ First, create a dummy input file. phēnix apps expect the experiment configurati
 > **Note**: The `make run-*` commands used below generate this input automatically, but creating this file is useful for manual testing.
 
 ```bash
-echo '{"apiVersion": "phenix.sandia.gov/v1", "kind": "Experiment", "spec": {"experimentName": "tutorial-exp", "baseDir": "/tmp/tutorial", "scenario": {"apps": [{"name": "example", "hosts": []}]}}}' > input.json
+echo '{"spec": {"experimentName": "tutorial-exp", "baseDir": "/tmp/tutorial", "scenario": {"apps": [{"name": "example", "hosts": []}]}}}' > input.json
 ```
 
 ## 2. Running a Python App
@@ -40,7 +40,7 @@ The [`protonuke`](../src/python/phenix_apps/apps/protonuke) app is a small offic
 
     ```bash
     mkdir -p /tmp/tutorial/startup
-    echo '{"apiVersion": "phenix.sandia.gov/v1", "kind": "Experiment", "spec": {"experimentName": "tutorial-exp", "baseDir": "/tmp/tutorial", "topology": {"nodes": [{"type": "VirtualMachine", "general": {"hostname": "client"}, "hardware": {"os_type": "linux"}}]}, "scenario": {"apps": [{"name": "protonuke", "hosts": [{"hostname": "client", "metadata": {"args": "-http 192.168.1.254"}}]}]}}}' > protonuke.json
+    echo '{"spec": {"experimentName": "tutorial-exp", "baseDir": "/tmp/tutorial", "topology": {"nodes": [{"type": "VirtualMachine", "general": {"hostname": "client"}, "hardware": {"os_type": "linux"}}]}, "scenario": {"apps": [{"name": "protonuke", "hosts": [{"hostname": "client", "metadata": {"args": "-http 192.168.1.254"}}]}]}}}' > protonuke.json
     ```
 
 3. **Run the App**:
