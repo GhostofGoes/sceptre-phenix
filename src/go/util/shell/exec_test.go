@@ -224,9 +224,13 @@ func TestExecCommandLongLines(t *testing.T) {
 	testenv.RequireCommands(t, "sh")
 
 	const (
+		limit   = 1 << 20
 		long    = 100 << 10 // over bufio.MaxScanTokenSize
-		tooLong = 65 << 20  // over the ExecCommand line limit
+		tooLong = 2 << 20   // over the line limit of the test
 	)
+
+	// a smaller limit than the default keeps the output, and the test, small
+	shell.SetMaxLineSize(t, limit)
 
 	lines := fmt.Sprintf("printf '%%%ds\\nafter\\n' ''; printf '%%%ds\\nend\\n' ''", long, tooLong)
 	longLine := strings.Repeat(" ", long)
