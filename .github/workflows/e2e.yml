@@ -20,6 +20,7 @@ on:
       - 'docker/**'
       - 'scripts/api-docs.sh'
       - 'scripts/ci-start-phenix-ui.sh'
+      - 'scripts/ci-rebase-only.sh'
       - '.github/workflows/e2e.yml'
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
@@ -42,10 +43,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    # A draft pull request waits until it is ready for review. With the ci-full
-    # label, each push to a draft runs.
+  # Looks for a push that only rebased the pull request after this workflow
+  # passed. In all other cases, and in any doubt, the jobs below run.
+  plan:
     if: >-
+      github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+      !github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'ci-full')
+    name: E2E plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.rebase.outputs.run }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2.24.0
+        with:
+          egress-policy: audit
+      - name: Check out the repo
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a push that only rebased
+        id: rebase
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: e2e.yml
+          BASE: ${{ github.event.pull_request.base.ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+        run: ./scripts/ci-rebase-only.sh
+
+  build:
+    needs: plan
+    # Waits for a draft to be ready for review, and skips a push that only
+    # rebased. With the ci-full label, each push runs.
+    if: >-
+      !cancelled() && needs.plan.outputs.run != 'false' &&
       github.event.action != 'closed' &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
       contains(github.event.pull_request.labels.*.name, 'ci-full'))
@@ -185,6 +223,8 @@ jobs:
   test:
     name: E2E ${{ matrix.name }}
     needs: build
+    # plan is often skipped, which makes the implicit success() false.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     # About two times the slowest job seen (19 minutes, with a 15 minute npm ci stall).
     timeout-minutes: 40
@@ -245,6 +285,7 @@ jobs:
   servers:
     name: E2E Read-only, auth, and multi-user
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
@@ -353,7 +394,7 @@ jobs:
   perf:
     name: UI Performance (bundle budgets, Lighthouse)
     needs: build
-    if: needs.build.outputs.ui == 'true'
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

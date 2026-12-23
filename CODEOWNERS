@@ -26,6 +26,7 @@
 /examples/              @glattercj @nblair2 @GhostofGoes
 /scripts/               @glattercj
 /scripts/go-fuzz.sh     @GhostofGoes
+/scripts/ci-rebase-only.sh @GhostofGoes
 /scripts/go-test-split.sh @GhostofGoes
 /scripts/vuln-report.sh @GhostofGoes
 /scripts/check-changelog.sh @cmulk @nblair2 @GhostofGoes

@@ -48,10 +48,13 @@ outside its unit tests in `src/js/test/`, `src/go/web/`, `src/go/api/`,
 `src/go/store/`, `src/go/cmd/`, `src/go/types/builder/`,
 `src/go/types/version/`, the Go module files (`src/go/go.mod`, `go.sum`),
 the `Makefile`, `docker/`, `scripts/api-docs.sh`,
-`scripts/ci-start-phenix-ui.sh` or the workflow itself (its path filters).
+`scripts/ci-start-phenix-ui.sh`, `scripts/ci-rebase-only.sh` or the workflow
+itself (its path filters).
 
 The pull request run of a draft waits until the draft is marked ready for
-review. A draft that has the `ci-full` label runs on each push. On a pull
+review. A draft that has the `ci-full` label runs on each push. A push that
+only rebases a pull request does not repeat the pull request run when it
+passed for the previous commit (the `plan` job, `scripts/ci-rebase-only.sh`). On a pull
 request, the Firefox, axe and
 `perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
 Go files that serve the UI bundle (`server.go`, `compress*.go` and
