@@ -132,10 +132,9 @@ COPY Makefile ./
 COPY src/go ./src/go
 
 # The Go build cache is a cache mount, not a layer: a later build on the same
-# builder compiles only the packages that changed, for any commit. sharing=locked
-# makes a step wait for the mount: with the default, it can get a new, empty one.
+# builder compiles only the packages that changed, for any commit.
 # generate-go only: jsbuilder renders the API reference, and this stage has no Node.js.
-RUN --mount=type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=phenix-go-build,target=/root/.cache/go-build \
   make generate-go
 
 COPY --from=jsbuilder /phenix/src/js/dist ./src/js/dist
@@ -151,10 +150,10 @@ ARG PHENIX_REPO
 # already produced both and this image has no Node.js). make builds for the
 # host, so GOOS=linux only states it; GOARCH stays the platform of this stage.
 RUN --mount=type=bind,source=.git,target=/phenix/.git \
-  --mount=type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build \
+  --mount=type=cache,id=phenix-go-build,target=/root/.cache/go-build \
   COMMIT=${PHENIX_COMMIT} TAG=${PHENIX_TAG} REPO=${PHENIX_REPO} make bin/phenix SKIP_UI=1 SKIP_API_DOCS=1 GOOS=linux
 RUN --mount=type=bind,source=.git,target=/phenix/.git \
-  --mount=type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build \
+  --mount=type=cache,id=phenix-go-build,target=/root/.cache/go-build \
   COMMIT=${PHENIX_COMMIT} make -C src/go phenix-tunneler
 
 

@@ -14,7 +14,7 @@ fi
 mode="$1"
 dir="$2"
 dockerfile="$(dirname "$0")/../docker/Dockerfile"
-mount="type=cache,id=phenix-go-build,sharing=locked,target=/root/.cache/go-build"
+mount="type=cache,id=phenix-go-build,target=/root/.cache/go-build"
 
 # The helper builds use the image of the gobuilder stage, which the image build pulls in any case.
 image="$(sed -n 's/^FROM \(.*\) AS gobuilder$/\1/p' "$dockerfile")"
