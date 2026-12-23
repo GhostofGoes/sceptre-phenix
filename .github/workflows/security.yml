@@ -6,6 +6,14 @@ on:
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
     types: [opened, synchronize, reopened, closed]
+    # what govulncheck and npm audit read; the weekly run scans all of it
+    paths:
+      - 'src/go/**'
+      - 'examples/go/**'
+      - 'src/js/**/package.json'
+      - 'src/js/**/package-lock.json'
+      - 'scripts/vuln-report.sh'
+      - '.github/workflows/security.yml'
   schedule:
     - cron: '23 7 * * 1'
   workflow_dispatch:
@@ -46,12 +54,26 @@ jobs:
       - name: Generate code
         working-directory: src/go
         run: make generate
+      - name: Restore govulncheck
+        uses: actions/cache/restore@v6.1.0
+        id: govulncheck-cache
+        with:
+          path: ~/go/bin/govulncheck
+          key: govulncheck-${{ runner.os }}-${{ runner.arch }}-go${{ env.GO_VERSION }}-${{ env.GOVULNCHECK_VERSION }}
       - name: Install govulncheck
+        if: steps.govulncheck-cache.outputs.cache-hit != 'true'
         env:
           GOTOOLCHAIN: auto
-        run: |
-          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+      # Every pull request can read a cache of main, so only main saves.
+      - name: Save govulncheck
+        if: github.ref == 'refs/heads/main' && steps.govulncheck-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/go/bin/govulncheck
+          key: ${{ steps.govulncheck-cache.outputs.cache-primary-key }}
+      - name: Add the Go tools to PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Run govulncheck
         continue-on-error: true
         run: scripts/vuln-report.sh go

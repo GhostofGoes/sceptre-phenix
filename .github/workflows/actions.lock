@@ -72,6 +72,7 @@ workflows:
         - 'robgonnella/releasaurus@v1.4.1'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/security.yml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
         - 'actions/setup-node@v7.1.0'
