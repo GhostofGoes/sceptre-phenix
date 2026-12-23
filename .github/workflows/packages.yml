@@ -246,12 +246,12 @@ jobs:
 
       - name: Take the Go build cache out of the builder
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' && !env.RELEASE_TAG &&
+          github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci-go-build-caches-probe') && !env.RELEASE_TAG &&
           steps.go-build-cache.outputs.cache-hit != 'true'
         run: ./scripts/ci-image-go-cache.sh extract "$RUNNER_TEMP/image-go-build"
       - name: Save the Go build cache of the image
         if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' && !env.RELEASE_TAG &&
+          github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci-go-build-caches-probe') && !env.RELEASE_TAG &&
           steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
