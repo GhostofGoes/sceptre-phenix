@@ -1,14 +1,23 @@
 name: Podman
 
 # Builds docker/Dockerfile with Podman and runs the result, so the image keeps
-# working for Podman users. It runs on every push to main, but on a pull
-# request only when the container files change. Nothing is published.
+# working for Podman users. It runs when the container files change, on a push
+# to main or a pull request (a draft needs the ci-full label), and weekly for
+# all other changes. Nothing is published.
 on:
   push:
     branches: [main]
+    paths:
+      - '.dockerignore'
+      - '.github/workflows/podman.yml'
+      - 'docker/Dockerfile'
+      - 'docker/build-webshark.sh'
+      - 'docker/install-certs.sh'
+      - 'podman/**'
+      - 'scripts/api-docs.sh'
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - '.dockerignore'
       - '.github/workflows/podman.yml'
@@ -33,7 +42,12 @@ concurrency:
 
 jobs:
   build-podman:
-    if: github.event.action != 'closed'
+    # A draft pull request waits until it is ready for review. With the ci-full
+    # label, each push to a draft runs.
+    if: >-
+      github.event.action != 'closed' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full'))
     name: Build and Smoke Test Podman Image
     runs-on: ubuntu-latest
     timeout-minutes: 45

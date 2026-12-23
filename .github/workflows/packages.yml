@@ -3,13 +3,13 @@ name: Packages
 # Builds the phenix container image for amd64 and arm64, each on a native
 # runner, and the JIT UI image and Debian package for amd64. A push to any
 # branch publishes the multi-architecture ghcr.io/<owner>/<repo>/phenix:<branch>;
-# pull requests only build and test. release.yml calls this workflow with a
-# release tag to publish the release and `latest` images and attach the .deb
-# and SBOMs to the GitHub release; a manual run given a tag rebuilds and
-# re-attaches packages without moving `latest`.
+# pull requests only build and test, and drafts only with the ci-full label.
+# release.yml calls this workflow with a release tag to publish the release and
+# `latest` images and attach the .deb and SBOMs to the GitHub release; a manual
+# run given a tag rebuilds and re-attaches packages without moving `latest`.
 on:
   push:
-    branches: ['**', '!dependabot/**']
+    branches: ['**', '!dependabot/**', '!dependabot-*']
     paths:
       - '**'
       - '!docs/**'
@@ -24,7 +24,7 @@ on:
   # Other workflows test pull request code; this one rebuilds only for packaging changes.
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     branches: [main]
     paths:
       - '.dockerignore'
@@ -81,7 +81,12 @@ concurrency:
 
 jobs:
   build:
-    if: github.event.action != 'closed'
+    # A draft pull request waits until it is ready for review. With the ci-full
+    # label, each push to a draft runs.
+    if: >-
+      github.event.action != 'closed' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full'))
     name: Build packages (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -99,6 +104,8 @@ jobs:
             runner: ubuntu-24.04-arm
     env:
       PUSH: ${{ github.event_name != 'pull_request' }}
+      # Pull requests scan and list the contents of the amd64 image only.
+      SCAN: ${{ github.event_name != 'pull_request' || matrix.arch == 'amd64' }}
       ARCH: ${{ matrix.arch }}
       # The tunneler builds that phenix serves to clients of every platform
       TUNNELERS: >-
@@ -180,7 +187,8 @@ jobs:
           # Releases and the weekly rebuild start fresh.
           no-cache: ${{ github.event_name == 'schedule' || !!env.RELEASE_TAG }}
           cache-from: type=gha,scope=phenix-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=phenix-${{ matrix.arch }}
+          # Only the pull request itself could use a cache that it saves.
+          cache-to: ${{ env.PUSH == 'true' && format('type=gha,mode=max,scope=phenix-{0}', matrix.arch) || '' }}
 
       - name: Pull the pushed image
         if: env.PUSH == 'true'
@@ -288,6 +296,7 @@ jobs:
       # Report-only, as in security.yml: a finding never fails the build.
       - name: Scan container image
         id: scan
+        if: env.SCAN == 'true'
         continue-on-error: true
         uses: anchore/scan-action@v7.4.3
         with:
@@ -307,6 +316,7 @@ jobs:
       - name: Create the SBOM directories
         run: mkdir -p build/sbom build/sbom-root
       - name: SBOM of the phenix image
+        if: env.SCAN == 'true'
         continue-on-error: ${{ !env.RELEASE_TAG }}
         uses: anchore/sbom-action@v0.24.4
         with:
@@ -339,6 +349,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Upload SBOM artifact
+        if: env.SCAN == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: phenix-sbom-${{ matrix.arch }}
