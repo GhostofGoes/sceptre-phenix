@@ -166,6 +166,8 @@ We welcome suggestions for improvements! Please open an issue to discuss your id
 
 7. **Open a Pull Request**: Go to the original repository and open a [pull request](https://github.com/sandialabs/sceptre-phenix/pulls). Provide a clear description of your changes and reference any related issues.
 
+   A draft pull request from a fork runs the fast checks only. The browser tests and the image builds start when you mark the pull request ready for review. A maintainer can add the `ci-full` label to run them on each push to a draft.
+
 ## Documentation
 
 The phēnix documentation site, [phenix.sceptre.dev](https://phenix.sceptre.dev), is built from the [`docs/`](../docs/) directory of this repository with [Material for MkDocs](https://squidfunk.github.io/mkdocs-material/) and versioned with [mike](https://github.com/jimporter/mike). Pages live in `docs/content/`, and the navigation and site settings live in `docs/mkdocs.yml`.

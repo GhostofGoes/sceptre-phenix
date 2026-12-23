@@ -144,6 +144,11 @@ change it.
   `step-security/harden-runner` in audit mode. Container jobs cannot run it.
 - When you change a tool version, a path filter, or a command, change each
   workflow and each local command that has the same value.
+- A draft pull request does not get the `pull_request` runs of `e2e.yml`,
+  `packages.yml`, or `podman.yml`. They start when the draft is marked ready
+  for review, or on each push when it has the `ci-full` label. On a pull
+  request, the Firefox, axe, and `perf` jobs of `e2e.yml` run only for a UI
+  change. A skipped check is not a passed check.
 - Do not publish artifacts, push images, or create releases. One exception:
   a push of a branch to a fork is allowed, and the workflows of the fork then
   publish packages to the registry of that fork.
