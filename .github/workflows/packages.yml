@@ -196,6 +196,24 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4.4.1
 
+      - name: Get the ISO week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      # The Dockerfile keeps the Go build cache in a cache mount, which is empty
+      # in the builder of a new runner. main saves the mount each week, and the
+      # other builds start from that copy. Releases and the weekly rebuild start fresh.
+      - name: Restore the Go build cache of the image
+        id: go-build-cache
+        if: github.event_name != 'schedule' && !env.RELEASE_TAG
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/image-go-build
+          key: image-go-build-${{ matrix.arch }}-${{ steps.week.outputs.week }}-${{ hashFiles('src/go/go.sum') }}
+          restore-keys: image-go-build-${{ matrix.arch }}-
+      - name: Put the Go build cache into the builder
+        if: steps.go-build-cache.outputs.cache-matched-key != ''
+        run: ./scripts/ci-image-go-cache.sh inject "$RUNNER_TEMP/image-go-build"
+
       # Pull requests load the image. Other builds push it untagged, by digest only,
       # and pull that digest back, so all later steps use the pushed image.
       - name: Build container image
@@ -222,6 +240,20 @@ jobs:
           cache-from: type=gha,scope=phenix-${{ matrix.arch }}
           # Only the pull request itself could use a cache that it saves.
           cache-to: ${{ env.PUSH == 'true' && format('type=gha,mode=max,scope=phenix-{0}', matrix.arch) || '' }}
+
+      - name: Take the Go build cache out of the builder
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' && !env.RELEASE_TAG &&
+          steps.go-build-cache.outputs.cache-hit != 'true'
+        run: ./scripts/ci-image-go-cache.sh extract "$RUNNER_TEMP/image-go-build"
+      - name: Save the Go build cache of the image
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' && !env.RELEASE_TAG &&
+          steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/image-go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
       - name: Pull the pushed image
         if: env.PUSH == 'true'
