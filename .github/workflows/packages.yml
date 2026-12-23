@@ -3,10 +3,10 @@ name: Packages
 # Builds the phenix container image for amd64 and arm64, each on a native
 # runner, and the JIT UI image and Debian package for amd64. A push to any
 # branch publishes the multi-architecture ghcr.io/<owner>/<repo>/phenix:<branch>;
-# pull requests only build and test, and drafts only with the ci-full label.
-# release.yml calls this workflow with a release tag to publish the release and
-# `latest` images and attach the .deb and SBOMs to the GitHub release; a manual
-# run given a tag rebuilds and re-attaches packages without moving `latest`.
+# pull requests only build and test. release.yml calls this workflow with a
+# release tag to publish the release and `latest` images and attach the .deb
+# and SBOMs to the GitHub release; a manual run given a tag rebuilds and
+# re-attaches packages without moving `latest`.
 on:
   push:
     branches: ['**', '!dependabot/**', '!dependabot-*']
@@ -24,7 +24,7 @@ on:
   # Other workflows test pull request code; this one rebuilds only for packaging changes.
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
-    types: [opened, synchronize, reopened, ready_for_review, closed]
+    types: [opened, synchronize, reopened, closed]
     branches: [main]
     paths:
       - '.dockerignore'
@@ -85,7 +85,6 @@ jobs:
   plan:
     if: >-
       github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
-      !github.event.pull_request.draft &&
       !contains(github.event.pull_request.labels.*.name, 'ci-full')
     name: Packages plan
     runs-on: ubuntu-latest
@@ -118,13 +117,9 @@ jobs:
 
   build:
     needs: plan
-    # Waits for a draft to be ready for review, and skips a push that only
-    # rebased. With the ci-full label, each push runs.
-    if: >-
-      !cancelled() && needs.plan.outputs.run != 'false' &&
-      github.event.action != 'closed' &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
-      contains(github.event.pull_request.labels.*.name, 'ci-full'))
+    # Skips a push that only rebased. With the ci-full label, each push runs.
+    # A draft builds like any other pull request.
+    if: ${{ !cancelled() && needs.plan.outputs.run != 'false' && github.event.action != 'closed' }}
     name: Build packages (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
