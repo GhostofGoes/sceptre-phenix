@@ -20,9 +20,10 @@ finish() {
 # diff_id <sha>: prints the patch id of the changes in <sha> since its merge base with BASE.
 # --verbatim is --stable that also counts whitespace, which has a meaning in YAML and Python.
 # The id holds no line numbers: it does not see a hunk that moves between two places with the same context.
+# patch-id skips the "diff --git" line that follows a binary file, so sed gives it each such line two times.
 diff_id() {
   gh api -H "Accept: application/vnd.github.diff" "repos/$REPO/compare/$BASE...$1" |
-    git patch-id --verbatim | cut -d ' ' -f 1
+    LC_ALL=C sed '/^diff --git /p' | git patch-id --verbatim | cut -d ' ' -f 1
 }
 
 for name in REPO WORKFLOW BASE BEFORE AFTER; do

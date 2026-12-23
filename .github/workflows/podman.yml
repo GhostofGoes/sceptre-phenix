@@ -2,8 +2,8 @@ name: Podman
 
 # Builds docker/Dockerfile with Podman and runs the result, so the image keeps
 # working for Podman users. It runs when the container files change, on a push
-# to main or a pull request (a draft needs the ci-full label), and weekly for
-# all other changes. Nothing is published.
+# to main or a pull request into main (a draft needs the ci-full label), and
+# weekly for all other changes. Nothing is published.
 on:
   push:
     branches: [main]
@@ -19,6 +19,8 @@ on:
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
     types: [opened, synchronize, reopened, ready_for_review, closed]
+    # main only: the plan job takes a pass for a head commit as a pass against this base
+    branches: [main]
     paths:
       - '.dockerignore'
       - '.github/workflows/podman.yml'

@@ -25,6 +25,8 @@ on:
   pull_request:
     # closed: only to cancel this PR's runs (see concurrency); jobs skip it
     types: [opened, synchronize, reopened, ready_for_review, closed]
+    # main only: the plan job takes a pass for a head commit as a pass against this base
+    branches: [main]
     paths: *paths
   workflow_dispatch:
 

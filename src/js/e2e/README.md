@@ -51,8 +51,8 @@ the `Makefile`, `docker/`, `scripts/api-docs.sh`,
 `scripts/ci-start-phenix-ui.sh`, `scripts/ci-rebase-only.sh` or the workflow
 itself (its path filters).
 
-The pull request run of a draft waits until the draft is marked ready for
-review. A draft that has the `ci-full` label runs on each push. A push that
+Only a pull request into `main` gets a pull request run. The pull request run
+of a draft waits until the draft is marked ready for review. A draft that has the `ci-full` label runs on each push. A push that
 only rebases a pull request does not repeat the pull request run when it
 passed for the previous commit (the `plan` job, `scripts/ci-rebase-only.sh`). On a pull
 request, the Firefox, axe and
