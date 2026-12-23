@@ -2,6 +2,7 @@
 # CI only: moves the Go build cache of the phenix image between a tar file and the cache mount of the buildx builder.
 # Usage: scripts/ci-image-go-cache.sh inject|extract <dir>
 # inject puts <dir>/go-build.tar into the mount before the image build. extract writes the mount to that file after it.
+# inject also sets trim.txt to now: if not, the first go build command deletes each entry that is more than 5 days old.
 
 set -euo pipefail
 
@@ -30,7 +31,7 @@ if [ "$mode" = inject ]; then
   # The build context is <dir>, and the bind mount shows it at /seed.
   docker buildx build --progress=plain --file - "$dir" << DOCKERFILE
 FROM $image
-RUN --mount=$mount --mount=type=bind,target=/seed echo $stamp && tar -xf /seed/go-build.tar -C /root/.cache/go-build
+RUN --mount=$mount --mount=type=bind,target=/seed echo $stamp && tar -xf /seed/go-build.tar -C /root/.cache/go-build && date +%s > /root/.cache/go-build/trim.txt
 DOCKERFILE
   exit 0
 fi

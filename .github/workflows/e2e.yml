@@ -200,6 +200,11 @@ jobs:
           path: ~/.cache/go-build
           key: go-e2e-build-${{ runner.os }}-${{ steps.week.outputs.week }}-${{ hashFiles('src/go/go.sum') }}
           restore-keys: go-e2e-build-${{ runner.os }}-
+      # Go deletes each cache entry that is more than 5 days old at the end of
+      # its first build command. The run that saves the cache keeps that trim.
+      - name: Keep Go from trimming the restored cache
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true'
+        run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
       - name: Install system dependencies
         run: sudo apt-get update -q && sudo apt-get install -y protobuf-compiler
       - name: Install UI dependencies

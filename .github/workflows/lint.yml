@@ -94,6 +94,11 @@ jobs:
           path: ~/.cache/golangci-lint
           key: golangci-lint-${{ runner.os }}-${{ steps.week.outputs.week }}-${{ hashFiles('src/go/prek.toml', 'examples/go/prek.toml', 'src/go/go.sum', 'examples/go/go.sum', 'src/go/.golangci.yml') }}
           restore-keys: golangci-lint-${{ runner.os }}-
+      # golangci-lint deletes each cache entry that is more than 5 days old when
+      # its first process ends. The run that saves the cache keeps that trim.
+      - name: Keep golangci-lint from trimming the restored cache
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.golangci-cache.outputs.cache-hit == 'true'
+        run: mkdir -p ~/.cache/golangci-lint && date +%s > ~/.cache/golangci-lint/trim.txt
       - name: Install prek
         run: |
           curl --proto '=https' --tlsv1.2 -LsSf https://github.com/j178/prek/releases/download/v0.4.14/prek-installer.sh | sh

@@ -210,8 +210,11 @@ jobs:
           path: ${{ runner.temp }}/image-go-build
           key: image-go-build-${{ matrix.arch }}-${{ steps.week.outputs.week }}-${{ hashFiles('src/go/go.sum') }}
           restore-keys: image-go-build-${{ matrix.arch }}-
+      # The run that saves starts from an empty mount, so the copy does not grow.
       - name: Put the Go build cache into the builder
-        if: steps.go-build-cache.outputs.cache-matched-key != ''
+        if: >-
+          steps.go-build-cache.outputs.cache-matched-key != '' &&
+          (github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true')
         run: ./scripts/ci-image-go-cache.sh inject "$RUNNER_TEMP/image-go-build"
 
       # Pull requests load the image. Other builds push it untagged, by digest only,
