@@ -188,9 +188,22 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: src/go/go.sum
+      - name: Get the ISO week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      # The setup-go cache changes only with go.sum, so its builds get stale.
+      # main saves this one each week, with the phenix build of this job.
+      - name: Restore the Go build cache
+        uses: actions/cache/restore@v6.1.0
+        id: go-build-cache
+        with:
+          path: ~/.cache/go-build
+          key: go-e2e-build-${{ runner.os }}-${{ steps.week.outputs.week }}-${{ hashFiles('src/go/go.sum') }}
+          restore-keys: go-e2e-build-${{ runner.os }}-
       # Go deletes each cache entry that is more than 5 days old at the end of
-      # its first build command, and the setup-go cache is older than that.
+      # its first build command. The run that saves the cache keeps that trim.
       - name: Keep Go from trimming the restored cache
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true'
         run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
       - name: Install system dependencies
         run: sudo apt-get update -q && sudo apt-get install -y protobuf-compiler
@@ -215,6 +228,12 @@ jobs:
             mv bin/phenix "e2e-bin/phenix-$auth"
             echo "::endgroup::"
           done
+      - name: Save the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
       - name: Package build
         # tar keeps the executable bit, which upload-artifact drops
         run: tar -cf phenix-e2e.tar e2e-bin src/js/dist

@@ -27,6 +27,7 @@ workflows:
         - 'actions/upload-pages-artifact@v5.0.0'
         - 'step-security/harden-runner@v2.24.0'
     '.github/workflows/e2e.yml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-go@v7.1.0'
