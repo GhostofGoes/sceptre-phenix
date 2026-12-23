@@ -41,3 +41,5 @@ func newVersionCmd() *cobra.Command {
 func init() { //nolint:gochecknoinits // cobra command
 	addCommandToRoot(newVersionCmd(), true)
 }
+
+// A comment that changes one package, for the cache measurement of the probe branch.
