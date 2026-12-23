@@ -136,6 +136,7 @@ test:
 # test-split tests it in a go test process of its own, beside the others.
 TEST_FIRST_PKGS ?= ./web
 TEST_REST_PKGS  ?= ./...
+# The value of the go test -p flag for that second process: the packages it tests at one time.
 TEST_REST_P     ?= 3
 
 test-split: export TEST_FIRST_PKGS := $(TEST_FIRST_PKGS)
