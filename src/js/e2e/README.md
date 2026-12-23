@@ -27,29 +27,39 @@ a CI-built binary, a container, or a full range node.
 CI (`.github/workflows/e2e.yml`) builds `bin/phenix` three times in one job,
 with the UI built with `VITE_AUTH=disabled`, `enabled` and `proxy`. The three
 binaries and the `disabled` UI build are the `phenix-e2e` artifact, which the
-`perf` job also uses. Then six jobs run in parallel. Each job, or each step of
-the last job, starts its own `bin/phenix ui` with
+`perf` job also uses. Then up to five jobs run in parallel. Each job, or each
+step of the last job, starts its own `bin/phenix ui` with
 `scripts/ci-start-phenix-ui.sh` against a throw-away store and base directory
 (`--base-dir.phenix`, given to the smoke tests as `E2E_BASE_DIR`) and runs one
 part of the suite:
 
-| Job (step)                         | UI build   | Server                        | Runs                                                           |
-| ---------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
-| Smoke 1/3                          | `disabled` | no flags                      | the `read-only` project                                        |
-| Smoke 2/3 and 3/3                  | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 2 shards |
-| Firefox                            | `disabled` | no flags                      | the `firefox` project without `@axe`                           |
-| Axe scans                          | `disabled` | no flags                      | the `@axe` tests, in Chromium only                             |
-| Auth and multi-user (auth enabled) | `enabled`  | authentication on             | `auth-enabled.spec.js` and `health.spec.js`                    |
-| Auth and multi-user (auth proxy)   | `proxy`    | `--jwt-signing-key proxy-jwt` | the same for proxy, in Chromium only                           |
-| Auth and multi-user (Builder)      | `disabled` | authentication on             | `builder-multi-user.spec.js`, in Chromium                      |
+| Job (step)                                     | UI build   | Server                        | Runs                                                           |
+| ---------------------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
+| Smoke 1/2 and 2/2                              | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 2 shards |
+| Firefox                                        | `disabled` | no flags                      | the `firefox` project without `@axe`                           |
+| Axe scans                                      | `disabled` | no flags                      | the `@axe` tests, in Chromium only                             |
+| Read-only, auth, and multi-user (read-only)    | `disabled` | no flags, empty store         | the `read-only` project without `@axe`                         |
+| Read-only, auth, and multi-user (auth enabled) | `enabled`  | authentication on             | `auth-enabled.spec.js` and `health.spec.js`                    |
+| Read-only, auth, and multi-user (auth proxy)   | `proxy`    | `--jwt-signing-key proxy-jwt` | the same for proxy, in Chromium only                           |
+| Read-only, auth, and multi-user (Builder)      | `disabled` | authentication on             | `builder-multi-user.spec.js`, in Chromium                      |
 
 The workflow runs only for a change that can affect the browser: `src/js/`
 outside its unit tests in `src/js/test/`, `src/go/web/`, `src/go/api/`,
 `src/go/store/`, `src/go/cmd/`, `src/go/types/builder/`,
 `src/go/types/version/`, the Go module files (`src/go/go.mod`, `go.sum`),
 the `Makefile`, `docker/`, `scripts/api-docs.sh`,
-`scripts/ci-start-phenix-ui.sh` or the workflow itself (its path filters). On
-CI, a `test.only` left in a spec fails the run (`forbidOnly`). A test that
+`scripts/ci-start-phenix-ui.sh` or the workflow itself (its path filters).
+
+The pull request run of a draft waits until the draft is marked ready for
+review. A draft that has the `ci-full` label runs on each push. On a pull
+request, the Firefox, axe and
+`perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
+Go files that serve the UI bundle (`server.go`, `compress*.go` and
+`*assets*.go` in `src/go/web/`), `scripts/ci-start-phenix-ui.sh` or the
+workflow itself. The `ci-full` label runs them for any change, and so does a
+push or a manual run.
+
+On CI, a `test.only` left in a spec fails the run (`forbidOnly`). A test that
 fails on CI runs once more. A test that passes only on that retry is flaky,
 and it fails the run too (`failOnFlakyTests`). The trace and screenshot of the
 failed try are in the job's failure artifacts. On CI the Playwright run stops
@@ -111,7 +121,7 @@ no keys and no pointer events.
 | `read-only` | Chromium | the specs that never change the store (routes, performance, health, vlans), in parallel  |
 | `store`     | Chromium | the rest, one at a time once `read-only` finishes                                        |
 | `builder`   | Chromium | the `builder-*.spec.js` specs, in parallel and beside `store`, once `read-only` finishes |
-| `firefox`   | Firefox  | only tests tagged `@cross-browser`, one at a time once `store` and `builder` finish      |
+| `firefox`   | Firefox  | only tests tagged `@cross-browser`, in parallel once `store` and `builder` finish        |
 
 The read-only specs therefore always see the empty store. A failure in
 `read-only` skips `store` and `builder`. With `E2E_AUTH_MODE` set, only that
@@ -121,11 +131,12 @@ tests).
 
 Parallel tests run in 4 workers on CI and half the CPU cores locally; set
 `E2E_WORKERS` to a count or a percentage such as `50%` to override. Tests
-time out after 30 seconds and the Builder tests after 60 seconds; the
-lifecycle spec raises that for its own file.
+time out after 30 seconds, and the tests of the `builder` and `firefox`
+projects after 60 seconds; the lifecycle spec raises that for its own file.
 
-The Builder tests run in parallel with each other and with the `store` specs.
-Every Builder test must therefore create its own users, drafts and configs
+The Builder tests run in parallel with each other and with the `store` specs,
+and the `@cross-browser` tests with each other. Every Builder or
+`@cross-browser` test must therefore create its own users, drafts and configs
 with unique names and must not assume anything about the rest of the server's
 state. The drafts page lists the drafts of other tests too. A test selects and
 deletes only its own drafts, and a test that presses **Select all** never
