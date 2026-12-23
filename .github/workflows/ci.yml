@@ -157,7 +157,9 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: src/go/go.sum
-      - name: PROBE keep the setup-go build cache
+      # Go deletes each cache entry that is more than 5 days old at the end of
+      # its first build command, and the setup-go cache is older than that.
+      - name: Keep Go from trimming the restored cache
         run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
       - uses: actions/setup-node@v7.1.0
         with:

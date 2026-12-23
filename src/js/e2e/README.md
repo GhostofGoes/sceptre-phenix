@@ -124,7 +124,7 @@ no keys and no pointer events.
 | `read-only` | Chromium | the specs that never change the store (routes, performance, health, vlans), in parallel  |
 | `store`     | Chromium | the rest, one at a time once `read-only` finishes                                        |
 | `builder`   | Chromium | the `builder-*.spec.js` specs, in parallel and beside `store`, once `read-only` finishes |
-| `firefox`   | Firefox  | only tests tagged `@cross-browser`, in parallel once `store` and `builder` finish        |
+| `firefox`   | Firefox  | only tests tagged `@cross-browser`, one at a time once `store` and `builder` finish      |
 
 The read-only specs therefore always see the empty store. A failure in
 `read-only` skips `store` and `builder`. With `E2E_AUTH_MODE` set, only that
@@ -134,12 +134,11 @@ tests).
 
 Parallel tests run in 4 workers on CI and half the CPU cores locally; set
 `E2E_WORKERS` to a count or a percentage such as `50%` to override. Tests
-time out after 30 seconds, and the tests of the `builder` and `firefox`
-projects after 60 seconds; the lifecycle spec raises that for its own file.
+time out after 30 seconds and the Builder tests after 60 seconds; the
+lifecycle spec raises that for its own file.
 
-The Builder tests run in parallel with each other and with the `store` specs,
-and the `@cross-browser` tests with each other. Every Builder or
-`@cross-browser` test must therefore create its own users, drafts and configs
+The Builder tests run in parallel with each other and with the `store` specs.
+Every Builder test must therefore create its own users, drafts and configs
 with unique names and must not assume anything about the rest of the server's
 state. The drafts page lists the drafts of other tests too. A test selects and
 deletes only its own drafts, and a test that presses **Select all** never

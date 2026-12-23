@@ -77,7 +77,7 @@ const projects = authMode
         testIgnore: authSpecs,
         grep: crossBrowser,
         dependencies: ['store', 'builder'],
-        timeout: 60000, // most of these are Builder tests
+        workers: 1,
       },
     ];
 
