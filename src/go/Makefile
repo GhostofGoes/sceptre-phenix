@@ -61,6 +61,7 @@ help:
 	@echo "  test-cover         - Run unit tests into coverage.out and print the total"
 	@echo "  test-stress        - Run the concurrency-heavy packages STRESS_COUNT times with -race"
 	@echo "  fuzz               - Run every Go fuzz target for FUZZTIME (default 30s) each"
+	@echo "                       (FUZZ_SHARD=2/4 to run the second of four shards)"
 	@echo "  deadcode           - Fail on unreachable functions not in deadcode-allow.txt"
 	@echo "  deadcode-tests     - List functions that only tests reach (advice only)"
 	@echo ""
