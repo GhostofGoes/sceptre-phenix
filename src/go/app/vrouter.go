@@ -482,21 +482,21 @@ func (v *Vrouter) PreStart(ctx context.Context, exp *types.Experiment) error {
 			"", "",
 		)
 
+		// With the ntp-server label, all routers get the same server.
+		routerNTPAddr := ntpAddr
+
 		if ntpAddr == "" {
 			var err error
 
-			if ntpAddr, err = configureNTP(
-				exp,
-				node.General().Hostname(),
-			); err != nil &&
-				!errors.Is(err, ErrNTPConfigNotFound) {
+			routerNTPAddr, err = configureNTP(exp, node.General().Hostname())
+			if err != nil && !errors.Is(err, ErrNTPConfigNotFound) {
 				return fmt.Errorf("configuring NTP for host %s: %w", node.General().Hostname(), err)
 			}
 		}
 
 		data := map[string]any{
 			"node":     node,
-			"ntp-addr": ntpAddr,
+			"ntp-addr": routerNTPAddr,
 			osTypeVyos: isVyos,
 		}
 
@@ -1114,7 +1114,7 @@ func configureNTP(exp *types.Experiment, hostname string) (string, error) {
 
 				source := hmd.Source.IPAddress(exp)
 
-				if hmd.Client == appNameNTP {
+				if strings.EqualFold(hmd.Client, appNameNTP) {
 					if source == "" {
 						if defaultSource == "" {
 							return "", fmt.Errorf(
