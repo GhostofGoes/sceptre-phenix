@@ -875,6 +875,7 @@ application instead of as a stand-alone executable.
 
 |                  |                                                                                                                                   |
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| [mirror](apps/mirror/README.md) | configure cluster-wide packet mirroring for specific VLANs to a specific interface on a predefined node using GRE tunnels |
 | scorch           | [Scorch](scorch.md) &mdash; **SC**enario **ORCH**estration &mdash; is an automated scenario orchestration framework within phenix |
 | soh              | provide [state of health](state-of-health.md) monitoring for an experiment                                                        |
 | [tap](#tap-app)  | manage host taps (typically used for external network access) for an experiment                                                   |
@@ -1117,7 +1118,8 @@ with an entry point in the `phenix.scale.plugins` group. Install it with
 A program in `<base-dir.apps>/bin` replaces a program of the same name on
 `PATH`. Python also imports a package from `/phenix/apps` before a package of
 the same name in the image. Thus you can replace a bundled app, or the
-`phenix-apps` package, with a fixed version.
+`phenix-apps` package, with a fixed version. A `phenix-app-<name>` program
+also replaces the default app or core app with that name.
 [`phenix doctor`](doctor.md) lists the programs that phēnix finds, and the
 bundled programs that they replace.
 
@@ -1232,9 +1234,7 @@ to `rack2-node3`. The "Developing Plugins" section of the
 
 The
 [`src/python`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python)
-and
-[`src/go/cmd/phenix-app-mirror`](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/cmd/phenix-app-mirror)
-directories of the phēnix repository are home to some user apps that have already been created by the community,
+directory of the phēnix repository is home to some user apps that have already been created by the community,
 including the following. The phēnix Docker image includes them.
 
 | App          | Link                                                                                                         | Description                                                                                                                                                             |
@@ -1244,7 +1244,6 @@ including the following. The phēnix Docker image includes them.
 | [helics](apps/helics/README.md) | [helics source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/helics)       | Aids in the generation of [HELICS](https://helics.org/) broker start scripts and injects them into the appropriate nodes in an experiment                               |
 | [ignition](apps/ignition/README.md) | [ignition source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/ignition)     | Configures an Inductive Automation Ignition Gateway 8.3 SCADA master at experiment start                                                                                |
 | [mgmt_tap](apps/mgmt_tap/README.md) | [mgmt_tap source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/mgmt_tap) | Creates a tap on the management network of an experiment, allowing a user to copy files to and from VMs connected to that network                                       |
-| [mirror](apps/mirror/README.md) | [mirror source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/go/cmd/phenix-app-mirror)                | The mirror app configures cluster-wide packet mirroring for specific VLANs to a specific interface on a predefined node using GRE tunnels. It is written in Golang.     |
 | [nsm](apps/nsm/README.md) | [nsm source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/nsm)             | Configures network security monitoring VMs that run [Malcolm](https://github.com/idaholab/Malcolm) and [parseus](https://github.com/sandialabs/parseus), from the `kali-purple` image |
 | [ot-sim](apps/otsim/README.md) | [otsim source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/otsim)        | Aids in the generation of config files for [OT-sim](https://ot-sim.patsec.dev/)                                                                                         |
 | [protonuke](apps/protonuke/README.md) | [protonuke source](https://github.com/sandialabs/sceptre-phenix/tree/main/src/python/phenix_apps/apps/protonuke)             | Configures the protonuke traffic generator                                                                                                                              |

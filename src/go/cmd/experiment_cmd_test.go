@@ -657,7 +657,7 @@ func TestExpCmdListAppsSchedulers(t *testing.T) { //nolint:paralleltest // repla
 		{
 			args:    []string{"apps"},
 			prefix:  "Apps: ",
-			want:    []string{"tap", "scorch"},
+			want:    []string{"mirror", "tap", "scorch"},
 			wantOut: []string{"ntp", "serial", "startup", "vrouter", "user-shell"},
 		},
 	}

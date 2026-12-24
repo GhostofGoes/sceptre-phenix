@@ -48,7 +48,7 @@ run-go: example-go
 	@echo "NOTE: The Go app adds an 'example-go-processed' annotation to the JSON on STDOUT."
 	@echo "All log messages are written to STDERR."
 	@echo "----------------------------------------------------------------"
-	@echo '{"apiVersion": "phenix.sandia.gov/v1", "kind": "Experiment", "spec": {"experimentName": "manual-run", "baseDir": "/tmp/manual-run", "scenario": {"apps": [{"name": "example", "hosts": []}]}}}' | ./go/example-app running
+	@echo '{"spec": {"experimentName": "manual-run", "baseDir": "/tmp/manual-run", "scenario": {"apps": [{"name": "example", "hosts": []}]}}}' | ./go/example-app running
 	@echo ""
 
 run: run-go

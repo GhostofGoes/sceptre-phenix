@@ -44,6 +44,9 @@
 /src/go/                @activeshadow @glattercj @GhostofGoes @nblair2 @jacdavi @cmulk
 /src/go/api/scorch/     @nblair2 @activeshadow @GhostofGoes
 /src/go/api/workflow/   @glattercj @cmulk
+# The mirror app, from sceptre-phenix-apps
+/src/go/app/mirror*.go  @activeshadow @glattercj @nblair2 @cmulk @GhostofGoes
+/src/go/tmpl/templates/mirror_setup_ovs.tmpl @activeshadow @glattercj @nblair2 @cmulk @GhostofGoes
 # The API reference and the built UI, owned by whoever updates them.
 /src/go/web/public/     @GhostofGoes @nblair2 @jacdavi @activeshadow
 
@@ -73,7 +76,6 @@
 
 # Python apps package, from sceptre-phenix-apps. Authors without write access
 # are listed too; GitHub does not request them.
-/src/go/cmd/phenix-app-mirror/ @activeshadow @glattercj @nblair2 @cmulk
 
 # Python project
 /src/python/AGENTS.md               @GhostofGoes

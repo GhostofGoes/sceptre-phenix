@@ -209,6 +209,35 @@ func TestAppsCheckAppsDir(t *testing.T) {
 	}
 }
 
+// The apps check names each user app program that has the name of a built-in app: phenix runs the program in place
+// of the built-in app.
+func TestAppsCheckNamesProgramsInPlaceOfBuiltInApps(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	bin, path := filepath.Join(root, "bin"), filepath.Join(root, "path")
+
+	mkdirMode(t, bin, 0o755)
+	mkdirMode(t, path, 0o755)
+
+	writeProgram(t, bin, "phenix-app-ntp", "#!/bin/sh\n", 0o755)
+	writeProgram(t, path, "phenix-app-mirror", "#!/bin/sh\n", 0o755)
+	writeProgram(t, path, "phenix-app-sceptre", "#!/bin/sh\n", 0o755)
+
+	env := fakeDoctorEnv(map[string]string{"PATH": path}, false)
+	env.lookPath = lookPathDirs(path)
+
+	got := env.appsCheck(bin)
+	got.Detail = strings.ReplaceAll(got.Detail, bin, "BIN")
+
+	want := "apps: mirror, ntp, sceptre. SCORCH components: none. Schedulers: none. From BIN: phenix-app-ntp. " +
+		"Run in place of a built-in app: phenix-app-mirror, phenix-app-ntp"
+
+	if diff := cmp.Diff(row("", doctorPass, want), got); diff != "" {
+		t.Errorf("appsCheck() mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // userProgramIn finds only a user program, by its file name, in an absolute directory.
 func TestUserProgramIn(t *testing.T) {
 	t.Parallel()

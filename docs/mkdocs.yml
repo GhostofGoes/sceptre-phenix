@@ -126,6 +126,7 @@ nav:
     - Examples: examples.md
     - Scorch: scorch.md
     - State of Health: state-of-health.md
+    - Mirror: apps/mirror/README.md
     # Each page below shows the README of the app or component, from its source directory.
     - User Apps:
       - caldera: apps/caldera/README.md
@@ -133,7 +134,6 @@ nav:
       - helics: apps/helics/README.md
       - ignition: apps/ignition/README.md
       - mgmt_tap: apps/mgmt_tap/README.md
-      - mirror: apps/mirror/README.md
       - nsm: apps/nsm/README.md
       - ot-sim: apps/otsim/README.md
       - protonuke: apps/protonuke/README.md

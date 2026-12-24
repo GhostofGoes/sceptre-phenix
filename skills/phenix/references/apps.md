@@ -18,8 +18,8 @@ documentation is <https://phenix.sceptre.dev/latest/apps/>.
   `serial`, `startup`, and `vrouter`. A scenario entry for one of them only
   adds metadata. A node with the annotation `phenix/default-apps: false` gets
   none of them.
-- **Other built-in apps** run only when the scenario lists them: `scorch`,
-  `soh`, and `tap`.
+- **Other built-in apps** run only when the scenario lists them: `mirror`,
+  `scorch`, `soh`, and `tap`.
 - **User apps** are executables named `phenix-app-<name>`. The phenix image has
   many, such as `caldera`, `ot-sim`, `scale`, `sceptre`, and `wireguard`. Most
   are Python apps, with their source in

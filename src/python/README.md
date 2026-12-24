@@ -6,7 +6,7 @@ A collection of standard applications and Scorch components designed for use wit
 
 ## 📖 Overview
 
-This directory contains the source code for the official phēnix apps written in Python, as the Python package `phenix-apps`. The Go-based [mirror](../go/cmd/phenix-app-mirror) app is part of the phēnix Go module. These apps adhere to the phēnix App Contract:
+This directory contains the source code for the official phēnix apps written in Python, as the Python package `phenix-apps`. These apps adhere to the phēnix App Contract:
 
 1. Accept the **stage** as a single command-line argument.
 2. Accept the **experiment JSON** over `STDIN`.
@@ -64,7 +64,6 @@ make clean        # Clean build artifacts
 | [helics](phenix_apps/apps/helics) | Configures and manages HELICS (Hierarchical Engine for Large-scale Infrastructure Co-Simulation) federates. |
 | [ignition](phenix_apps/apps/ignition) | Configures an Ignition Gateway SCADA master from discovered DNP3 outstations or a hand-authored gateway backup. |
 | [mgmt_tap](phenix_apps/apps/mgmt_tap) | Creates a host tap on the experiment's management network to copy files to and from VMs. |
-| [mirror](../go/cmd/phenix-app-mirror) | Configures cluster-wide packet mirroring to a target node using GRE or ERSPAN tunnels. |
 | [nsm](phenix_apps/apps/nsm) | Configures network security monitoring VMs that run Malcolm and parseus, from the `kali-purple` image. |
 | [otsim](phenix_apps/apps/otsim) | Generates configuration files for OT-sim simulations. |
 | [protonuke](phenix_apps/apps/protonuke) | Injects command-line arguments for the `protonuke` agent service. |
