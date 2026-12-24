@@ -221,8 +221,9 @@
       :per-page="table.perPage"
       :pagination-simple="table.isPaginationSimple"
       :pagination-size="table.paginationSize"
-      default-sort="kind"
-      :loading="isWaiting">
+      :default-sort="[table.sortColumn, table.sortOrder]"
+      :loading="isWaiting"
+      @sort="saveSort">
       <template #empty>
         <section class="section">
           <div class="content has-text-white has-text-centered">
@@ -412,6 +413,7 @@
 </template>
 
 <script>
+  import { getCurrentInstance, toRefs } from 'vue';
   import * as configsApi from '@/api/configs.js';
   import FileSaver from 'file-saver';
   import { roleAllowed } from '@/utils/rbac.js';
@@ -434,6 +436,8 @@
   } from '@/utils/pageLoader.js';
   import { pageFetchers } from '@/utils/pageData.js';
   import { useTable } from '@/utils/useTable.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
+  import { usePhenixStore } from '@/store';
   import TimeWithAge from '@/components/TimeWithAge.vue';
   import ConfigViewer from '@/components/configs/ConfigViewer.vue';
   import {
@@ -464,8 +468,26 @@
       // the server authorizes configs by kind/name (store.Config.FullName)
       const configAllowed = (verb, cfg) =>
         roleAllowed('configs', verb, configKey(cfg));
+      const user = usePhenixStore().username;
+      // a link to a config's viewer shows the list unfiltered
+      const { prefs } = useViewPrefs(
+        'configs',
+        user,
+        { filterKind: null, searchQuery: '' },
+        {
+          rules: { filterKind: [null, ...CONFIG_KINDS] },
+          ignoreSaved:
+            'view' in (getCurrentInstance().proxy.$route?.query ?? {}),
+        },
+      );
       return {
-        ...useTable({ name: 'configs' }),
+        ...useTable({
+          name: 'configs',
+          user,
+          sort: 'kind',
+          sortFields: ['kind', 'metadata.name', 'inUse', 'metadata.updated'],
+        }),
+        ...toRefs(prefs),
         roleAllowed,
         configAllowed,
         configKey,
@@ -479,9 +501,6 @@
         listSettled: false, // whether this visit's own first load has ended
         isWaiting: false, // set while a change is being saved
 
-        //filters
-        filterKind: null,
-        searchQuery: '',
         selectedConfigs: [],
 
         //uploader modal

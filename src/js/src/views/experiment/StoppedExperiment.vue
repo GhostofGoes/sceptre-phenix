@@ -263,6 +263,7 @@
     stoppedExperimentKey,
   } from '@/utils/pageData.js';
   import { useTable } from '@/utils/useTable.js';
+  import { useViewPrefs } from '@/utils/viewPrefs.js';
 
   // the columns the user can hide, each remembered under its own key
   const COLUMN_TOGGLES = [
@@ -327,8 +328,16 @@
         name: 'stopped-vms',
         fields: { total: 0, sortColumn: 'name' },
       });
+      // the tab the user last opened on an experiment page
+      const { prefs } = useViewPrefs(
+        'experiment',
+        usePhenixStore().username,
+        { tab: TAB.VMS },
+        { rules: { tab: Object.values(TAB) } },
+      );
       return {
         table,
+        tabPrefs: prefs,
         ...useColumnVisibility(COLUMN_TOGGLES, () => usePhenixStore().username),
         roleAllowed,
         TAB,
@@ -1130,6 +1139,7 @@
         this.searchName = this.tabSearches[newVal]?.filter ?? '';
         this.searchHistory = this.tabSearches[newVal]?.history ?? [];
         this.syncQuery();
+        this.tabPrefs.tab = newVal;
 
         if (newVal == TAB.VMS) {
           this.updateExperiment();
@@ -1219,7 +1229,13 @@
         bulkPending: null,
         searchHistory: [],
         selectedRows: [],
-        activeTab: tabFromQuery(this.$route.query, this.offeredTabs()),
+        // a link's tab, search or VM wins over the tab the user left
+        activeTab: tabFromQuery(
+          ['tab', 'q', 'vm'].some((key) => key in this.$route.query)
+            ? this.$route.query
+            : this.tabPrefs,
+          this.offeredTabs(),
+        ),
       };
     },
   };
