@@ -448,10 +448,10 @@ jobs:
           name: e2e-artifacts-servers
           path: src/js/e2e/test-results
 
-  # Audits the routes in parts, each on its own runner: a second Lighthouse on
-  # the same one would change the timings. The perf job checks the results.
+  # Does the audits in parts, each on its own runner: a second Lighthouse on the
+  # same one would change the timings. The perf job checks the results.
   lighthouse:
-    name: Lighthouse ${{ matrix.part }}/4
+    name: Lighthouse ${{ matrix.part }}/6
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.ui == 'true' }}
     runs-on: ubuntu-latest
@@ -459,7 +459,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
@@ -489,7 +489,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          LIGHTHOUSE_SHARD=$PART/4 npm run lighthouse:collect
+          LIGHTHOUSE_SHARD=$PART/6 npm run lighthouse:collect
           # The names are timestamps. The part keeps those of two jobs apart.
           for f in .lighthouseci/lhr-*; do
             mv "$f" ".lighthouseci/lhr-$PART${f##*/lhr-}"
@@ -554,7 +554,7 @@ jobs:
           pattern: lighthouse-runs-*
           path: src/js/perf/.lighthouseci
           merge-multiple: true
-      # A Lighthouse job that failed leaves out its routes, which must not pass.
+      # A Lighthouse job that failed leaves out its audits, which must not pass.
       - name: Run Lighthouse CI
         id: lighthouse
         continue-on-error: true
