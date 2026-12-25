@@ -44,6 +44,9 @@ For a value that phenix accepts, the app decides, as the table shows.
 - When the first drive of the node has `inject_partition: 0`,
   `phenix/startup-via-cc` is also on. A node with `do_not_boot` gets no
   delivery through miniccc.
+- `phenix ui` opens the `phenix/startup-autotunnel` forwards, also of an
+  experiment that `phenix experiment start` started, and opens them again
+  after a VM or `phenix ui` restarts. While it does not run, none opens.
 - Through the REST API, `phenix/startup-autotunnel` needs the `create`
   permission on `vms/forwards` for the VMs. The CLI does not check it.
 
