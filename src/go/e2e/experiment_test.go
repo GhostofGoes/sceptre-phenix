@@ -255,7 +255,7 @@ func (e *experiment) waitRunning(timeout time.Duration, vms ...string) {
 }
 
 // node returns a VirtualMachine topology node with one static interface on
-// VLAN vlan, booting image.
+// VLAN vlan, booting image, a real guest's, from a virtio disk.
 func node(hostname, image, vlan, address string) string {
 	return fmt.Sprintf(`
   - type: VirtualMachine
@@ -266,7 +266,7 @@ func node(hostname, image, vlan, address string) string {
       memory: 1024
       os_type: linux
       drives:
-      - image: %s
+      - image: %s%s
     network:
       interfaces:
       - name: eth0
@@ -274,7 +274,7 @@ func node(hostname, image, vlan, address string) string {
         proto: static
         vlan: %s
         address: %s
-        mask: 24`, hostname, image, vlan, address)
+        mask: 24`, hostname, image, guestDisk, vlan, address)
 }
 
 // topology wraps nodes in a Topology config named {{name}}.

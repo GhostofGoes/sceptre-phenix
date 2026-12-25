@@ -79,6 +79,11 @@ func genericImageChecks(hostname, address string) []imageCheck {
 			script: "ls /etc/phenix/startup | sort | tr '\\n' ' '",
 			want:   "1_hostname-start.sh 2_timezone-start.sh 3_interfaces-start.sh",
 		},
+		{
+			name:   "no grub menu after a reset",
+			script: "grep -c 'set timeout=30' /boot/grub/grub.cfg || true",
+			want:   "0",
+		},
 		{name: "phenix base files", script: "grep -c 'Built with phenix image' /etc/motd", want: "1"},
 	}
 }

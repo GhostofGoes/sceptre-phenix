@@ -26,6 +26,14 @@ const (
 	ext4Marker = "e2e-base-marker"
 )
 
+// guestDisk, appended to the image of a drive a guest boots from, attaches it
+// as a virtio disk. On minimega's default, IDE, the BIOS reads the kernel and
+// the initial RAM disk one sector at a time through I/O ports: about 2.7
+// million VM exits, 45 s of a CPU on a GitHub runner, against 6,000 requests
+// on virtio. The hollow VMs and TestImagesSmoke's guests keep the default.
+const guestDisk = `
+        interface: virtio`
+
 // hollowFixtures builds the hollow disk fixtures once per test binary and
 // keeps the result, so that every caller, not only the first, fails when the
 // build failed.

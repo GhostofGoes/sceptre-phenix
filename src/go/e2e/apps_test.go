@@ -2262,6 +2262,11 @@ type appsNIC struct {
 func appsNode(hostname, image string, memory int, nics ...appsNIC) string {
 	var b strings.Builder
 
+	disk := ""
+	if image != ext4Image {
+		disk = guestDisk
+	}
+
 	fmt.Fprintf(&b, `
   - type: VirtualMachine
     general:
@@ -2271,9 +2276,9 @@ func appsNode(hostname, image string, memory int, nics ...appsNIC) string {
       memory: %d
       os_type: linux
       drives:
-      - image: %s
+      - image: %s%s
     network:
-      interfaces:`, hostname, memory, image)
+      interfaces:`, hostname, memory, image, disk)
 
 	if len(nics) == 0 {
 		b.WriteString(" []")
