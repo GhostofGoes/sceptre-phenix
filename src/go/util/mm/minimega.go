@@ -106,15 +106,17 @@ const (
 )
 
 // headnodeTTL is how long a looked-up headnode name is reused before it is
-// looked up again. It rarely changes, but can while phenix keeps running (say,
-// minimega's container is recreated under another name).
+// looked up again. A restart of minimega, whose container can be recreated
+// under another name, ends it sooner.
 const headnodeTTL = 5 * time.Minute
 
-// Cache of the last known good headnode name, and when it was looked up.
+// Cache of the last known good headnode name, when it was looked up, and when
+// the minimega that gave it started (see mmcli.Started).
 var headnode struct { //nolint:gochecknoglobals // process-wide cache
-	mu   sync.Mutex
-	name string
-	at   time.Time
+	mu      sync.Mutex
+	name    string
+	at      time.Time
+	started time.Time
 	// held during a lookup, so concurrent callers share it
 	lookup sync.Mutex
 }
@@ -1668,11 +1670,11 @@ func (m Minimega) GetClusterHosts(schedOnly, diskUsage bool) (Hosts, error) {
 // is always last. diskUsage measures the disk usage (see fillDiskUsage) of the hosts returned, and only of them; without
 // it, each DiskUsage is nil.
 //
-// The full list, shown only to people, is reused for up to clusterHostsTTL, and concurrent calls for it share one set
-// of commands (see flight.Group); a list with disk usage and one without are read and kept apart. Its commands give up
-// once ctx, and that of every other caller waiting for the same list, is done (see Context), and the call then returns
-// an error wrapping ctx's error. When the mesh peers cannot be read (see ErrMeshUnavailable), the full list has the
-// headnode and the peers that answered.
+// The full list, shown only to people, is reused for up to clusterHostsTTL while the same minimega runs, and concurrent
+// calls for it share one set of commands (see flight.Group); a list with disk usage and one without are read and kept
+// apart. Its commands give up once ctx, and that of every other caller waiting for the same list, is done (see
+// Context), and the call then returns an error wrapping ctx's error. When the mesh peers cannot be read (see
+// ErrMeshUnavailable), the full list has the headnode and the peers that answered.
 //
 // A schedOnly call, for VM placement or an app, gives only the hosts VMs can be scheduled on, nil when there are none.
 // It always reads minimega and shares no commands with other callers, so ctx's deadline bounds each of its commands.
@@ -1705,11 +1707,11 @@ func (m Minimega) GetClusterHostsObserved(
 	}
 
 	res, err := clusterHostsFlights.Do(ctx, key, func(ctx context.Context, seal func()) (clusterHosts, error) {
-		at := time.Now()
+		at, started := time.Now(), mmcli.Started()
 
 		hosts, err := getClusterHosts(ctx, seal, diskUsage)
 		if err == nil {
-			recent.put(hosts, at)
+			recent.put(hosts, at, started)
 		}
 
 		return clusterHosts{hosts: hosts, at: at, err: err}, nil
@@ -1789,15 +1791,19 @@ type peerScan struct {
 	err     error
 }
 
+// errNoClusterHosts is the error of a listing of the cluster's hosts when
+// minimega named none, not even the headnode.
+var errNoClusterHosts = errors.New("no cluster hosts found")
+
 // scanClusterHosts reads the cluster's hosts without their disk usage, the
 // headnode last. It reads the headnode and the mesh peers at once, calling
-// started just before the first command is sent.
-func scanClusterHosts(ctx context.Context, started func()) (clusterScan, error) {
+// sent just before the first command is sent.
+func scanClusterHosts(ctx context.Context, sent func()) (clusterScan, error) {
 	var startOnce sync.Once
 
 	start := func() {
-		if started != nil {
-			startOnce.Do(started)
+		if sent != nil {
+			startOnce.Do(sent)
 		}
 	}
 
@@ -1805,8 +1811,10 @@ func scanClusterHosts(ctx context.Context, started func()) (clusterScan, error) 
 
 	go func() { peersRead <- scanPeers(ctx, start) }()
 
+	started := mmcli.Started()
+
 	// Get headnode details. The default namespace only ever spans this node.
-	hosts := processNamespaceHosts(ctx, "minimega", start)
+	hosts, hostErr := processNamespaceHosts(ctx, "minimega", start)
 	peers := <-peersRead
 
 	if err := ended(ctx); err != nil {
@@ -1814,14 +1822,18 @@ func scanClusterHosts(ctx context.Context, started func()) (clusterScan, error) 
 	}
 
 	if len(hosts) == 0 {
-		return clusterScan{hosts: []Host{}, peerErr: nil}, errors.New("no cluster hosts found")
+		if hostErr != nil {
+			return clusterScan{hosts: []Host{}, peerErr: nil}, fmt.Errorf("%w: %w", errNoClusterHosts, hostErr)
+		}
+
+		return clusterScan{hosts: []Host{}, peerErr: nil}, errNoClusterHosts
 	}
 
 	head := hosts[0]
 	head.Schedulable = false
 	head.Headnode = true
 
-	rememberHeadnode(head.Name)
+	rememberHeadnode(head.Name, started)
 
 	if peers.err != nil {
 		return clusterScan{}, peers.err
@@ -1918,10 +1930,14 @@ func schedulableHosts(hosts Hosts) Hosts {
 // it, without their disk usage. Its command gives up once ctx is done, and
 // the call then returns an error wrapping ctx's error.
 func (Minimega) GetNamespaceHosts(ctx context.Context, ns string) (Hosts, error) {
-	hosts := processNamespaceHosts(ctx, ns, nil)
+	hosts, err := processNamespaceHosts(ctx, ns, nil)
 
 	if err := ended(ctx); err != nil {
 		return nil, err
+	}
+
+	if err != nil {
+		plog.Error(plog.TypeSystem, "some hosts of a namespace did not answer", "ns", ns, "err", err)
 	}
 
 	for i := range hosts {
@@ -1932,47 +1948,54 @@ func (Minimega) GetNamespaceHosts(ctx context.Context, ns string) (Hosts, error)
 }
 
 // Headnode returns the name of the host phenix's minimega runs on. It is
-// looked up at most once every headnodeTTL; when a lookup fails, the last
-// known name (if any) is returned.
+// looked up at most once every headnodeTTL for one run of minimega; when a
+// lookup fails, the last known name (if any) is returned.
 func (Minimega) Headnode() string {
-	headnode.mu.Lock()
-	name, at := headnode.name, headnode.at
-	headnode.mu.Unlock()
-
-	if name != "" && time.Since(at) < headnodeTTL {
+	if name, ok := knownHeadnode(); ok {
 		return name
 	}
 
 	headnode.lookup.Lock()
 	defer headnode.lookup.Unlock()
 
-	headnode.mu.Lock()
-	name, at = headnode.name, headnode.at
-	headnode.mu.Unlock()
-
 	// another caller looked it up while this one waited
-	if name != "" && time.Since(at) < headnodeTTL {
+	if name, ok := knownHeadnode(); ok {
 		return name
 	}
 
+	started := mmcli.Started()
+
 	// Get headnode details
-	hosts := processNamespaceHosts(context.Background(), "minimega", nil)
+	hosts, err := processNamespaceHosts(context.Background(), "minimega", nil)
 
 	if len(hosts) == 0 {
-		// hosts is empty on any mmcli failure, fall back to the last known
-		// headnode, if any
+		plog.Error(plog.TypeSystem, "minimega did not give the headnode's name", "err", err)
+
+		// fall back to the last known headnode, if any
 		headnode.mu.Lock()
 		defer headnode.mu.Unlock()
 
 		return headnode.name
 	}
 
-	return rememberHeadnode(hosts[0].Name)
+	return rememberHeadnode(hosts[0].Name, started)
+}
+
+// knownHeadnode returns the cached headnode name, and whether it is good
+// still.
+func knownHeadnode() (string, bool) {
+	started := mmcli.Started()
+
+	headnode.mu.Lock()
+	defer headnode.mu.Unlock()
+
+	return headnode.name, headnode.name != "" && time.Since(headnode.at) < headnodeTTL && headnode.started.Equal(started)
 }
 
 // rememberHeadnode caches the headnode's name, as `host` in the default
-// namespace reported it, and returns it as cached.
-func rememberHeadnode(name string) string {
+// namespace reported it for the minimega that started at started, and returns
+// it as cached.
+func rememberHeadnode(name string, started time.Time) string {
 	// Trim host name suffixes (like -minimega, or -phenix) potentially added to
 	// Docker containers by Docker Compose config.
 	name = common.TrimHostnameSuffixes(name)
@@ -1980,7 +2003,7 @@ func rememberHeadnode(name string) string {
 	headnode.mu.Lock()
 	defer headnode.mu.Unlock()
 
-	headnode.name, headnode.at = name, time.Now()
+	headnode.name, headnode.at, headnode.started = name, time.Now(), started
 
 	return name
 }
@@ -2919,17 +2942,18 @@ func deleteFile(path string) error {
 	return nil
 }
 
-func processNamespaceHosts(ctx context.Context, namespace string, started func()) Hosts {
+// processNamespaceHosts returns the hosts of the namespace that answered `host`
+// in it, with the errors of the others.
+func processNamespaceHosts(ctx context.Context, namespace string, started func()) (Hosts, error) {
 	cmd := mmcli.NewNamespacedCommand(namespace)
 	cmd.Command = hostColumn
 
-	return processHosts(ctx, nsLine(namespace), cmd, started)
-}
+	rows, err := mmcli.RunTabularReadOnlyChecked(ctx, nsLine(namespace), cmd, started)
+	if err != nil {
+		return parseHosts(rows), fmt.Errorf("listing the hosts of namespace %s: %w", namespace, err)
+	}
 
-// processHosts runs cmd, `host` or a command that forwards it to other nodes,
-// in line, and reads one Host from each row of its answer.
-func processHosts(ctx context.Context, line mmcli.ReadLine, cmd *mmcli.Command, started func()) Hosts {
-	return parseHosts(mmcli.RunTabularReadOnlyStarted(ctx, line, cmd, started))
+	return parseHosts(rows), nil
 }
 
 // parseHosts reads one Host from each row of a `host` answer. A minimega
