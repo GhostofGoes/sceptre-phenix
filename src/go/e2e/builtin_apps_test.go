@@ -170,6 +170,10 @@ func (n builtinNode) yaml() string {
       drives:
       - image: %s`, kind, n.host, memory, osType, n.image)
 
+	if n.image == cfg.tools || n.image == cfg.router {
+		b.WriteString(guestDisk)
+	}
+
 	if n.partition > 0 {
 		fmt.Fprintf(&b, "\n        inject_partition: %d", n.partition)
 	}
