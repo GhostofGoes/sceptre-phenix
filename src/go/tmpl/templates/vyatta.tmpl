@@ -189,15 +189,21 @@ set protocols ospf redistribute connected
     {{- end }}
 # --------------------------------- IPsec ---------------------------------
     {{- if $ipsec }}
-set vpn ipsec esp-group ESP-1W lifetime 1800
-set vpn ipsec esp-group ESP-1W mode tunnel
-set vpn ipsec esp-group ESP-1W pfs enable
-set vpn ipsec esp-group ESP-1W proposal 1 encryption aes256
-set vpn ipsec esp-group ESP-1W proposal 1 hash sha1
-set vpn ipsec ike-group IKE-1W key-exchange ikev2
-set vpn ipsec ike-group IKE-1W lifetime 3600
-set vpn ipsec ike-group IKE-1W proposal 1 encryption aes256
-set vpn ipsec ike-group IKE-1W proposal 1 hash sha1
+        {{- /* pfs enable takes the DH group of the first proposal of the ike-group */}}
+        {{- range $group := $ipsec.Groups }}
+set vpn ipsec esp-group ESP-{{ $group.Name }} lifetime 1800
+set vpn ipsec esp-group ESP-{{ $group.Name }} mode tunnel
+set vpn ipsec esp-group ESP-{{ $group.Name }} pfs enable
+set vpn ipsec esp-group ESP-{{ $group.Name }} proposal 1 encryption aes256
+set vpn ipsec esp-group ESP-{{ $group.Name }} proposal 1 hash {{ $group.Hash }}
+set vpn ipsec ike-group IKE-{{ $group.Name }} key-exchange ikev2
+set vpn ipsec ike-group IKE-{{ $group.Name }} lifetime 3600
+            {{- if $group.DHGroup }}
+set vpn ipsec ike-group IKE-{{ $group.Name }} proposal 1 dh-group {{ $group.DHGroup }}
+            {{- end }}
+set vpn ipsec ike-group IKE-{{ $group.Name }} proposal 1 encryption aes256
+set vpn ipsec ike-group IKE-{{ $group.Name }} proposal 1 hash {{ $group.Hash }}
+        {{- end }}
         {{- range $ipsec.Interfaces }}
 set vpn ipsec interface {{ . }}
         {{- end }}
@@ -209,8 +215,8 @@ set vpn ipsec site-to-site peer {{ $site.Peer }} authentication mode pre-shared-
 set vpn ipsec site-to-site peer {{ $site.Peer }} authentication local-id '{{ $site.Local }}'
 set vpn ipsec site-to-site peer {{ $site.Peer }} authentication remote-id '{{ $site.Remote }}'
 set vpn ipsec site-to-site peer {{ $site.Peer }} connection-type initiate
-set vpn ipsec site-to-site peer {{ $site.Peer }} default-esp-group ESP-1W
-set vpn ipsec site-to-site peer {{ $site.Peer }} ike-group IKE-1W
+set vpn ipsec site-to-site peer {{ $site.Peer }} default-esp-group ESP-{{ $site.Group }}
+set vpn ipsec site-to-site peer {{ $site.Peer }} ike-group IKE-{{ $site.Group }}
 set vpn ipsec site-to-site peer {{ $site.Peer }} local-address {{ $site.Local }}
 set vpn ipsec site-to-site peer {{ $site.Peer }} remote-address {{ $site.Remote }}
             {{- range $idx, $tunnel := $site.Tunnels }}

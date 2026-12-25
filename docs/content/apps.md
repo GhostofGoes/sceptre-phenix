@@ -651,6 +651,22 @@ spec:
       generated key. Thus set the same `secret` on both ends of a connection,
       or set it on neither.
 
+    * `suite`: the encryption, the hash, and the Diffie-Hellman group of the
+      connection, for IKE and ESP. Both ends need the same suite, so a site
+      with none takes the suite of the site on the other router. When neither
+      sets one, phēnix uses `aes256-sha256-dh19` if both ends are VyOS routers
+      of the experiment, and `aes256-sha1-dh2` in all other cases, because it
+      cannot know the suite of a peer that it does not configure. phēnix stops
+      the start with an error when the two ends set different suites.
+
+        * `aes256-sha256-dh19`: AES-256, SHA-256, and group 19 (a 256-bit
+          elliptic curve). Only for a VyOS router. Set it for a peer outside
+          the experiment that supports it.
+
+        * `aes256-sha1-dh2`: AES-256, SHA-1, and group 2 (1024 bits), the
+          suite that phēnix gave every site before this option. It is weak:
+          RFC 8247 says that IKEv2 should not use group 2.
+
     * `tunnels`: list of local and remote networks to tunnel through this
       point-to-point connection.
 
