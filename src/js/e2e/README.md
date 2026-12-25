@@ -111,6 +111,19 @@ the full axe report is attached to each test result. Content these scans
 don't reach, such as notifications and the running experiment page, is not
 covered.
 
+A scan takes over a second. On a page that changes meanwhile, such as the live
+log, axe can pair a color from before the change with one from after it. So when
+a scan finds a violation and the page changed during the scan, it runs again, at
+most twice (`axeResults` in `helpers.js`). Use `expectNoAxeViolations`,
+`expectAccessible` or `expectTextContrast`, not `AxeBuilder` itself.
+
+Take `test` from `helpers.js` or `builder-support.js` in a spec that calls
+`page.route()`. Chromium can lose a request that it sends at the moment
+Playwright turns request interception off, as removing a page's last route does,
+and the page then waits for ever. These fixtures keep interception on after the
+first route (`keepIntercepting` in `helpers.js`). A test that makes its own
+browser context calls `keepIntercepting(context)`.
+
 `vnc.spec.js` tests the VNC console page and the live tiles without minimega.
 `tests/vnc-support.js` stands in for a running experiment: `page.route`
 answers its VM rows and VNC sessions, and `page.routeWebSocket` is a small

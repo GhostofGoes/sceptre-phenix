@@ -6,9 +6,15 @@ const fs = require('fs');
 const zlib = require('zlib');
 
 const base = require('@playwright/test');
-const AxeBuilder = require('@axe-core/playwright').default;
 
-const { attachCapture, fatalOf, isChromium, visit } = require('./helpers');
+const {
+  attachCapture,
+  axeResults,
+  fatalOf,
+  isChromium,
+  keepIntercepting,
+  visit,
+} = require('./helpers');
 
 // --- announcements ----------------------------------------------------------
 
@@ -287,10 +293,11 @@ async function expectAccessible(
       { timeout: 5000 },
     )
     .toBe(0);
-  const results = await new AxeBuilder({ page })
-    .include(include)
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze();
+  const results = await axeResults(page, (axe) =>
+    axe
+      .include(include)
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']),
+  );
   const serious = results.violations.filter((item) =>
     ['serious', 'critical'].includes(item.impact),
   );
@@ -1474,6 +1481,7 @@ async function userMaker({ browser, playwright }, testInfo) {
 
       const session = await signIn(guest, username, USER_PASS);
       const context = await browser.newContext({ baseURL, viewport });
+      keepIntercepting(context);
       await context.addInitScript(recordAnnouncements);
       await context.addInitScript((signedIn) => {
         sessionStorage.setItem('phenix.user', signedIn.user.username);
@@ -1516,6 +1524,7 @@ const test = base.test.extend({
   // Every page of the test logs what its live region shows (see
   // toHaveAnnounced).
   context: async ({ context }, use) => {
+    keepIntercepting(context);
     await context.addInitScript(recordAnnouncements);
     await use(context);
   },
