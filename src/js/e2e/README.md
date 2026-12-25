@@ -29,7 +29,7 @@ CI (`.github/workflows/e2e.yml`) builds the UI three times in one job, with
 `disabled` UI in it. The binary and the UI builds are the `phenix-e2e`
 artifact, which the `lighthouse` and `perf` jobs also use. The auth steps serve
 their UI from disk (`E2E_UI_DIR`, which makes `scripts/ci-start-phenix-ui.sh`
-use `--unbundled`). Then up to eight test jobs run in parallel. Each job, or each
+use `--unbundled`). Then up to nine test jobs run in parallel. Each job, or each
 step of the last job, starts its own `bin/phenix ui` with
 `scripts/ci-start-phenix-ui.sh` against a throw-away store and base directory
 (`--base-dir.phenix`, given to the smoke tests as `E2E_BASE_DIR`) and runs one
@@ -38,7 +38,7 @@ part of the suite:
 | Job (step)                                     | UI build   | Server                        | Runs                                                           |
 | ---------------------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
 | Smoke 1/4 to 4/4                               | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 4 shards |
-| Firefox                                        | `disabled` | no flags                      | the two `firefox-*` projects without `@axe`                    |
+| Firefox 1/2 and 2/2                            | `disabled` | no flags                      | the two `firefox-*` projects without `@axe`, in 2 shards       |
 | Axe scans 1/2 and 2/2                          | `disabled` | no flags                      | the `@axe` tests, in Chromium only, in 2 shards                |
 | Read-only, auth, and multi-user (read-only)    | `disabled` | no flags, empty store         | the `read-only` project without `@axe`                         |
 | Read-only, auth, and multi-user (auth enabled) | `enabled`  | authentication on             | `auth-enabled.spec.js` and `health.spec.js`                    |
