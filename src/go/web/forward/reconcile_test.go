@@ -18,6 +18,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 
+	"phenix/api/experiment"
 	"phenix/app"
 	"phenix/store"
 	"phenix/util/mm"
@@ -53,6 +54,8 @@ type cluster struct {
 	// the tunnels asked for, as "<vm> <src port> <dst> <dst port>"
 	asked    []string
 	listings int
+	// the reads of the VM states
+	stateReads int
 }
 
 func (*cluster) IsHeadnode(string) bool { return true }
@@ -69,6 +72,8 @@ func (c *cluster) GetVNCInfo(...mm.Option) (mm.VNCInfo, error) {
 func (c *cluster) GetVMStates(...mm.Option) (map[string]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	c.stateReads++
 
 	if c.statesErr != nil {
 		return nil, c.statesErr
@@ -729,6 +734,235 @@ func TestStopDuringReconcileDropsEverything(t *testing.T) {
 	if got := reaperQueued() - before; got != 0 {
 		t.Errorf("a pass during a stop announced %d changes, want 0", got)
 	}
+}
+
+// markStopping records in the stored status of experiment name that process pid of this host stops it, or that none
+// does for 0.
+func markStopping(t *testing.T, name string, pid int) {
+	t.Helper()
+
+	host, _ := os.Hostname()
+
+	c, _ := store.NewConfig("experiment/" + name)
+	if err := store.Get(c); err != nil {
+		t.Fatalf("store.Get(experiment/%s) = %v", name, err)
+	}
+
+	delete(c.Status, "stopping")
+
+	if pid != 0 {
+		c.Status["stopping"] = map[string]any{"since": "2026-01-01T00:00:00Z", "pid": pid, "host": host}
+	}
+
+	if err := store.Update(c); err != nil {
+		t.Fatalf("store.Update(experiment/%s) = %v", name, err)
+	}
+}
+
+// While a process, such as phenix experiment stop, stops an experiment, a pass asks minimega nothing about it, as a
+// command creates a cleared namespace again. It keeps the forwards, and opens them again when the stop fails.
+//
+//nolint:paralleltest // replaces the store, minimega, the fake minimega and the forwards
+func TestReconcileLeavesAStoppingExperimentAlone(t *testing.T) {
+	forward := ft.Listener{
+		Exp: "exp", VM: "vm", DstHost: "127.0.0.1", DstPort: 22, Owner: "u", ClusterPort: 50001, Status: ft.StatusActive,
+	}
+
+	c := useCluster(t, &cluster{states: map[string]string{"vm": "RUNNING"}}, []string{"exp"}, forward)
+
+	for _, step := range []struct {
+		name  string
+		pid   int
+		asked []string
+	}{
+		{name: "a live stop", pid: os.Getpid(), asked: nil},
+		{name: "a stop whose process is gone", pid: 1 << 30, asked: []string{"vm 50001 127.0.0.1 22"}},
+		{name: "another live stop", pid: os.Getpid(), asked: nil},
+		{name: "a stop that ended without stopping it", pid: 0, asked: []string{"vm 50001 127.0.0.1 22"}},
+	} {
+		markStopping(t, "exp", step.pid)
+
+		c.set(func(c *cluster) {
+			c.open = make(map[string][]openTunnel)
+			c.listings, c.stateReads = 0, 0
+		})
+
+		reconcile(t.Context())
+
+		if diff := cmp.Diff(step.asked, c.tunnelsAsked()); diff != "" {
+			t.Errorf("reconcile() during %s: tunnels asked for mismatch (-want +got):\n%s", step.name, diff)
+		}
+
+		c.set(func(c *cluster) {
+			if reads := c.listings + c.stateReads; step.asked == nil && reads != 0 {
+				t.Errorf("reconcile() during %s read minimega %d times, want 0", step.name, reads)
+			}
+		})
+
+		if held := heldForwards(); len(held) != 1 {
+			t.Errorf("reconcile() during %s held %+v, want the forward", step.name, held)
+		}
+	}
+}
+
+// clearMM is stopMM with a namespace that a stop clears, or fails to.
+type clearMM struct {
+	stopMM
+
+	clearErr error
+	cleared  atomic.Bool
+	// the reads of the VM states, and those after the namespace was cleared
+	reads, late atomic.Int32
+}
+
+func (m *clearMM) ClearNamespace(string) error {
+	m.cleared.Store(m.clearErr == nil)
+
+	return m.clearErr
+}
+
+// GetVMInfo gives no VMs, so the other hooks of the stop have nothing to do.
+func (*clearMM) GetVMInfo(...mm.Option) mm.VMs { return nil }
+
+func (m *clearMM) GetVMStates(...mm.Option) (map[string]string, error) {
+	m.reads.Add(1)
+
+	if m.cleared.Load() {
+		m.late.Add(1)
+	}
+
+	return map[string]string{"vm": "RUNNING"}, nil
+}
+
+// A stop waits for the pass that checks the experiment before it clears the namespace, and no pass asks minimega about
+// the experiment after that, not even one that read the store before the stop. A stop that fails gives the forwards
+// back to the reconciler.
+//
+//nolint:paralleltest // replaces the store, minimega and the forwards
+func TestStopWaitsForTheReconciler(t *testing.T) {
+	forward := ft.Listener{
+		Exp: "exp", VM: "vm", DstHost: "127.0.0.1", DstPort: 22, Owner: "u", ClusterPort: 50001, Status: ft.StatusActive,
+	}
+
+	for name, clearErr := range map[string]error{"stop": nil, "failed stop": errors.New("minimega is busy")} {
+		t.Run(name, func(t *testing.T) {
+			useForwards(t, []string{"exp"}, nil, forward)
+
+			fake := &clearMM{
+				stopMM:   stopMM{entered: make(chan struct{}, 1), gate: make(chan struct{})},
+				clearErr: clearErr,
+			}
+			mm.DefaultMM = fake //nolint:reassign // install test double; useForwards restores minimega
+
+			passed, stopped := make(chan struct{}), make(chan error, 1)
+
+			go func() {
+				defer close(passed)
+
+				reconcile(t.Context())
+			}()
+
+			polltest.Within(t, "the reconciler opening the tunnel", func() { <-fake.entered })
+
+			old, stored, err := runningExperiments()
+			if err != nil {
+				t.Fatalf("runningExperiments() = %v", err)
+			}
+
+			go func() {
+				stopped <- experiment.Stop(t.Context(), "exp", experiment.StopWithKeepInjectionSnapshots(true))
+			}()
+
+			polltest.Until(t, "the stop holding the experiment", func() bool {
+				forwardsMu.Lock()
+				defer forwardsMu.Unlock()
+
+				return works["exp"].held != 0
+			})
+
+			select {
+			case err := <-stopped:
+				t.Fatalf("experiment.Stop(exp) = %v while the reconciler opened a tunnel, want it to wait", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			// the pass in progress can still go on with what it read before the stop
+			reads := fake.reads.Load()
+
+			followRuns(old, stored, nil)
+			polltest.Within(t, "the pass leaving the held experiment alone", func() { reconcileExperiment("exp") })
+
+			if n := fake.reads.Load() - reads; n != 0 {
+				t.Errorf("a pass read the VM states of the held experiment %d times, want 0", n)
+			}
+
+			close(fake.gate)
+			polltest.Within(t, "the pass ending", func() { <-passed })
+			polltest.Within(t, "the stop ending", func() { err = <-stopped })
+
+			if !errors.Is(err, clearErr) {
+				t.Fatalf("experiment.Stop(exp) = %v, want %v", err, clearErr)
+			}
+
+			reconcile(t.Context())
+
+			if n := fake.late.Load(); n != 0 {
+				t.Errorf("the reconciler sent %d commands to the cleared namespace, want 0", n)
+			}
+
+			want := 0
+			if clearErr != nil {
+				want = 1
+			}
+
+			if held := heldForwards(); len(held) != want {
+				t.Errorf("after a %s the reconciler holds %+v, want %d forwards", name, held, want)
+			}
+
+			// the pass after a failed stop tries again: once in the pass during the stop, and once here
+			if opened := len(fake.entered); opened != want {
+				t.Errorf("after a %s the reconciler opened %d tunnels, want %d", name, opened, want)
+			}
+		})
+	}
+}
+
+// A stop does not wait without end for a minimega that does not answer.
+//
+//nolint:paralleltest // replaces the store, minimega, the forwards, the logger and the time a stop waits
+func TestStopGivesUpOnAPassThatHangs(t *testing.T) {
+	useForwards(t, []string{"exp"}, nil, ft.Listener{
+		Exp: "exp", VM: "vm", DstHost: "127.0.0.1", DstPort: 22, Owner: "u", ClusterPort: 50001, Status: ft.StatusActive,
+	})
+
+	logs := plogtest.Capture(t)
+
+	original := passEndTimeout
+	passEndTimeout = time.Millisecond
+
+	t.Cleanup(func() { passEndTimeout = original })
+
+	fake := &stopMM{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+	mm.DefaultMM = fake //nolint:reassign // install test double; useForwards restores minimega
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		reconcile(t.Context())
+	}()
+
+	polltest.Within(t, "the reconciler opening the tunnel", func() { <-fake.entered })
+	polltest.Within(t, "the stop giving up on the pass", func() { holdForStop("exp") })
+
+	if diff := cmp.Diff([]map[string]any{{"exp": "exp"}},
+		logFields(t, logs, "stopping an experiment while minimega still answers for its port forwards", "exp")); diff != "" {
+		t.Errorf("holdForStop(exp) logs mismatch (-want +got):\n%s", diff)
+	}
+
+	close(fake.gate)
+	polltest.Within(t, "the pass ending", func() { <-done })
 }
 
 // A VM lifecycle change makes the next pass try at once, whatever the delay, and read a VNC endpoint again.

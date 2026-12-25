@@ -36,6 +36,8 @@ const (
 	vmRunning    = "RUNNING"
 	vmPaused     = "PAUSED"
 	statusStarts = "startTime"
+
+	statusStopping = "stopping"
 )
 
 // errNoClient is the failure of a forward whose running VM has no miniccc client after c2Grace.
@@ -45,6 +47,8 @@ var errNoClient = errors.New("the miniccc client of the VM is not active")
 var (
 	// how long a forward waits for the miniccc client of its running VM before each check counts as a failure.
 	c2Grace = mm.DefaultC2Timeout
+	// how long a stop waits for the pass in progress; a command that minimega already has can outlast its context.
+	passEndTimeout = 30 * time.Second
 	// the clock of the retries.
 	now = time.Now
 )
@@ -54,6 +58,8 @@ var (
 	startOnce sync.Once
 	// a pass of the reconciler is due; holds at most one.
 	nudges = make(chan struct{}, 1)
+	// the passes that began; forwardsMu guards it.
+	passes int
 )
 
 // restore is how opening one forward's tunnel again goes. forwardsMu guards it.
@@ -68,7 +74,7 @@ type restore struct {
 
 // work is a running experiment's part of the reconciler. forwardsMu guards it.
 type work struct {
-	// done once the experiment stops: minimega commands for its forwards give up
+	// done once the experiment stops or is about to: minimega commands for its forwards give up
 	ctx    context.Context //nolint:containedctx // the experiment's lifetime
 	cancel context.CancelFunc
 	// the start time of the run the forwards belong to, "" until the reconciler sees the experiment running
@@ -79,6 +85,11 @@ type work struct {
 	statesFailing bool
 	// VMs whose tunnel listing failed, and was logged
 	listFailing map[string]bool
+	// closed when the pass that checks the experiment is done with it, nil for none
+	checking chan struct{}
+	// the number of passes at the time a stop held the experiment, 0 for none: only a later pass read the store after
+	// the stop recorded itself there, so only that one can tell that the stop failed
+	held int
 }
 
 // workLocked returns the work of experiment exp, which it creates when there is none. forwardsMu must be held.
@@ -96,10 +107,46 @@ func workLocked(exp string) *work {
 		refresh:       map[string]bool{},
 		statesFailing: false,
 		listFailing:   map[string]bool{},
+		checking:      nil,
+		held:          0,
 	}
 	works[exp] = w
 
 	return w
+}
+
+// holdForStop ends the reconciler's minimega commands for experiment exp, which is about to stop, and waits for the
+// pass that checks it, up to passEndTimeout: a command after the stop cleared the namespace would create it again.
+// The forwards stay, for a stop that fails.
+func holdForStop(exp string) {
+	forwardsMu.Lock()
+
+	// a pass that read the store before the stop can see the experiment for the first time after it: hold that too
+	w := workLocked(exp)
+	w.held = max(passes, 1)
+	w.cancel()
+
+	checking := w.checking
+
+	forwardsMu.Unlock()
+
+	if checking == nil {
+		return
+	}
+
+	select {
+	case <-checking:
+	case <-time.After(passEndTimeout):
+		plog.Warn(plog.TypeSystem, "stopping an experiment while minimega still answers for its port forwards", "exp", exp)
+	}
+}
+
+// releaseLocked lets the reconciler check the held experiment exp again, whose stop failed. forwardsMu must be held.
+func releaseLocked(exp string) {
+	start := works[exp].start
+
+	delete(works, exp)
+	workLocked(exp).start = start
 }
 
 // dropLocked forgets experiment exp's forwards and its work, and returns the forwards. forwardsMu must be held.
@@ -305,8 +352,10 @@ func wanted(tunnel app.CreateTunnel) (ft.Listener, error) {
 
 // run is an experiment run as the store records it.
 type run struct {
-	start  string
-	config store.Config
+	start string
+	// a live process stops the experiment
+	stopping bool
+	config   store.Config
 }
 
 // runningExperiments returns the experiments that run, by name, and every stored experiment, by name. A dry run has no
@@ -330,15 +379,38 @@ func runningExperiments() (map[string]run, map[string]store.Config, error) {
 			continue
 		}
 
-		runs[c.Metadata.Name] = run{start: start, config: c}
+		runs[c.Metadata.Name] = run{start: start, stopping: isStopping(c), config: c}
 	}
 
 	return runs, stored, nil
 }
 
+// isStopping reports whether a live process, such as phenix experiment stop, stops the running experiment in c.
+func isStopping(c store.Config) bool {
+	if c.Status[statusStopping] == nil {
+		return false
+	}
+
+	exp, err := types.DecodeExperimentFromConfig(c)
+	if err != nil {
+		plog.Warn(plog.TypeSystem, "reading whether an experiment stops", "exp", c.Metadata.Name, "err", err)
+
+		// ask minimega nothing until the experiment can be read
+		return true
+	}
+
+	return experiment.StoppingElsewhere(exp.Status)
+}
+
 // reconcile runs one pass: it follows the experiments that start and stop, then checks the forwards of each running
-// experiment and opens again the tunnels that are gone. It returns when the next retry is due, zero for none.
+// experiment and opens again the tunnels that are gone. It leaves alone an experiment that a process stops: minimega
+// creates a cleared namespace again for any command that names it. It returns when the next retry is due, zero for
+// none.
 func reconcile(ctx context.Context) time.Time {
+	forwardsMu.Lock()
+	passes++
+	forwardsMu.Unlock()
+
 	runs, stored, err := runningExperiments()
 	if err != nil {
 		plog.Warn(plog.TypeSystem, "port forwards not checked", "err", err)
@@ -356,6 +428,10 @@ func reconcile(ctx context.Context) time.Time {
 	for _, name := range slices.Sorted(maps.Keys(runs)) {
 		if ctx.Err() != nil {
 			break
+		}
+
+		if runs[name].stopping {
+			continue
 		}
 
 		reconcileExperiment(name)
@@ -421,6 +497,10 @@ func followRuns(runs map[string]run, stored map[string]store.Config, starting ma
 
 		switch {
 		case running && w.start == r.start:
+			if w.held != 0 && w.held < passes && !r.stopping {
+				plog.Info(plog.TypeSystem, "experiment still runs after a failed stop: checking its port forwards again", "exp", name)
+				releaseLocked(name)
+			}
 		case running && w.start == "":
 			// asked for before the experiment was seen running: its start sends the annotation's forwards too
 			w.start = r.start
@@ -532,11 +612,22 @@ func reconcileExperiment(exp string) {
 	forwardsMu.Lock()
 
 	w, ok := works[exp]
-	if !ok {
+	if !ok || w.held != 0 {
 		forwardsMu.Unlock()
 
 		return
 	}
+
+	checking := make(chan struct{})
+	w.checking = checking
+
+	defer func() {
+		forwardsMu.Lock()
+		w.checking = nil
+		forwardsMu.Unlock()
+
+		close(checking)
+	}()
 
 	var ls []ft.Listener
 
