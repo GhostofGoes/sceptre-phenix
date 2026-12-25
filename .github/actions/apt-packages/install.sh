@@ -2,8 +2,18 @@
 # Installs packages from the .deb files in a directory. It downloads them there first when the directory has none, or when
 # they do not install.
 # Usage: install.sh <directory> <package>...
+#        install.sh --key <package>...    prints the name of the cache entry for the directory
 
 set -euo pipefail
+
+# The packages to download depend on what the runner image has installed. So a new runner image, which comes out about
+# weekly, gets a new cache entry.
+if [ "$1" = --key ]; then
+  shift
+  list=$(printf '%s\n' "$@" | sort -u | sha256sum)
+  echo "apt-packages-${ImageOS:-$(uname -m)}-${ImageVersion:-$(date -u +%G-%V)}-${list:0:16}"
+  exit 0
+fi
 
 dir="$1"
 shift
