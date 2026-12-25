@@ -489,9 +489,15 @@ func TestNarrowVMQueries(t *testing.T) { //nolint:paralleltest // shares the fak
 		}
 	})
 
-	want := map[string]string{"a": "compute1", "b": "compute2"}
-	if diff := cmp.Diff(want, Minimega{}.GetVMHosts(NS("exp"))); diff != "" {
-		t.Errorf("GetVMHosts(exp) mismatch (-want +got):\n%s", diff)
+	want := map[string]VMLaunch{"a": {Host: "compute1"}, "b": {Host: "compute2"}}
+
+	launches, err := Minimega{}.GetVMLaunches(NS("exp"))
+	if err != nil {
+		t.Errorf("GetVMLaunches(exp) error = %v", err)
+	}
+
+	if diff := cmp.Diff(want, launches); diff != "" {
+		t.Errorf("GetVMLaunches(exp) mismatch (-want +got):\n%s", diff)
 	}
 
 	ips, err := Minimega{}.GetVMIPv4(NS("exp"), VMName("a"))
@@ -509,7 +515,7 @@ func TestNarrowVMQueries(t *testing.T) { //nolint:paralleltest // shares the fak
 
 	for _, cmd := range received() {
 		if !strings.Contains(cmd.Raw, ".columns") {
-			t.Errorf("GetVMHosts or GetVMIPv4 sent %q, want a vm info with columns", cmd.Raw)
+			t.Errorf("GetVMLaunches or GetVMIPv4 sent %q, want a vm info with columns", cmd.Raw)
 		}
 	}
 }

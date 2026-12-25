@@ -817,7 +817,7 @@ func newExperimentStartCmd() *cobra.Command {
 				experiments = []types.Experiment{*exp}
 			}
 
-			return startExperiments(sigterm.CancelContext(context.Background()), experiments, opts)
+			return startExperiments(sigterm.CancelContext(context.Background()), experiments, name == allExperiments, opts)
 		},
 	}
 
@@ -940,17 +940,6 @@ func eachAtOnce(
 	return errors.Join(errs...)
 }
 
-// skipRunning gives msg for an experiment that runs, for eachAtOnce to skip it.
-func skipRunning(msg string) func(*types.Experiment) string {
-	return func(exp *types.Experiment) string {
-		if exp.Running() {
-			return msg
-		}
-
-		return ""
-	}
-}
-
 // skipStopped gives msg for an experiment that neither runs nor starts in another process, for eachAtOnce to skip
 // it. One that starts is not skipped, so its stop fails and says so.
 func skipStopped(msg string) func(*types.Experiment) string {
@@ -963,10 +952,22 @@ func skipStopped(msg string) func(*types.Experiment) string {
 	}
 }
 
+// skipStarted gives msg for an experiment that runs, for eachAtOnce to skip it. A dry run is skipped only when all
+// is true, that is when the user did not name it: experiment.Start ends the dry run that it is asked to start.
+func skipStarted(msg string, all bool) func(*types.Experiment) string {
+	return func(exp *types.Experiment) string {
+		if exp.Launched() || (all && exp.Running()) {
+			return msg
+		}
+
+		return ""
+	}
+}
+
 // startExperiments starts the stopped experiments of experiments at the same time, each with opts, as eachAtOnce
-// does, and returns its error. With --honor-run-periodically, after every start ends and before it returns, it
+// does, and returns its error. all says that the user asked for every experiment (see skipStarted). With --honor-run-periodically, after every start ends and before it returns, it
 // waits until ctx is done for the apps that run on their schedule.
-func startExperiments(ctx context.Context, experiments []types.Experiment, opts startopts.Options) error {
+func startExperiments(ctx context.Context, experiments []types.Experiment, all bool, opts startopts.Options) error {
 	var (
 		periodic sync.WaitGroup
 		// held while a start logs its notes and its started line, so two starts do not mix them
@@ -974,7 +975,7 @@ func startExperiments(ctx context.Context, experiments []types.Experiment, opts 
 	)
 
 	err := eachAtOnce(
-		experiments, skipRunning("not starting already running experiment"), "experiment not started",
+		experiments, skipStarted("not starting already running experiment", all), "experiment not started",
 		func(exp *types.Experiment) error { return startOne(ctx, exp, opts, &report, &periodic) },
 	)
 

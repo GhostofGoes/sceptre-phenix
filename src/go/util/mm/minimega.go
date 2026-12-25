@@ -95,6 +95,7 @@ const (
 
 const (
 	hostColumn             = "host"
+	namespaceName          = "namespace" // the command that lists the namespaces, and the column that names one
 	stateColumn            = "state"
 	pidColumn              = "pid"
 	stateRunning           = "RUNNING"
@@ -366,7 +367,14 @@ func vmsInErrorState(ns string, names []string) []string {
 	return failed
 }
 
+// GetLaunchProgress returns how many of vms minimega launched in the namespace ns. A start polls it, so a namespace
+// minimega does not have, because a failed start cleared it, counts none and is not created by the poll.
 func (Minimega) GetLaunchProgress(ctx context.Context, ns string, vms []string) (int, error) {
+	exists, err := HasNamespace(ctx, ns)
+	if err != nil || !exists {
+		return 0, err
+	}
+
 	cmd := mmcli.NewNamespacedCommand(ns)
 	cmd.Command = vmInfoCmd
 	cmd.Columns = []string{"name", stateColumn, pidColumn}
@@ -1024,26 +1032,37 @@ func (Minimega) GetVMHost(opts ...Option) (string, error) {
 	return status[0][hostColumn], nil
 }
 
-// GetVMHosts returns the host each VM in a namespace (optionally filtered by VM
-// name) is running on, keyed by VM name, using a single narrow `vm info`.
-func (Minimega) GetVMHosts(opts ...Option) map[string]string {
+// GetVMLaunches returns how each VM in a namespace was launched, keyed by VM name, using a single narrow `vm info`.
+func (Minimega) GetVMLaunches(opts ...Option) (map[string]VMLaunch, error) {
 	o := NewOptions(opts...)
 
 	cmd := mmcli.NewNamespacedCommand(o.ns)
 	cmd.Command = vmInfoCmd
-	cmd.Columns = []string{hostColumn, "name"}
+	cmd.Columns = []string{hostColumn, "name", stateColumn, "tags"}
 
-	if o.vm != "" {
-		cmd.Filters = []string{"name=" + o.vm}
+	rows, err := mmcli.RunTabularReadOnlyChecked(o.ctx, nsLine(o.ns), cmd, nil)
+	if err != nil {
+		return nil, fmt.Errorf("listing the VMs in namespace %s: %w", o.ns, err)
 	}
 
-	hosts := make(map[string]string)
+	launches := make(map[string]VMLaunch, len(rows))
 
-	for _, row := range mmcli.RunTabularReadOnly(o.ctx, nsLine(o.ns), cmd) {
-		hosts[row["name"]] = row[hostColumn]
+	for _, row := range rows {
+		launch := VMLaunch{Host: row[hostColumn], Failed: strings.EqualFold(row[stateColumn], "ERROR"), Reason: ""}
+
+		if launch.Failed {
+			var tags map[string]string
+
+			// tags that do not decode leave the failure without its reason
+			_ = json.Unmarshal([]byte(row["tags"]), &tags)
+
+			launch.Reason = tags["error"]
+		}
+
+		launches[row["name"]] = launch
 	}
 
-	return hosts
+	return launches, nil
 }
 
 // GetVMIPv4 returns the IPv4 addresses minimega reports for a VM's interfaces,

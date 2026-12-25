@@ -146,7 +146,7 @@ func activeC2VM(ctx context.Context, expName, vmName string) (c2VM, error) {
 		return c2VM{}, fmt.Errorf("getting experiment %s: %w", expName, err)
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		return c2VM{}, fmt.Errorf("%w: %s", ErrExperimentNotRunning, expName)
 	}
 

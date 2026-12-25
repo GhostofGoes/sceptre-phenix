@@ -169,8 +169,7 @@ func TestHandleDelayedVMsStartsC2DelayedVMsOnceTheirClientsAreActive(t *testing.
 		t.Errorf("handleDelayedVMs() commands mismatch (-want +got):\n%s", diff)
 	}
 
-	// A VM that fails to start is reported, and the experiment's VMs are
-	// killed.
+	// A VM that fails to start is reported. The caller stops the experiment.
 	var (
 		merr    *multierror.Error
 		delayed DelayedVMError
@@ -180,8 +179,8 @@ func TestHandleDelayedVMsStartsC2DelayedVMsOnceTheirClientsAreActive(t *testing.
 		t.Errorf("handleDelayedVMs() error = %v, want one %T for late", err, delayed)
 	}
 
-	if n := fake.clears(); n != 1 {
-		t.Errorf("handleDelayedVMs() ClearNamespace calls = %d, want 1", n)
+	if n := fake.clears(); n != 0 {
+		t.Errorf("handleDelayedVMs() ClearNamespace calls = %d, want 0", n)
 	}
 
 	// Checks after client1 started leave out what only it waited on.

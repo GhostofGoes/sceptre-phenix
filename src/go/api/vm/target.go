@@ -24,7 +24,7 @@ func CheckTarget(expName, vmName string, running bool) (*types.Experiment, error
 		return nil, &mm.VMNotFoundError{Err: fmt.Errorf("VM %s not found in experiment %s", vmName, expName)}
 	}
 
-	if running && !exp.Running() {
+	if running && !exp.Launched() {
 		return nil, fmt.Errorf("experiment %s: %w", expName, ErrExperimentNotRunning)
 	}
 
