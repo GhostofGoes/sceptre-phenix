@@ -49,7 +49,8 @@ runs:
         TEST_TOOLS: ${{ inputs.test-tools }}
       run: |
         set -euo pipefail
-        packages=(protobuf-compiler)
+        # protoc only recommends libprotobuf-dev, which has the google/protobuf/*.proto files.
+        packages=(protobuf-compiler libprotobuf-dev)
         if [ "$IMAGE_BUILDER" = true ]; then
           # The same packages the phenix container installs for image builds,
           # plus the Debian archive keyring that debootstrap needs for Debian
