@@ -72,6 +72,7 @@ runs:
       # the phenix under test, not this workflow's ref
       uses: ./phenix/.github/actions/minimega  # zizmor: ignore[self-repository]
       with:
+        repository: GhostofGoes/minimega
         ref: ${{ steps.pins.outputs.minimega }}
         packages: ${{ steps.packages.outputs.packages }}
         # The job's one Go cache, restored before anything builds.
