@@ -64,9 +64,36 @@ async function gotoSeeded(page, path) {
   await page.goto(path);
 }
 
+// Keeps request interception on in `context` once a page of it routes requests.
+// Chromium can lose a request sent within milliseconds of Playwright turning
+// interception off, which removing the last route does: the request never gets
+// an answer. A route that matches nothing keeps it on. (Chromium 153 lost 322
+// of 8253 requests while a route came and went, and none with this.)
+function keepIntercepting(context) {
+  let kept;
+
+  context.on('page', (page) => {
+    const route = page.route.bind(page);
+
+    page.route = async (...args) => {
+      kept ??= context.route('about:never-requested', (never) =>
+        never.fallback(),
+      );
+      await kept;
+
+      return route(...args);
+    };
+  });
+}
+
 // Playwright's `test` with the page's findings captured into `issues`; the
 // test fails on any fatal one (see fatalOf) once its body has run.
 const test = base.test.extend({
+  context: async ({ context }, use) => {
+    keepIntercepting(context);
+    await use(context);
+  },
+
   issues: [
     async ({ page }, use) => {
       const issues = [];
@@ -175,14 +202,49 @@ function isChromium(page) {
   return page.context().browser()?.browserType().name() === 'chromium';
 }
 
+// Runs the axe scan that `configure` sets up, and gives its results. A scan
+// takes over a second and reads the page more than once. On a page that changes
+// meanwhile, axe can pair a color from before with one from after: a log row
+// whose level went from ERR to WRN had white text on yellow. So a scan that
+// found something on a page that changed runs again, twice at most. What is
+// wrong with the page is still there, and a page that kept still is scanned once.
+async function axeResults(page, configure) {
+  for (let again = 2; ; again--) {
+    const changes = await page.evaluateHandle(() => {
+      const seen = { any: false };
+      seen.observer = new MutationObserver(() => {
+        seen.any = true;
+      });
+      seen.observer.observe(document, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+
+      return seen;
+    });
+    const results = await configure(new AxeBuilder({ page })).analyze();
+    const changed = await changes.evaluate((seen) => {
+      seen.observer.disconnect();
+
+      return seen.any;
+    });
+    await changes.dispose();
+
+    if (results.violations.length === 0 || !changed || again === 0) {
+      return results;
+    }
+  }
+}
+
 // Fails when text in `selector` has less contrast than WCAG 1.4.3 asks for,
 // as axe-core measures it. `label` names the element. Chromium only.
 async function expectTextContrast(page, selector, label) {
   if (!isChromium(page)) return;
-  const { violations } = await new AxeBuilder({ page })
-    .include(selector)
-    .withRules(['color-contrast'])
-    .analyze();
+  const { violations } = await axeResults(page, (axe) =>
+    axe.include(selector).withRules(['color-contrast']),
+  );
   const failures = violations.flatMap((violation) =>
     violation.nodes.map(
       (node) =>
@@ -212,7 +274,7 @@ async function expectNoAxeViolations(page, label) {
   let results;
   try {
     await animationsDone(page);
-    results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+    results = await axeResults(page, (axe) => axe.withTags(AXE_TAGS));
   } finally {
     await page.emulateMedia({ reducedMotion: null });
   }
@@ -282,6 +344,8 @@ module.exports = {
   test,
   expect: base.expect,
   attachCapture,
+  axeResults,
+  keepIntercepting,
   settle,
   fatalOf,
   gotoSeeded,
