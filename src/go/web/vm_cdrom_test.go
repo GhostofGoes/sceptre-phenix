@@ -25,6 +25,7 @@ func TestChangeOpticalDiscStatus(t *testing.T) {
 		{name: "changes the disc", isoPath: "/phenix/images/tools.iso", wantStatus: http.StatusNoContent, wantSent: 1},
 		{name: "rejects a path minimega would split", isoPath: "/phenix/images/my tools.iso", wantStatus: http.StatusBadRequest},
 		{name: "rejects a path with a comma", isoPath: "/phenix/images/a,b.iso", wantStatus: http.StatusBadRequest},
+		{name: "rejects a host file", isoPath: "/etc/shadow", wantStatus: http.StatusBadRequest},
 		{name: "rejects a missing path", isoPath: "", wantStatus: http.StatusBadRequest},
 		{
 			name: "reports a disc minimega cannot change", isoPath: "/phenix/images/missing.iso",
