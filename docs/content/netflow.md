@@ -45,7 +45,8 @@ The start and stop of each capture get their own rows.
 ![Netflow tab reading 22 lines, newest first, with a Download captures button and a table of flows with time, source, destination, protocol, packet and byte counts.](images/netflow_table.png){: width=800 .center}
 
 To stop netflow capture for the experiment, click the red network icon. A
-capture also stops when the experiment stops.
+capture also stops when the experiment stops. If the `phenix` command stops the
+experiment, the capture stops within a few seconds.
 
 ## Recorded Captures
 
