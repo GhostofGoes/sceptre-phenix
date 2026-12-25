@@ -128,7 +128,13 @@ func (t *Tap) createTaps(ctx context.Context, exp *types.Experiment, stage strin
 		return err
 	}
 
-	pairs := t.discoverUsedPairs()
+	// A triggered stage runs again while the taps it created before exist. The
+	// new status replaces theirs, so nothing would delete them later.
+	if err := t.deleteRecordedTaps(exp); err != nil {
+		return fmt.Errorf("deleting the host taps created before: %w", err)
+	}
+
+	pairs := t.discoverUsedPairs(exp.Metadata.Name)
 
 	status := TapAppStatus{Host: host} //nolint:exhaustruct // partial initialization
 	appName := t.Name()
@@ -233,7 +239,10 @@ func (t *Tap) deleteRecordedTaps(exp *types.Experiment) error {
 	return nil
 }
 
-func (t Tap) discoverUsedPairs() []netaddr.IPPrefix {
+// discoverUsedPairs returns the subnets that the taps of the running
+// experiments use. It leaves out the experiment named except, whose taps are
+// deleted while the store can still record them.
+func (t Tap) discoverUsedPairs(except string) []netaddr.IPPrefix {
 	var pairs []netaddr.IPPrefix
 
 	running, err := types.Experiments(true)
@@ -242,6 +251,10 @@ func (t Tap) discoverUsedPairs() []netaddr.IPPrefix {
 	}
 
 	for _, exp := range running {
+		if exp.Metadata.Name == except {
+			continue
+		}
+
 		var status TapAppStatus
 
 		err := exp.Status.ParseAppStatus(t.Name(), &status)
