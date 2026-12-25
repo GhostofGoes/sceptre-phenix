@@ -82,7 +82,7 @@ entries:
 | `POSTBUILD_APT_CLEANUP` | `apt clean` |
 | `POSTBUILD_NO_ROOT_PASSWD` | Empty root password; SSH permits root and empty passwords |
 | `POSTBUILD_PHENIX_HOSTNAME` | Hostname `phenix`, `/etc/hosts`, MOTD |
-| `POSTBUILD_PHENIX_BASE` | `miniccc.service` (for `/opt/minimega/bin/miniccc`), `phenix.service`, `/usr/local/bin/phenix-start.sh`, `/etc/phenix/startup/` |
+| `POSTBUILD_PHENIX_BASE` | `miniccc.service` (for `/opt/minimega/bin/miniccc`), `phenix.service`, `/usr/local/bin/phenix-start.sh`, `/etc/phenix/startup/`, `/etc/default/grub.d/phenix.cfg` (no 30-second GRUB menu after a VM reset) |
 
 ## What a build runs
 
