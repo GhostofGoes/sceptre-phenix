@@ -5,7 +5,7 @@ description: >-
   starts one minimega daemon as root listening on <base>/minimega. Used by the
   phenix end-to-end tests through e2e-setup; the apps and images repositories
   run those tests by calling phenix's E2E workflow, so they test against the
-  same minimega.
+  same minimega. phenix must be checked out at ./phenix, as for e2e-setup.
 
 inputs:
   repository:
@@ -105,34 +105,26 @@ runs:
         go-version: ${{ steps.go.outputs.version }}
         cache-dependency-path: ${{ inputs.go-cache-dependency-path || format('{0}/go.sum', inputs.path) }}
 
+    # qemu-system-modules-spice provides the QXL VGA device that phenix
+    # requests for Linux guests (`vm config qemu-append -vga qxl`); on Ubuntu
+    # 24.04 it is packaged separately from qemu-system-x86. ntfs-3g backs
+    # `disk inject` into Windows images.
     - name: Install minimega runtime dependencies
+      # the phenix under test, not this workflow's ref
+      uses: ./phenix/.github/actions/apt-packages  # zizmor: ignore[self-repository]
+      with:
+        packages: >-
+          build-essential libpcap-dev
+          openvswitch-switch qemu-system-x86 qemu-kvm qemu-utils
+          qemu-system-modules-spice
+          dnsmasq iproute2 isc-dhcp-client ntfs-3g cpu-checker
+          openssh-client ${{ inputs.packages }}
+
+    # dnsmasq's service fights systemd-resolved for port 53 on the runner;
+    # minimega only needs the binary.
+    - name: Stop the dnsmasq service
       shell: bash
-      env:
-        PACKAGES: ${{ inputs.packages }}
-      run: |
-        set -euo pipefail
-        # A mirror that drops a connection, or a package manager that the
-        # runner's own updates still hold, must not fail the job. The manual
-        # page index and the restart check take seconds and serve nobody here.
-        printf '%s\n' 'Acquire::Retries "5";' 'DPkg::Lock::Timeout "300";' \
-          | sudo tee /etc/apt/apt.conf.d/99-phenix-e2e >/dev/null
-        sudo rm -f /var/lib/man-db/auto-update
-        read -r -d '' -a packages <<<"$PACKAGES" || true
-        # qemu-system-modules-spice provides the QXL VGA device that phenix
-        # requests for Linux guests (`vm config qemu-append -vga qxl`); on
-        # Ubuntu 24.04 it is packaged separately from qemu-system-x86.
-        # ntfs-3g backs `disk inject` into Windows images.
-        apt=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get)
-        "${apt[@]}" update -q
-        "${apt[@]}" install -y -q --no-install-recommends \
-          build-essential libpcap-dev \
-          openvswitch-switch qemu-system-x86 qemu-kvm qemu-utils \
-          qemu-system-modules-spice \
-          dnsmasq iproute2 isc-dhcp-client ntfs-3g cpu-checker \
-          openssh-client "${packages[@]}"
-        # dnsmasq's service fights systemd-resolved for port 53 on the runner;
-        # minimega only needs the binary.
-        sudo systemctl disable --now dnsmasq 2>/dev/null || true
+      run: sudo systemctl disable --now dnsmasq 2>/dev/null || true
 
     - name: Check hardware virtualization
       shell: bash
