@@ -55,6 +55,24 @@ func DiskSpecPath(spec string) (string, error) {
 	return d.path, err
 }
 
+// DiskSpecWithPath returns spec, the disk spec of a VM, for the disk image at
+// path: it keeps the interface and the cache mode, which is writeback when spec
+// does not set it. An empty spec, of a VM without a disk, sets neither.
+func DiskSpecWithPath(spec, path string) (string, error) {
+	var d diskSpec
+
+	if spec != "" {
+		var err error
+		if d, err = parseDiskSpec(spec); err != nil {
+			return "", err
+		}
+	}
+
+	d.path, d.cache = path, cmp.Or(d.cache, "writeback")
+
+	return d.String(), nil
+}
+
 // parseDiskSpecs parses the space-separated disk specs of a VM, as `vm info`
 // shows them in its disks column.
 func parseDiskSpecs(disks string) ([]diskSpec, error) {

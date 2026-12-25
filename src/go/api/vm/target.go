@@ -51,10 +51,10 @@ func checkOneDisk(vmName string, row map[string]string) error {
 	return nil
 }
 
-// checkVMDisks returns an error wrapping ErrMultipleDisks when minimega lists more than one disk for the VM vmName of
-// the experiment expName, an error wrapping ErrSnapshotDisabled when its snapshot flag is not set, or the error of the
-// listing.
-func checkVMDisks(ctx context.Context, expName, vmName string) error {
+// checkVMDisks returns the disk spec that minimega lists for the VM vmName of the experiment expName, "" when it lists
+// none. It returns an error wrapping ErrMultipleDisks when minimega lists more than one disk, an error wrapping
+// ErrSnapshotDisabled when the VM's snapshot flag is not set, or the error of the listing.
+func checkVMDisks(ctx context.Context, expName, vmName string) (string, error) {
 	cmd := mmcli.NewNamespacedCommand(expName)
 	cmd.Command = vmInfoCmd
 	cmd.Columns = []string{"disks", "snapshot"}
@@ -62,16 +62,16 @@ func checkVMDisks(ctx context.Context, expName, vmName string) error {
 
 	rows, err := mmcli.RunTabularCheckedContext(ctx, cmd, nil)
 	if err != nil {
-		return fmt.Errorf("getting disks of VM %s: %w", vmName, err)
+		return "", fmt.Errorf("getting disks of VM %s: %w", vmName, err)
 	}
 
 	if len(rows) == 0 {
-		return nil
+		return "", nil
 	}
 
 	if err := checkSnapshotFlag(vmName, rows[0]); err != nil {
-		return err
+		return "", err
 	}
 
-	return checkOneDisk(vmName, rows[0])
+	return rows[0]["disks"], checkOneDisk(vmName, rows[0])
 }
