@@ -590,7 +590,7 @@ jobs:
       # failed one would otherwise be restored by every later run until its
       # inputs changed. Only the images shards boot are cached: the smoke-only
       # extras from the images repository change with every recipe edit, and
-      # the largest (kali-harmonie, 9 GiB) would evict the shards' images from
+      # the largest (kali, 3.6 GiB) would evict the shards' images from
       # the repository's 10 GB cache. So would a published image (ot-sim, 3 GiB),
       # which is as fast to pull again.
       - name: Save the image
