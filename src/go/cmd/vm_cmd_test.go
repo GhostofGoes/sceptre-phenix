@@ -519,6 +519,62 @@ func TestVMCmdInfo(t *testing.T) { //nolint:paralleltest // replaces the phenix 
 	}
 }
 
+// TestVMCmdInfoWithoutMinimega checks that vm info fails for a running
+// experiment when minimega does not report its VMs, instead of showing them as
+// not running, and shows the VMs when minimega reported some. A completion
+// needs only the names, which the topology has.
+func TestVMCmdInfoWithoutMinimega(t *testing.T) { //nolint:paralleltest // replaces the phenix store and minimega
+	const cause = "compute2: timed out"
+
+	tests := []struct {
+		name string
+		rows [][]string // the VMs minimega reports, beside the failure
+		args []string
+		want string // the humanized error, "" to show both VMs
+	}{
+		{name: "no VMs", args: []string{"exp"}, want: "Unable to get a list of VMs"},
+		{name: "no VMs, by label", args: []string{"exp", "--label", "all"}, want: "Unable to get a filtered list of VMs"},
+		{name: "some VMs", rows: vmCmdRunning()[:1], args: []string{"exp"}},
+		{name: "some VMs, by label", rows: vmCmdRunning()[:1], args: []string{"exp", "--label", "all"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vmCmdUseStore(t, vmCmdExperiment(t, "exp", true))
+			logs := plogtest.Capture(t)
+
+			mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+				resps := vmCmdMinimega{rows: tt.rows}.handle(cmd)
+				if cmd.Base != vmCmdInfoBase {
+					return resps
+				}
+
+				return append(resps, mmtest.Error("compute2", cause))
+			})
+
+			output, err := vmCmdOutput(append([]string{"info"}, tt.args...)...)
+
+			switch {
+			case tt.want != "":
+				if !vmCmdHumanized(err, tt.want) {
+					t.Errorf("phenix vm info %q error = %v, want %q", tt.args, err, tt.want)
+				}
+			case err != nil:
+				t.Errorf("phenix vm info %q error = %v, want none", tt.args, err)
+			case !vmCmdTableHas(output, "web") || !vmCmdTableHas(output, "db"):
+				t.Errorf("phenix vm info %q shows not both VMs:\n%s", tt.args, output)
+			case !strings.Contains(logs.String(), cause):
+				t.Errorf("phenix vm info %q logs %q, want a warning with %q", tt.args, logs, cause)
+			}
+
+			names, _ := completeVMs(nil, []string{"exp"}, "")
+			if diff := cmp.Diff([]string{"db", "web"}, slices.Sorted(slices.Values(names))); diff != "" {
+				t.Errorf("completeVMs(exp) mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestVMCmdRedeploy checks the minimega commands that vm redeploy sends, and
 // that it refuses CPU and memory values that minimega cannot use.
 func TestVMCmdRedeploy(t *testing.T) { //nolint:paralleltest // replaces the phenix store and minimega

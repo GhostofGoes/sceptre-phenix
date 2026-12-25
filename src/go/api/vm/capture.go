@@ -429,9 +429,9 @@ func runningCaptureVMs(ctx context.Context, expName, verb string, vmList []strin
 		return nil, fmt.Errorf("%w: packet captures can only be %s for a running experiment", ErrExperimentNotRunning, verb)
 	}
 
-	vms, err := List(ctx, expName)
+	vms, err := listReported(ctx, expName)
 	if err != nil {
-		return nil, fmt.Errorf("getting vm list for %s failed", expName)
+		return nil, fmt.Errorf("getting vm list for %s failed: %w", expName, err)
 	}
 
 	if err := ctx.Err(); err != nil {

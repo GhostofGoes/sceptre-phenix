@@ -63,10 +63,16 @@ func Count(expName string) (int, error) {
 	return len(exp.Spec.Topology().Nodes()), nil
 }
 
+// ErrPartialList is wrapped by the error List returns with its VMs when
+// minimega reported only some of them, for callers that show what they can.
+var ErrPartialList = errors.New("minimega did not report every VM")
+
 // List collects VMs, combining topology settings with running VM details if the
 // experiment is running. It returns a slice of VM structs and any errors
 // encountered while gathering them. Its minimega commands give up once ctx is
-// done (see mm.Context), leaving the running VMs' details out.
+// done (see mm.Context). When minimega fails, List returns no VMs, as they
+// would read as not running; when it reported some of them, List returns them
+// all, the others as configured, with an error wrapping ErrPartialList.
 func List(ctx context.Context, expName string) ([]mm.VM, error) {
 	if expName == "" {
 		return nil, errors.New("no experiment name provided")
@@ -77,11 +83,38 @@ func List(ctx context.Context, expName string) ([]mm.VM, error) {
 		return nil, fmt.Errorf("getting experiment %s: %w", expName, err)
 	}
 
-	return ListFor(ctx, exp), nil
+	if !exp.Launched() {
+		return ListConfigured(*exp), nil
+	}
+
+	details, obs := mm.GetVMInfoObserved(mm.NS(expName), mm.Context(ctx))
+
+	switch vms := ListFromObserved(*exp, details, obs); {
+	case obs.Known:
+		return vms, nil
+	case len(details) > 0:
+		return vms, fmt.Errorf("getting VMs of %s from minimega: %w: %w", expName, ErrPartialList, obs.Err)
+	default:
+		return nil, fmt.Errorf("getting VMs of %s from minimega: %w", expName, obs.Err)
+	}
 }
 
-// ListFor is List for an experiment the caller already read from the store, so
-// the experiment is not read again.
+// listReported is List for a change of the VMs that minimega reports. It logs
+// that a list is partial and returns it: a host that does not answer does not
+// keep the VMs of the other hosts from the change.
+func listReported(ctx context.Context, expName string) ([]mm.VM, error) {
+	vms, err := List(ctx, expName)
+	if errors.Is(err, ErrPartialList) {
+		plog.Warn(plog.TypeSystem, "going on with the VMs minimega reported", "exp", expName, "err", err)
+
+		return vms, nil
+	}
+
+	return vms, err
+}
+
+// ListFor lists the VMs as List does, for an experiment the caller already
+// read from the store. Those minimega did not report are as configured.
 func ListFor(ctx context.Context, exp *types.Experiment) []mm.VM {
 	vms, _ := ListForObserved(ctx, exp)
 

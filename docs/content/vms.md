@@ -96,6 +96,8 @@ the following command to see information for all VMs in a given experiment.
 phenix vm info <experiment-name>
 ```
 
+If minimega does not answer for a running experiment, the command fails, because the state of the VMs is not known.
+
 Or, run the following to see the information for a specific VM in an experiment.
 
 ```shell
