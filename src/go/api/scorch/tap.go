@@ -46,6 +46,10 @@ func (t Tap) Start(ctx context.Context) error {
 		return fmt.Errorf("decoding tap component metadata: %w", err)
 	}
 
+	if err := checkScorchStatus(t.options.Exp); err != nil {
+		return err
+	}
+
 	pairs := discoverUsedPairs()
 	tp.Init(t.options.Exp.Spec.DefaultBridge(), tap.Experiment(exp), tap.UsedPairs(pairs))
 
@@ -61,13 +65,6 @@ func (t Tap) Start(ctx context.Context) error {
 
 	if _, createErr := tp.Create(mm.Headnode()); createErr != nil {
 		return fmt.Errorf("setting up tap: %w", createErr)
-	}
-
-	var status scorchmd.ScorchStatus
-
-	err = t.options.Exp.Status.ParseAppStatus(appName, &status)
-	if err != nil {
-		return fmt.Errorf("getting experiment status for scorch app: %w", err)
 	}
 
 	_ = setScorchStatus(&t.options.Exp, func(s *scorchmd.ScorchStatus) { s.Taps[t.options.Name] = tp })
@@ -105,6 +102,19 @@ func (t Tap) deleteTap() error {
 	}
 
 	_ = setScorchStatus(&t.options.Exp, func(s *scorchmd.ScorchStatus) { delete(s.Taps, t.options.Name) })
+
+	return nil
+}
+
+// checkScorchStatus returns an error when exp has no record of its SCORCH run.
+// A component checks it before it creates a tap, because nothing deletes a tap
+// that the record does not name.
+func checkScorchStatus(exp types.Experiment) error {
+	var status scorchmd.ScorchStatus
+
+	if err := exp.Status.ParseAppStatus(appName, &status); err != nil {
+		return fmt.Errorf("getting experiment status for scorch app: %w", err)
+	}
 
 	return nil
 }

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"phenix/api/scorch/scorchexe"
 )
 
 const (
@@ -20,8 +22,14 @@ const (
 	// for the status of the run it waits for.
 	scorchWaitInterval = time.Second
 
-	// scorchCancelTimeout bounds the cancel request that an interrupt sends.
-	scorchCancelTimeout = 10 * time.Second
+	// scorchRequestTimeout bounds the start request, and the cancel request that
+	// an interrupt sends.
+	scorchRequestTimeout = 10 * time.Second
+
+	// scorchEndTimeout is how long phenix experiment scorch waits for a run that
+	// it canceled: the time that the server gives its stop and cleanup stages,
+	// and a margin.
+	scorchEndTimeout = scorchexe.TeardownTimeout + time.Minute
 
 	scorchStatusSuccess = "success"
 	scorchStatusUnknown = "unknown"
@@ -32,6 +40,9 @@ const (
 // errScorchRunFailed is the error of a SCORCH run that the server executed
 // and that did not succeed.
 var errScorchRunFailed = errors.New("scorch run did not succeed")
+
+// errScorchStillEnding is the error of a canceled SCORCH run that does not end.
+var errScorchStillEnding = errors.New("its stop and cleanup stages have not ended")
 
 // experimentClient calls the experiment routes of the running phenix server
 // over its unix socket: the cancel of triggered apps and the SCORCH runs. The
@@ -70,6 +81,7 @@ type scorchPipeline struct {
 	Name       string       `json:"name"`
 	HasCleanup bool         `json:"hasCleanup"`
 	Pipeline   []scorchNode `json:"pipeline"`
+	Error      string       `json:"error"`
 }
 
 // status returns the status of the stage node named stage, or "" when the
@@ -82,6 +94,16 @@ func (p scorchPipeline) status(stage string) string {
 	}
 
 	return ""
+}
+
+// reason is the reason that the server gives for the failure of the run, as the
+// end of a message, or "" when it gives none.
+func (p scorchPipeline) reason() string {
+	if p.Error == "" {
+		return ""
+	}
+
+	return ": " + strings.TrimSpace(p.Error)
 }
 
 // scorchPipelines is the answer of GET /experiments/{name}/scorch/pipelines.
@@ -261,6 +283,7 @@ type scorchRunStatus struct {
 	Name       string       `json:"name"`
 	Executing  bool         `json:"executing"`
 	Pipeline   []scorchNode `json:"pipeline"`
+	Error      string       `json:"error,omitempty"`
 }
 
 // newScorchRunStatus returns the status of run of experiment exp in
@@ -277,7 +300,9 @@ func newScorchRunStatus(exp string, run int, pipelines scorchPipelines) (scorchR
 		return scorchRunStatus{}, err
 	}
 
-	return scorchRunStatus{Experiment: exp, Run: run, Name: pl.Name, Executing: executing, Pipeline: nonNil(pl.Pipeline)}, nil
+	return scorchRunStatus{
+		Experiment: exp, Run: run, Name: pl.Name, Executing: executing, Pipeline: nonNil(pl.Pipeline), Error: pl.Error,
+	}, nil
 }
 
 // printScorchStatus writes the status of each node of the run's pipeline,
@@ -303,6 +328,10 @@ func printScorchStatus(w io.Writer, s scorchRunStatus) {
 	for _, n := range s.Pipeline {
 		fmt.Fprintf(w, "  %-*s  %s\n", width, n.label(), n.Status)
 	}
+
+	if s.Error != "" {
+		fmt.Fprintf(w, "Error: %s\n", strings.TrimSpace(s.Error))
+	}
 }
 
 // scorchWait waits for a SCORCH run that the server executes.
@@ -312,13 +341,15 @@ type scorchWait struct {
 	run         int
 	cleanupOnly bool
 	interval    time.Duration
+	endTimeout  time.Duration // how long a canceled run has to end
 	out         io.Writer
 }
 
 // startAndWait starts the run on the server and waits until it ends, and
-// writes its progress. It returns an error that wraps errScorchRunFailed when
-// the run did not succeed. When ctx ends first, it cancels the run on the
-// server and returns [context.Canceled].
+// writes its progress. It returns an error that wraps errScorchRunFailed, with
+// the reason that the server gives, when the run did not succeed. When ctx ends
+// first, it cancels the run on the server, waits until it ends, and returns
+// [context.Canceled].
 func (s scorchWait) startAndWait(ctx context.Context) error {
 	before, err := s.client.scorchPipelines(ctx, s.exp)
 	if err != nil {
@@ -334,11 +365,7 @@ func (s scorchWait) startAndWait(ctx context.Context) error {
 		return err
 	}
 
-	if err := s.client.startScorch(ctx, s.exp, s.run, s.cleanupOnly); err != nil {
-		if ctx.Err() != nil {
-			return s.cancel(ctx)
-		}
-
+	if err := s.start(ctx); err != nil {
 		return err
 	}
 
@@ -349,10 +376,12 @@ func (s scorchWait) startAndWait(ctx context.Context) error {
 
 	fmt.Fprintf(s.out, "%s %d of experiment %s started on the phenix server\n", what, s.run, s.exp)
 
-	final, err := s.wait(ctx, newScorchProgress(s.out, s.run, pl))
+	progress := newScorchProgress(s.out, s.run, pl)
+
+	final, err := s.wait(ctx, progress)
 	if err != nil {
 		if ctx.Err() != nil {
-			return s.cancel(ctx)
+			return s.cancelAndWait(ctx, progress)
 		}
 
 		return err
@@ -364,16 +393,26 @@ func (s scorchWait) startAndWait(ctx context.Context) error {
 	}
 
 	status := final.status(stage)
-	if status != scorchStatusSuccess {
+	if status != scorchStatusSuccess || final.Error != "" {
 		return fmt.Errorf(
-			"%w: %s %d of experiment %s ended with %s status %q",
-			errScorchRunFailed, phrase, s.run, s.exp, stage, status,
+			"%w: %s %d of experiment %s ended with %s status %q%s",
+			errScorchRunFailed, phrase, s.run, s.exp, stage, status, final.reason(),
 		)
 	}
 
 	fmt.Fprintf(s.out, "%s %d of experiment %s succeeded\n", what, s.run, s.exp)
 
 	return nil
+}
+
+// start starts the run on the server. An interrupt that ends ctx does not end
+// the request, which the server answers at once, so that afterward the run has
+// started or it has not.
+func (s scorchWait) start(ctx context.Context) error {
+	startCtx, done := context.WithTimeout(context.WithoutCancel(ctx), scorchRequestTimeout)
+	defer done()
+
+	return s.client.startScorch(startCtx, s.exp, s.run, s.cleanupOnly)
 }
 
 // wait asks for the run's pipeline every interval until the server no longer
@@ -415,7 +454,7 @@ func (s scorchWait) wait(ctx context.Context, progress *scorchProgress) (scorchP
 // cancel cancels the run on the server after an interrupt ended ctx, and
 // returns [context.Canceled].
 func (s scorchWait) cancel(ctx context.Context) error {
-	cancelCtx, done := context.WithTimeout(context.WithoutCancel(ctx), scorchCancelTimeout)
+	cancelCtx, done := context.WithTimeout(context.WithoutCancel(ctx), scorchRequestTimeout)
 	defer done()
 
 	if err := s.client.cancelScorch(cancelCtx, s.exp, s.run); err != nil {
@@ -425,4 +464,31 @@ func (s scorchWait) cancel(ctx context.Context) error {
 	fmt.Fprintf(s.out, "Canceled Scorch run %d of experiment %s on the phenix server\n", s.run, s.exp)
 
 	return context.Canceled
+}
+
+// cancelAndWait cancels the run on the server after an interrupt ended ctx, and
+// waits until its stop and cleanup stages have ended. It returns
+// [context.Canceled], or an error that wraps errScorchRunFailed when one of
+// those stages failed. A second interrupt ends the process.
+func (s scorchWait) cancelAndWait(ctx context.Context, progress *scorchProgress) error {
+	canceled := s.cancel(ctx)
+	if !errors.Is(canceled, context.Canceled) {
+		return canceled
+	}
+
+	fmt.Fprintf(s.out, "Waiting for the stop and cleanup stages of Scorch run %d\n", s.run)
+
+	waitCtx, done := context.WithTimeoutCause(context.WithoutCancel(ctx), s.endTimeout, errScorchStillEnding)
+	defer done()
+
+	final, err := s.wait(waitCtx, progress)
+	if err != nil {
+		return err
+	}
+
+	if final.Error != "" {
+		return fmt.Errorf("%w: canceled Scorch run %d of experiment %s%s", errScorchRunFailed, s.run, s.exp, final.reason())
+	}
+
+	return canceled
 }

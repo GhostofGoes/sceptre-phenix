@@ -43,6 +43,7 @@ const (
 	filebeatScanDelay    = 7 * time.Second
 	filebeatMaxHarvest   = 5 * time.Minute
 	filebeatHarvestTick  = 5 * time.Second
+	filebeatStopDelay    = 10 * time.Second
 )
 
 func init() { //nolint:gochecknoinits // app registration
@@ -92,6 +93,10 @@ func (Scorch) Configure(ctx context.Context, exp *types.Experiment) error {
 		}
 	}
 
+	if err := md.Validate(); err != nil {
+		return err //nolint:wrapcheck // names the run, stage and component
+	}
+
 	body := structs.MapDefaultCase(md, structs.CASESNAKE)
 	app.SetMetadata(body)
 
@@ -110,6 +115,9 @@ func (s Scorch) PostStart(ctx context.Context, exp *types.Experiment) error {
 	return nil
 }
 
+// Running executes the run that ctx names. For a context without a run ID,
+// from the app framework's running stage (a trigger, or runPeriodically), it
+// executes run 0.
 func (s *Scorch) Running(ctx context.Context, exp *types.Experiment) error {
 	var err error
 
@@ -117,15 +125,59 @@ func (s *Scorch) Running(ctx context.Context, exp *types.Experiment) error {
 		return err
 	}
 
-	var (
-		runID  = scorchexe.MustRunID(ctx)
-		runDir = filepath.Join(exp.FilesDir(), appName, fmt.Sprintf("run-%d", runID))
-		start  = time.Now().UTC()
-	)
+	runID := scorchexe.MustRunID(ctx)
 
 	if runID < 0 || runID >= len(s.md.Runs) {
 		return fmt.Errorf("invalid Scorch run ID for experiment %s", exp.Metadata.Name)
 	}
+
+	// an experiment created before Configure checked its runs can have a run
+	// with an undefined component
+	if err := s.md.ValidateRun(runID); err != nil {
+		return err //nolint:wrapcheck // names the run, stage and component
+	}
+
+	if scorchexe.HasRunID(ctx) {
+		return s.run(ctx, exp, runID)
+	}
+
+	return s.runForFramework(ctx, exp, runID)
+}
+
+// runForFramework executes run runID for the app framework, which records only
+// that the app runs. The components need the record of the run as well, and an
+// experiment stop has to find the run to end it.
+func (s *Scorch) runForFramework(ctx context.Context, exp *types.Experiment, runID int) error {
+	ctx, finished, err := scorchexe.Register(ctx, exp.Metadata.Name, runID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", app.ErrAlreadyRunning, err)
+	}
+
+	defer finished()
+
+	if err := scorchexe.RecordRun(exp, runID); err != nil {
+		return err //nolint:wrapcheck // names the run
+	}
+
+	errs := s.run(ctx, exp, runID)
+
+	if err := scorchexe.ClearRun(exp); err != nil {
+		errs = multierror.Append(errs, err)
+	}
+
+	return errs
+}
+
+// run executes run runID, whose record the status of exp has.
+func (s *Scorch) run(ctx context.Context, exp *types.Experiment, runID int) error {
+	// one time limit covers the stop and cleanup stages of every count
+	ctx, release := withTeardown(ctx)
+	defer release()
+
+	var (
+		runDir = filepath.Join(exp.FilesDir(), appName, fmt.Sprintf("run-%d", runID))
+		start  = time.Now().UTC()
+	)
 
 	if scorchexe.CleanupOnly(ctx) {
 		return s.cleanupOnly(ctx, exp, runID, start)
@@ -147,7 +199,9 @@ func (s *Scorch) Running(ctx context.Context, exp *types.Experiment) error {
 		}
 
 		if inputs > 0 {
-			cmd, port, err = s.startFilebeat(ctx, runDir)
+			// Filebeat outlives a cancel, to ship what the stop and cleanup
+			// stages write.
+			cmd, port, err = s.startFilebeat(teardownContext(ctx), runDir)
 			if err != nil {
 				return fmt.Errorf("starting Filebeat: %w", err)
 			}
@@ -186,7 +240,7 @@ func (s *Scorch) Running(ctx context.Context, exp *types.Experiment) error {
 	_ = s.updatePipeline(update)
 
 	if cmd != nil {
-		s.stopFilebeat(ctx, cmd, port)
+		s.stopFilebeat(teardownContext(ctx), cmd, port)
 	}
 
 	if err := s.recordInfo(runID, runDir, exp.Metadata, start); err != nil {
@@ -257,69 +311,55 @@ func (Scorch) Cleanup(context.Context, *types.Experiment) error {
 	return nil
 }
 
-func (s Scorch) startFilebeat(
-	ctx context.Context,
-	runDir string,
-) (*exec.Cmd, int, error) {
-	var (
-		cmd    *exec.Cmd
-		port   int
-		stdOut bytes.Buffer
-		stdErr bytes.Buffer
-	)
-
+// startFilebeat starts Filebeat with the configuration in runDir. It returns no
+// command when filebeat is not in PATH.
+func (s Scorch) startFilebeat(ctx context.Context, runDir string) (*exec.Cmd, int, error) {
 	// TODO: don't rely on `shell.ProcessExists` since it's not working correctly
 	// for detecting zombie (defunct) processes. For example, when filebeat fails
 	// to start because of an issue w/ the config the current code still thinks
 	// it's running. Instead, call `cmd.Wait` in a Goroutine and use a channel or
 	// atomic int to determine later on if the command has finished.
 
-	if s.md.Filebeat.Enabled && shell.CommandExists("filebeat") {
-		var (
-			data = filepath.Join(runDir, "filebeat", "data")
-			cfg  = filepath.Join(runDir, "filebeat", "filebeat.yml")
-		)
+	if !shell.CommandExists("filebeat") {
+		plog.Warn(plog.TypePhenixApp, "Filebeat is enabled for the Scorch run, but filebeat is not in PATH", "app", appName)
 
-		var err error
+		return nil, 0, nil
+	}
 
-		port, err = util.GetFreePort("127.0.0.1")
-		if err != nil {
-			return nil, 0, fmt.Errorf(
-				"unable to determine free port for Filebeat httpprof: %w",
-				err,
-			)
-		}
+	port, err := util.GetFreePort("127.0.0.1")
+	if err != nil {
+		return nil, 0, fmt.Errorf("unable to determine free port for Filebeat httpprof: %w", err)
+	}
 
+	var (
+		data = filepath.Join(runDir, "filebeat", "data")
+		cfg  = filepath.Join(runDir, "filebeat", "filebeat.yml")
 		// We include the httpprof server so we can query for running harvesters
 		// when stopping Filebeat below.
-		httpprof := fmt.Sprintf("127.0.0.1:%d", port)
-		cmd = exec.CommandContext(
-			ctx,
-			"filebeat",
-			"-c",
-			cfg,
-			"--path.data",
-			data,
-			"--httpprof",
-			httpprof,
-		)
+		httpprof = fmt.Sprintf("127.0.0.1:%d", port)
+	)
 
-		cmd.Stdin = nil
-		cmd.Stdout = &stdOut
-		cmd.Stderr = &stdErr
+	cmd := exec.CommandContext(ctx, "filebeat", "-c", cfg, "--path.data", data, "--httpprof", httpprof)
 
-		if err := cmd.Start(); err != nil {
+	var stdOut, stdErr bytes.Buffer
+
+	cmd.Stdout = &stdOut
+	cmd.Stderr = &stdErr
+
+	// when ctx ends, let Filebeat shut down as stopFilebeat does
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = filebeatStopDelay
+
+	if err := cmd.Start(); err != nil {
+		return nil, 0, err
+	}
+
+	// Give Filebeat time to start up or die.
+	time.Sleep(filebeatStartupDelay)
+
+	if !shell.ProcessExists(cmd.Process.Pid) {
+		if err := cmd.Wait(); err != nil {
 			return nil, 0, err
-		}
-
-		// Give Filebeat time to start up or die.
-		time.Sleep(filebeatStartupDelay)
-
-		if !shell.ProcessExists(cmd.Process.Pid) {
-			err := cmd.Wait()
-			if err != nil {
-				return nil, 0, err
-			}
 		}
 	}
 
@@ -348,9 +388,12 @@ func (s Scorch) stopFilebeat(ctx context.Context, cmd *exec.Cmd, port int) {
 		return
 	}
 
-	// Sleeping for 7s here since we have Filebeat configured with a scan
+	// Waiting for 7s here since we have Filebeat configured with a scan
 	// frequency of 5s for inputs in the config file.
-	time.Sleep(filebeatScanDelay)
+	select {
+	case <-time.After(filebeatScanDelay):
+	case <-ctx.Done():
+	}
 
 	var (
 		maxTimer = time.NewTimer(filebeatMaxHarvest)
@@ -366,6 +409,7 @@ func (s Scorch) stopFilebeat(ctx context.Context, cmd *exec.Cmd, port int) {
 		select {
 		case <-ctx.Done():
 			_ = cmd.Process.Signal(os.Interrupt)
+			_ = cmd.Wait()
 
 			return
 		case <-maxTimer.C:
@@ -551,8 +595,28 @@ func (s Scorch) recordInfo(
 	return nil
 }
 
-//nolint:funlen,maintidx // complex logic
+// executor executes the loop exe, then ends the background stages of the loop
+// that its stop and cleanup stages did not end.
 func executor(
+	ctx context.Context,
+	components scorchmd.ComponentSpecMap,
+	exe *scorchmd.Loop,
+	opts ...Option,
+) error {
+	ctx, release := withTeardown(ctx)
+	defer release()
+
+	errs := executeLoop(ctx, components, exe, opts...)
+
+	if err := endBackgrounded(teardownContext(ctx), NewOptions(opts...)); err != nil {
+		errs = multierror.Append(errs, err)
+	}
+
+	return errs
+}
+
+//nolint:funlen,maintidx // complex logic
+func executeLoop(
 	ctx context.Context,
 	components scorchmd.ComponentSpecMap,
 	exe *scorchmd.Loop,
@@ -606,7 +670,7 @@ func executor(
 
 	logger.Info("starting scorch", "run", loopPrefix)
 
-	runStage := func(stage Action, names []string, failFast bool) error {
+	runStage := func(ctx context.Context, stage Action, names []string, failFast bool) error {
 		update.Stage = string(stage)
 
 		if len(names) == 0 {
@@ -648,7 +712,7 @@ func executor(
 
 			logger.Debug("running scorch stage component", "stage", stage, "component", name)
 
-			err := ExecuteComponent(ctx, cmpOpts...)
+			err := markCanceled(ctx, ExecuteComponent(ctx, cmpOpts...))
 			if err != nil {
 				update.Status = statusFailure
 				scorch.UpdateComponent(update)
@@ -696,10 +760,19 @@ func executor(
 		return errors
 	}
 
-	configure := func() error { return runStage(ActionConfigure, exe.Configure, true) }
-	start := func() error { return runStage(ActionStart, exe.Start, true) }
-	stop := func() error { return runStage(ActionStop, exe.Stop, false) }
-	cleanup := func() error { return runStage(ActionCleanup, exe.Cleanup, false) }
+	// Stop and cleanup run after a cancel as well: they release what configure
+	// and start set up, such as captures, QoS rules, taps and processes in the
+	// guests.
+	teardown := func(stage Action, names []string) error {
+		tctx := teardownContext(ctx)
+
+		return teardownError(tctx, runStage(tctx, stage, names, false))
+	}
+
+	configure := func() error { return runStage(ctx, ActionConfigure, exe.Configure, true) }
+	start := func() error { return runStage(ctx, ActionStart, exe.Start, true) }
+	stop := func() error { return teardown(ActionStop, exe.Stop) }
+	cleanup := func() error { return teardown(ActionCleanup, exe.Cleanup) }
 
 	if options.CleanupOnly {
 		return cleanup()
@@ -772,6 +845,11 @@ func executor(
 
 	if err := cleanup(); err != nil {
 		errors = multierror.Append(errors, err)
+	}
+
+	// a run canceled during its stop or cleanup stage was still canceled
+	if errors == nil {
+		errors = ctx.Err()
 	}
 
 	if update.Loop != 0 {

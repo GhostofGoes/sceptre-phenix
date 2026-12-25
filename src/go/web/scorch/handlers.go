@@ -35,12 +35,22 @@ import (
 	"phenix/web/weberror"
 )
 
+// runEndTimeout is how long an experiment stop waits for the SCORCH run that
+// it cancels: the time that the stop and cleanup stages of a canceled run have,
+// and a margin for the run to record its end.
+const runEndTimeout = scorchexe.TeardownTimeout + 30*time.Second
+
 func init() { //nolint:gochecknoinits // hook registration
-	experiment.RegisterHook("stop", func(stage, name string) {
-		for _, cancel := range scorchexe.GetExperimentCancelers(name) {
-			cancel()
+	// before the stop kills the VMs, so that the stop and cleanup stages of the
+	// run can release what the run set up in them
+	experiment.RegisterHook("pre-stop", func(_, name string) {
+		if err := scorchexe.CancelExperiment(name, runEndTimeout); err != nil {
+			plog.Error(plog.TypeScorch, "ending the Scorch run of a stopping experiment", "exp", name, "err", err)
 		}
 	})
+
+	// the stop of a dry run has no pre-stop
+	experiment.RegisterHook("stop", func(_, name string) { _ = scorchexe.CancelExperiment(name, 0) })
 }
 
 const routeBase = "/experiments/{name}/scorch/"
@@ -752,6 +762,10 @@ func GetPipelines(w http.ResponseWriter, r *http.Request) error {
 		return err.SetStatus(http.StatusInternalServerError)
 	}
 
+	// before the pipelines, so that the pipeline of a run that is not executing
+	// any more has the run's last status and error
+	executing := scorchexe.ExecutingRuns(name)
+
 	var pipelines []*pipeline
 
 	for run := range md.Runs {
@@ -801,7 +815,7 @@ func GetPipelines(w http.ResponseWriter, r *http.Request) error {
 		// separate experiment apps request
 		"app_running": running,
 		// the runs this server executes, which it can cancel
-		"executing":  scorchexe.ExecutingRuns(name),
+		"executing":  executing,
 		"experiment": map[string]any{"status": status},
 	})
 
@@ -920,7 +934,7 @@ func ClearPipeline(w http.ResponseWriter, r *http.Request) error {
 		return err.SetStatus(http.StatusNotFound)
 	}
 
-	if scorchexe.HasCanceler(name, run) {
+	if scorchexe.Executing(name, run) {
 		audit.Failure(r, audit.ScorchClear, "clearing scorch run failed", cleared, errors.New("run executing"))
 
 		err := weberror.NewWebError(nil, "Scorch run %d for experiment %s is executing", run, name)
@@ -959,13 +973,33 @@ func checkStartable(exp *types.Experiment, run int, cleanupOnly bool) error {
 		return weberror.NewWebError(nil, "Scorch run %d for experiment %s has no cleanup components", run, name)
 	}
 
-	if scorchexe.HasCanceler(name, run) {
+	if scorchexe.Executing(name, run) {
 		return weberror.NewWebError(nil, "Scorch run already executing for experiment %s", name).
 			SetStatus(http.StatusConflict)
 	}
 
+	if err := checkIdle(exp); err != nil {
+		return err
+	}
+
+	if err := md.ValidateRun(run); err != nil {
+		return weberror.NewWebError(err, "unable to start Scorch run %d for experiment %s: %v", run, name, err)
+	}
+
+	return nil
+}
+
+// checkIdle returns the error to answer when exp cannot execute a SCORCH run
+// now: it is not running, it is being stopped, or it executes one.
+func checkIdle(exp *types.Experiment) error {
+	name := exp.Metadata.Name
+
 	if !exp.Running() {
 		return weberror.NewWebError(nil, "experiment %s is not running", name).SetStatus(http.StatusConflict)
+	}
+
+	if experiment.StoppingElsewhere(exp.Status) {
+		return weberror.NewWebError(nil, "experiment %s is being stopped", name).SetStatus(http.StatusConflict)
 	}
 
 	if exp.Status.AppRunning()[appNameScorch] {
@@ -1094,10 +1128,18 @@ func startPipeline(w http.ResponseWriter, r *http.Request, cleanupOnly bool) err
 		return err
 	}
 
+	exp, ctx, finished, err := registerRun(name, run)
+	if err != nil {
+		audit.Failure(r, audit.ScorchStart, "starting scorch run failed", started, err)
+
+		return err
+	}
+
 	audit.Success(r, audit.ScorchStart, "started scorch run", started)
 
-	// We don't want to use the HTTP request's context here.
-	ctx = scorchexe.AddCanceler(context.Background(), name, run)
+	// a client that waits for the run must not see how the last one ended
+	DeletePipeline(name, run, -1, true)
+
 	ctx = app.SetContextTriggerUI(ctx)
 
 	if cleanupOnly {
@@ -1105,6 +1147,8 @@ func startPipeline(w http.ResponseWriter, r *http.Request, cleanupOnly bool) err
 	}
 
 	go func() {
+		defer finished()
+
 		plog.Debug(plog.TypeSystem, "executing Scorch run for experiment", "exp", name, "run", run)
 
 		key := fmt.Sprintf("%s/%d", name, run)
@@ -1115,7 +1159,11 @@ func startPipeline(w http.ResponseWriter, r *http.Request, cleanupOnly bool) err
 
 		err := scorchexe.Execute(ctx, exp, run)
 		if err != nil {
-			if !errors.Is(err, context.Canceled) {
+			if !scorchexe.Canceled(err) {
+				// before the run ends, so that a client that waits for the end
+				// finds the reason
+				_ = UpdatePipeline(ComponentUpdate{Exp: name, Run: run, Error: err.Error()}) //nolint:exhaustruct // only the error
+
 				plog.Error(
 					plog.TypeSystem,
 					"executing Scorch run for experiment",
@@ -1154,13 +1202,6 @@ func startPipeline(w http.ResponseWriter, r *http.Request, cleanupOnly bool) err
 				Experiment: name, App: appNameScorch, Resource: key, State: "success",
 			})
 		}
-
-		// Ensure context is canceled to avoid leakage. It's okay to call the
-		// `cancel` function multiple times. It's a no-op after the first time it's
-		// called.
-		if cancel := scorchexe.GetCanceler(name, run); cancel != nil {
-			cancel()
-		}
 	}()
 
 	w.WriteHeader(http.StatusNoContent)
@@ -1168,9 +1209,40 @@ func startPipeline(w http.ResponseWriter, r *http.Request, cleanupOnly bool) err
 	return nil
 }
 
+// registerRun registers run of experiment name as executing, so that a cancel
+// or an experiment stop finds it. It returns the experiment, the context of the
+// run, which is not that of a request, and the function to call once the run
+// has returned. It reads the experiment after it registers the run: a stop that
+// began before then and missed the run has recorded itself in the store.
+func registerRun(name string, run int) (*types.Experiment, context.Context, func(), error) {
+	ctx, finished, err := scorchexe.Register(context.Background(), name, run)
+	if err != nil {
+		return nil, nil, nil, weberror.NewWebError(err, "the Scorch app is already running for experiment %s", name).
+			SetStatus(http.StatusConflict)
+	}
+
+	exp, err := experiment.Get(name)
+	if err != nil {
+		finished()
+
+		return nil, nil, nil, experimentError(err, name)
+	}
+
+	if err := checkIdle(exp); err != nil {
+		finished()
+
+		return nil, nil, nil, err
+	}
+
+	return exp, ctx, finished, nil
+}
+
 // TODO: change this to `scorch/runs`
 
 // CancelPipeline - DELETE /experiments/{name}/scorch/pipelines/{run}.
+//
+// Ends the run's configure and start stages and loops. The run still executes
+// its stop and cleanup stages, and is executing until they have ended.
 func CancelPipeline(w http.ResponseWriter, r *http.Request) error {
 	plog.Debug(plog.TypeSystem, "HTTP handler called", "handler", "CancelPipeline")
 
@@ -1201,14 +1273,12 @@ func CancelPipeline(w http.ResponseWriter, r *http.Request) error {
 		return err.SetStatus(http.StatusForbidden)
 	}
 
-	running := scorchexe.GetCanceler(name, run)
-	canceled.Extra = append(canceled.Extra, "phenix.scorch.running", running != nil)
+	running := scorchexe.Cancel(name, run)
+	canceled.Extra = append(canceled.Extra, "phenix.scorch.running", running)
 	audit.Success(r, audit.ScorchCancel, "canceled scorch run", canceled)
 
-	if cancel := running; cancel != nil {
-		plog.Debug(plog.TypeSystem, "canceling Scorch run for experiment", "exp", name, "run", run)
-
-		cancel()
+	if running {
+		plog.Debug(plog.TypeSystem, "canceled Scorch run for experiment", "exp", name, "run", run)
 
 		key := fmt.Sprintf("%s/%d", name, run)
 

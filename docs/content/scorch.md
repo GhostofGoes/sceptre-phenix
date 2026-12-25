@@ -413,7 +413,7 @@ every run that is not running. Each run also has its own buttons:
 - `Clear`: forgets the statuses of the run's components. The pipeline of the run then shows as never run.
 - `Cleanup`: executes only the `cleanup` stage of this run, for example to tear down what a canceled run left behind. It shows only for a run that has `cleanup` components.
 - `Download`: the archives of the run's artifacts. Each time a run finishes, Scorch archives what it wrote to `scorch-run-<run>_<start>.tgz` in the experiment's files. The archive also holds a `<experiment>-scorch-run-<run>-<start>.json` file with the run's name, start and end times, and the phēnix and minimega versions. From the command line, use [phenix experiment files get](cli/experiment.md#phenix-experiment-files-get).
-- the start or stop button: starts the run, or stops it while it executes
+- the start or stop button: starts the run, or stops it while it executes. A stopped run still executes its `stop` and `cleanup` stages, for up to four minutes. Stopping the experiment stops its run in the same way, before the VMs stop.
 
 ### Stages
 
@@ -466,7 +466,7 @@ If a component fails, the Scorch app will skip the remaining components involved
 
 ### Command Line
 
-`phenix exp scorch` starts a Scorch run (`--run`, 0 by default). It prints the progress of the run and exits with an error if the run fails. If [phenix ui](cli/ui.md#phenix-ui) is running, the server executes the run. The web UI then shows the run, and Ctrl+C cancels it. If `phenix ui` is not running, the run executes in the process of the command. The web UI does not show the run.
+`phenix exp scorch` starts a Scorch run (`--run`, 0 by default). It prints the progress of the run. If the run fails, it prints the reason and exits with an error. If [phenix ui](cli/ui.md#phenix-ui) is running, the server executes the run. The web UI then shows the run, and Ctrl+C cancels it. A canceled run still executes its `stop` and `cleanup` stages, for up to four minutes, and the command waits for them. Press Ctrl+C again to exit without waiting. If `phenix ui` is not running, the run executes in the process of the command. The web UI does not show the run.
 
 If `phenix ui` is running, you can use one of `--status`, `--cancel`, `--cleanup` (runs only the `cleanup` stage) or `--clear` to act on the run instead (see [phenix experiment scorch](cli/experiment.md#phenix-experiment-scorch)):
 

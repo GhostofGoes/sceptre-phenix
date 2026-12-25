@@ -11,8 +11,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,19 +22,23 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/gorilla/mux"
+	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 	"golang.org/x/net/websocket"
 
+	"phenix/api/experiment"
 	"phenix/api/scorch/scorchexe"
 	"phenix/app"
 	"phenix/store"
 	"phenix/store/storetest"
 	v1 "phenix/types/version/v1"
+	"phenix/util/mm/mmtest"
 	"phenix/util/polltest"
 	"phenix/util/pubsub"
 	"phenix/util/testenv"
 	"phenix/web/lifecycle"
 	"phenix/web/middleware"
 	"phenix/web/rbac"
+	"phenix/web/weberror"
 )
 
 var startOnce sync.Once //nolint:gochecknoglobals // the processors run for the whole test binary
@@ -232,8 +238,7 @@ func TestClearAndCleanUpRuns(t *testing.T) {
 	useScorch(t, withCleanup, withCleanup, map[string]any{"start": []string{"a"}})
 
 	// run 1 is executing
-	scorchexe.AddCanceler(context.Background(), "exp", 1)
-	t.Cleanup(func() { scorchexe.GetCanceler("exp", 1)() })
+	handlersExecute(t, "exp", 1)
 
 	var (
 		operator = roleFor("experiments", "get", "experiments/trigger", "create")
@@ -690,6 +695,21 @@ func handlersStore(t *testing.T, name string, spec, status map[string]any) {
 // handlersScorchSpec is the spec of an experiment whose SCORCH app has metadata md.
 func handlersScorchSpec(md map[string]any) map[string]any {
 	return map[string]any{"scenario": map[string]any{"apps": []map[string]any{{"name": "scorch", "metadata": md}}}}
+}
+
+// handlersExecute registers run of exp as executing until the test ends or the
+// returned function is called, and returns the run's context.
+func handlersExecute(t *testing.T, exp string, run int) (context.Context, func()) {
+	t.Helper()
+
+	ctx, finished, err := scorchexe.Register(context.Background(), exp, run)
+	if err != nil {
+		t.Fatalf("Register(%s, %d) error = %v", exp, run, err)
+	}
+
+	t.Cleanup(finished)
+
+	return ctx, finished
 }
 
 // handlersServer serves the SCORCH routes over HTTP to a user with role, for
@@ -1299,15 +1319,17 @@ func handlersNextPublication(t *testing.T, ch chan any) app.TriggerPublication {
 }
 
 // Starting a run or its cleanup answers at once and publishes the run's start,
-// then its failure, here because the test binary has no SCORCH app to run.
+// then its failure, here because the test binary has no SCORCH app to run. Once
+// the run no longer executes, its pipeline has the error.
 //
 //nolint:paralleltest // starts the SCORCH processors, replaces the store and subscribes to publications
 func TestStartPipeline(t *testing.T) {
 	useScorch(t)
 
-	run := map[string]any{"start": []string{"a"}, "cleanup": []string{"c"}}
-	handlersStore(t, "ready", handlersScorchSpec(map[string]any{"runs": []map[string]any{run}}),
-		map[string]any{"startTime": "2026-01-01T00:00:00Z"})
+	handlersStore(t, "ready", handlersScorchSpec(map[string]any{
+		"runs":       []map[string]any{{"start": []string{"a"}, "cleanup": []string{"a"}}},
+		"components": []map[string]any{{"name": "a", "type": "pause"}},
+	}), map[string]any{"startTime": "2026-01-01T00:00:00Z"})
 	t.Cleanup(func() { DeletePipeline("ready", -1, -1, false) })
 
 	var (
@@ -1317,6 +1339,12 @@ func TestStartPipeline(t *testing.T) {
 	)
 
 	for _, path := range []string{"/experiments/ready/scorch/pipelines/0", "/experiments/ready/scorch/pipelines/0/cleanup"} {
+		// what the last execution of the run left
+		last := ComponentUpdate{Exp: "ready", CmpType: "pause", CmpName: "a", Stage: "start", Status: "failure"}
+		if err := UpdatePipeline(last); err != nil {
+			t.Fatalf("UpdatePipeline(%+v) error = %v", last, err)
+		}
+
 		if rec := serveScorch(http.MethodPost, path, operator); rec.Code != http.StatusNoContent {
 			t.Fatalf("POST %s = %d %s, want 204", path, rec.Code, rec.Body)
 		}
@@ -1333,7 +1361,14 @@ func TestStartPipeline(t *testing.T) {
 			t.Errorf("POST %s second publication = %+v, want an error that the app is not found", path, failed)
 		}
 
-		polltest.Until(t, "the run's canceler being dropped", func() bool { return !scorchexe.HasCanceler("ready", 0) })
+		polltest.Until(t, "the run ends", func() bool { return !scorchexe.Executing("ready", 0) })
+
+		if pl, err := RequestPipeline("ready", 0, 0); err != nil || !strings.Contains(pl.Error, app.ErrUserAppNotFound.Error()) {
+			t.Errorf("after POST %s, RequestPipeline(ready, 0, 0) = %+v (error %v), want an error that the app is not found",
+				path, pl, err)
+		} else if slices.ContainsFunc(pl.Pipeline, func(n *node) bool { return n.Status == "failure" }) {
+			t.Errorf("after POST %s, the pipeline of the run still has the failure of its last execution", path)
+		}
 	}
 
 	wantAudit(t, events(), "scorch-start", "success", map[string]any{"phenix.scorch.run": 0, "phenix.scorch.cleanup_only": false})
@@ -1350,14 +1385,9 @@ func TestCancelPipeline(t *testing.T) {
 	var (
 		pubs    = handlersPublications(t)
 		trigger = roleFor("experiments/trigger", "delete")
-		ctx     = scorchexe.AddCanceler(context.Background(), "exp", 5)
-	)
 
-	t.Cleanup(func() {
-		if cancel := scorchexe.GetCanceler("exp", 5); cancel != nil {
-			cancel()
-		}
-	})
+		ctx, finished = handlersExecute(t, "exp", 5)
+	)
 
 	const path = "/experiments/exp/scorch/pipelines/5"
 
@@ -1370,10 +1400,12 @@ func TestCancelPipeline(t *testing.T) {
 		t.Fatalf("DELETE %s = %d %s, want 204", path, rec.Code, rec.Body)
 	}
 
-	if ctx.Err() == nil || scorchexe.HasCanceler("exp", 5) {
-		t.Errorf("after DELETE %s, run context error = %v and canceler kept %t; want canceled and dropped",
-			path, ctx.Err(), scorchexe.HasCanceler("exp", 5))
+	if ctx.Err() == nil || !scorchexe.Executing("exp", 5) {
+		t.Errorf("after DELETE %s, run context error = %v and the run executes %t; want it canceled, and to execute until it ends",
+			path, ctx.Err(), scorchexe.Executing("exp", 5))
 	}
+
+	finished()
 
 	want := app.TriggerPublication{Experiment: "exp", Verb: "delete", App: "scorch", Resource: "exp/5", State: "success"}
 	if diff := cmp.Diff(want, <-published, cmpopts.EquateErrors()); diff != "" {
@@ -1395,6 +1427,70 @@ func TestCancelPipeline(t *testing.T) {
 	}
 }
 
+// An experiment stop cancels the run that executes, and waits until the run has
+// ended before it touches the VMs, so that the stop and cleanup stages of the
+// run still find them.
+//
+//nolint:paralleltest // replaces the store and minimega
+func TestExperimentStopEndsTheRun(t *testing.T) {
+	useScorch(t)
+	handlersStore(t, "stopping", handlersScorchSpec(map[string]any{}), map[string]any{"startTime": "2026-01-01T00:00:00Z"})
+
+	ctx, finished := handlersExecute(t, "stopping", 0)
+
+	go func() {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // the stop and cleanup stages
+		finished()
+	}()
+
+	var early atomic.Bool
+
+	sent := mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+		if strings.HasPrefix(cmd.Base, "clear namespace") && scorchexe.Executing("stopping", 0) {
+			early.Store(true)
+		}
+
+		return nil
+	})
+
+	if err := experiment.Stop(t.Context(), "stopping"); err != nil {
+		t.Fatalf("Stop(stopping) error = %v", err)
+	}
+
+	if got := mmtest.Bases(sent()); early.Load() || mmtest.Count(sent(), "clear namespace") == 0 {
+		t.Errorf("Stop(stopping) sent %q, clearing the namespace while the SCORCH run executed: %t; want it cleared after the run",
+			got, early.Load())
+	}
+
+	if ctx.Err() == nil || scorchexe.Executing("stopping", 0) {
+		t.Errorf("after Stop(stopping), run context error = %v, executing %t; want the run canceled and ended",
+			ctx.Err(), scorchexe.Executing("stopping", 0))
+	}
+}
+
+// A run that starts while the experiment stops, or is deleted, does not stay
+// registered as executing.
+//
+//nolint:paralleltest // starts the SCORCH processors and replaces the store
+func TestRegisterRunAfterTheExperimentChanged(t *testing.T) {
+	useScorch(t)
+	handlersStore(t, "stopped", handlersScorchSpec(map[string]any{}), nil)
+
+	for name, want := range map[string]int{"stopped": http.StatusConflict, "missing": http.StatusNotFound} {
+		_, _, _, err := registerRun(name, 0)
+
+		var webErr *weberror.WebError
+		if !errors.As(err, &webErr) || webErr.Status != want {
+			t.Errorf("registerRun(%s, 0) error = %v, want status %d", name, err, want)
+		}
+
+		if scorchexe.Executing(name, 0) {
+			t.Errorf("after registerRun(%s, 0) failed, the run is executing", name)
+		}
+	}
+}
+
 // The pipeline, clear and start routes refuse a run or loop that is not a
 // number, a role without the rights they need, an experiment that is not in
 // the store and SCORCH metadata that does not decode.
@@ -1405,6 +1501,17 @@ func TestPipelineRefusals(t *testing.T) {
 
 	handlersStore(t, "bad", handlersScorchSpec(map[string]any{"runs": "not a list"}), nil)
 	handlersStore(t, "plain", map[string]any{}, nil)
+
+	const since = "2026-01-01T00:00:00Z"
+
+	typo := handlersScorchSpec(map[string]any{"runs": []map[string]any{{"start": []string{"typo"}}}})
+	handlersStore(t, "typo", typo, map[string]any{"startTime": since})
+
+	// this process stops experiment halting
+	host, _ := os.Hostname()
+	handlersStore(t, "halting", typo, map[string]any{
+		"startTime": since, "stopping": map[string]any{"since": since, "pid": os.Getpid(), "host": host},
+	})
 
 	var (
 		all     = handlersRole("*", "experiments", "get", "experiments/trigger", "create")
@@ -1426,6 +1533,13 @@ func TestPipelineRefusals(t *testing.T) {
 		},
 		"pipelines with bad metadata": {
 			http.MethodGet, "/experiments/bad/scorch/pipelines", all, http.StatusInternalServerError, "unable to decode",
+		},
+		"start of a run with an undefined component": {
+			http.MethodPost, "/experiments/typo/scorch/pipelines/0", all, http.StatusBadRequest,
+			`start stage: \"typo\": component is not defined`,
+		},
+		"start while the experiment stops": {
+			http.MethodPost, "/experiments/halting/scorch/pipelines/0", all, http.StatusConflict, "experiment halting is being stopped",
 		},
 		"pipeline with a loop that is not a number": {
 			http.MethodGet, "/experiments/exp/scorch/pipelines/0/x", all, http.StatusBadRequest, "invalid loop number",
