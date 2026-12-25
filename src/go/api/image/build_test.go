@@ -129,6 +129,38 @@ func TestBuildKaliRelease(t *testing.T) {
 	}
 }
 
+// The grub step of vmdb2 sees the disks of the build host. The image turns os-prober off before it, so the host's
+// system does not get into the boot menu of the image.
+//
+//nolint:paralleltest // replaces the phenix store and stdout
+func TestBuildTurnsOffOsProberBeforeGrub(t *testing.T) {
+	storetest.UseBolt(t)
+	storeImage(t, "web", v1.Image{Name: "web", Release: "noble"}, nil, "")
+
+	out := t.TempDir()
+
+	var err error
+
+	captureStdout(t, func() { err = image.Build(context.Background(), "web", 0, false, true, out) })
+	if err != nil {
+		t.Fatalf("image.Build(web, dry run) error = %v", err)
+	}
+
+	vmdb, err := os.ReadFile(out + "/web.vmdb")
+	if err != nil {
+		t.Fatalf("reading the vmdb2 config: %v", err)
+	}
+
+	lines := strings.Split(string(vmdb), "\n")
+	off := slices.Index(lines, "      echo 'GRUB_DISABLE_OS_PROBER=true' > /etc/default/grub.d/phenix-os-prober.cfg")
+	grub := slices.Index(lines, "  - grub: bios")
+
+	if off < 0 || grub < 0 || off > grub {
+		t.Errorf("vmdb2 config turns os-prober off on line %d and runs grub on line %d, want both, in that order:\n%s",
+			off+1, grub+1, vmdb)
+	}
+}
+
 // Build has apt fall back to the release's own mirrors when the image's mirror fails a download, from the first
 // package install on, and puts the image's mirror back before the image is finished.
 //
