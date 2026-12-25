@@ -71,7 +71,7 @@ func CheckDeleteSnapshot(ctx context.Context, expName, vmName, snap string) (str
 // checkSnapshotUnused returns an error wrapping ErrSnapshotInUse when a VM of the running experiment expName runs
 // from the disk of the snapshot snap, as Restore configures it. A stopped experiment runs no VM.
 func checkSnapshotUnused(ctx context.Context, expName, snap string) error {
-	if !experiment.Running(expName) {
+	if !experiment.Launched(expName) {
 		return nil
 	}
 

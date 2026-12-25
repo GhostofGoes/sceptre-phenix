@@ -41,7 +41,9 @@ func (*markerMM) LaunchVMs(string) error { return nil }
 
 func (*markerMM) StartLaunchedVMs(string, ...string) error { return nil }
 
-func (*markerMM) GetVMHosts(...mm.Option) map[string]string { return map[string]string{} }
+func (*markerMM) GetVMLaunches(...mm.Option) (map[string]mm.VMLaunch, error) {
+	return map[string]mm.VMLaunch{"a": {Host: "head", Failed: false, Reason: ""}}, nil
+}
 
 func (*markerMM) GetVLANs(...mm.Option) (map[string]int, error) { return map[string]int{}, nil }
 

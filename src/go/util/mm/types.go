@@ -362,6 +362,13 @@ type NamespaceCapture struct {
 	Streams                                       []CaptureStream
 }
 
+// VMLaunch is how minimega launched a VM.
+type VMLaunch struct {
+	Host   string // the cluster host the VM is on
+	Failed bool   // whether the VM is in the ERROR state, as when QEMU exits at its launch
+	Reason string // why it failed, as minimega recorded it, or ""
+}
+
 // Running reports whether minimega still records the capture.
 func (c NamespaceCapture) Running() bool {
 	switch c.State {

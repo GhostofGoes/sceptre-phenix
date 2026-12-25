@@ -17,7 +17,7 @@ import (
 	"phenix/util/testenv"
 )
 
-// sigintMM is a minimega of no hosts and no VMs, which a user app run reads.
+// sigintMM is a minimega of no hosts and no namespaces, which a user app run reads.
 // Any other mm.MM method panics.
 type sigintMM struct {
 	mm.MM
@@ -27,8 +27,8 @@ func (sigintMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	return nil, nil
 }
 
-func (sigintMM) GetVMInfo(...mm.Option) mm.VMs {
-	return nil
+func (sigintMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return nil, nil
 }
 
 // sigintApp puts the user app phenix-app-<name> first on PATH until the test

@@ -1171,6 +1171,18 @@ func TestExpCmdLifecycle(t *testing.T) { //nolint:paralleltest // replaces the p
 			},
 			wantState: map[string]string{"stopped": "dry-run", "running": "running", "dry": "dry-run"},
 		},
+		{
+			name:      "start replaces the dry run it names",
+			args:      []string{"start", "dry", "--dry-run"},
+			wantLogs:  map[string][]string{"experiment started": {"dry"}, "not starting already running experiment": nil},
+			wantState: map[string]string{"dry": "dry-run"},
+		},
+		{
+			name:      "start skips the running experiment it names",
+			args:      []string{"start", "running", "--dry-run"},
+			wantLogs:  map[string][]string{"experiment started": nil, "not starting already running experiment": {"running"}},
+			wantState: map[string]string{"running": "running"},
+		},
 		{name: "start missing", args: []string{"start", "missing"}, humanized: "Unable to start the missing experiment"},
 		{
 			name:      "stop",

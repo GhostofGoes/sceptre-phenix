@@ -411,7 +411,7 @@ func TestStartReportsProgress(t *testing.T) { //nolint:paralleltest // replaces 
 
 			storeLaunchExperiment(t, nil, tc.nodes(launchImage(t))...)
 			useDeletedFiles(t)
-			useLaunchMM(t, defaultLaunchReplies())
+			useLaunchMM(t, defaultLaunchReplies("a", "b", "c"))
 
 			exp := experimentNamed(t, "exp")
 			pre := app.PlannedApps(exp, app.Stage(app.ActionPreStart), app.DryRun(tc.dryrun))
@@ -533,6 +533,10 @@ func TestPollLaunch(t *testing.T) { //nolint:paralleltest // replaces package gl
 	useMM(t, launchMM{})
 
 	mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+		if cmd.Base == "namespace" {
+			return []*minicli.Response{mmtest.Tabular("head", []string{"namespace", "vlans", "active"}, []string{"exp", "", "true"})}
+		}
+
 		if cmd.Base != "vm info" {
 			return nil
 		}

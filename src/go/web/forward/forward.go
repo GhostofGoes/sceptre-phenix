@@ -567,7 +567,7 @@ func changeEnded(r *http.Request, change context.Context, err error) (bool, erro
 // restoreForward puts back a forward whose tunnel failed to close, unless its
 // key was taken or its experiment stopped meanwhile.
 func restoreForward(l ft.Listener) {
-	running := experiment.Running(l.Exp)
+	running := experiment.Launched(l.Exp)
 
 	forwardsMu.Lock()
 	defer forwardsMu.Unlock()

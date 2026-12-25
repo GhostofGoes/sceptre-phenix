@@ -282,7 +282,7 @@ func bridgeMirror(host string, row map[string]string) BridgeMirror {
 		Bridge:    row["bridge"],
 		Mirror:    row["mirror"],
 		Output:    row["output"],
-		Namespace: row["namespace"],
+		Namespace: row[namespaceName],
 		Kind:      row["kind"],
 	}
 }

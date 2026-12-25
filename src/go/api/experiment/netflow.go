@@ -262,7 +262,7 @@ func startNetflow(exp string, maxSize int64) (*Netflow, error) {
 		return nil, notFound(err)
 	}
 
-	if !spec.Running() {
+	if !spec.Launched() {
 		return nil, ErrExperimentNotRunning
 	}
 
