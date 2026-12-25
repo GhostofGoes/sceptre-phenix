@@ -110,7 +110,8 @@ func TestParseVLANRange(t *testing.T) {
 }
 
 // Two VLAN IDs, lowest first, parse back to themselves; the range that
-// parseVLANRange takes is one that vlan.CheckProposal takes.
+// parseVLANRange takes is one that vlan.CheckProposal takes, unless it has one
+// ID, from which minimega gives out none.
 func TestParseVLANRangeProperty(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		a := rapid.IntRange(-5, vlan.MaxID+5).Draw(t, "a")
@@ -132,8 +133,9 @@ func TestParseVLANRangeProperty(t *testing.T) {
 			t.Fatalf("parseVLANRange(%q) = %d, %d, %v, want %d, %d, nil", value, lo, hi, err, a, b)
 		}
 
-		if err := vlan.CheckProposal(vlan.Proposal{Experiment: "e", Aliases: nil, Min: lo, Max: hi}); err != nil {
-			t.Fatalf("vlan.CheckProposal(range %d-%d) = %v, want nil", lo, hi, err)
+		err = vlan.CheckProposal(vlan.Proposal{Experiment: "e", Aliases: nil, Min: lo, Max: hi})
+		if (err != nil) != (lo == hi) || (err != nil && !errors.Is(err, vlan.ErrInvalid)) {
+			t.Fatalf("vlan.CheckProposal(range %d-%d) = %v, want %v only for one ID", lo, hi, err, vlan.ErrInvalid)
 		}
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/store"
 	"phenix/types"
+	v1 "phenix/types/version/v1"
 	"phenix/util/mm"
 )
 
@@ -201,6 +202,10 @@ func unpinTarget(name, alias string) (*types.Experiment, error) {
 func ChangeRange(ctx context.Context, view View, name string, lo, hi int, force bool) error {
 	if !ValidID(lo) || !ValidID(hi) || lo > hi {
 		return fmt.Errorf("%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalid, lo, hi, MinID, MaxID)
+	}
+
+	if err := v1.CheckVLANRangeNotEmpty(lo, hi); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
 	exp, err := stoppedExperiment(name)

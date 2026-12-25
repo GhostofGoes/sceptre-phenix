@@ -1574,7 +1574,8 @@ paths:
           description: >-
             the body is not start options (an unknown field, a value of the
             wrong type, or more than one JSON value), a VLAN ID is not from 1
-            to 4094, the VLAN range is not lowest first, or `dryRun` comes
+            to 4094, the VLAN range is not lowest first or has one ID (minimega
+            does not use the highest ID of a range), or `dryRun` comes
             with `honorRunPeriodically: true`. Or the start failed. For a
             missing disk image or CD-ROM image, a
             broken backing chain, or an image that qemu cannot open, the code
@@ -1848,8 +1849,8 @@ paths:
           description: >-
             the body is not restart options (an unknown
             field, a value of the wrong type, or more than one JSON value), a
-            VLAN ID is not from 1 to 4094, the VLAN range is not lowest first,
-            or `dryRun` is `true`. Or the disk check refused the restart, and
+            VLAN ID is not from 1 to 4094, the VLAN range is not lowest first or
+            has one ID, or `dryRun` is `true`. Or the disk check refused the restart, and
             the experiment is still running: the code is `broken_disks` and
             `details.disks` lists each disk, as for a start. Or the start
             failed after the stop, and the experiment is stopped: the message

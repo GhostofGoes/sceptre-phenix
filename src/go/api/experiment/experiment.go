@@ -748,11 +748,17 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		exp.Spec.VLANs().SetMax(o.vlanMax)
 	}
 
-	if vlans := exp.Spec.VLANs(); (o.vlanMin != 0 || o.vlanMax != 0) && vlans.Min() != 0 && vlans.Max() != 0 &&
-		vlans.Min() > vlans.Max() {
-		return fmt.Errorf(
-			"%w: the start gives the VLAN range %d–%d, which is not lowest first", ErrInvalidVLANRange, vlans.Min(), vlans.Max(),
-		)
+	if vlans := exp.Spec.VLANs(); (o.vlanMin != 0 || o.vlanMax != 0) && vlans.Min() != 0 && vlans.Max() != 0 {
+		if vlans.Min() > vlans.Max() {
+			return fmt.Errorf(
+				"%w: the start gives the VLAN range %d–%d, which is not lowest first",
+				ErrInvalidVLANRange, vlans.Min(), vlans.Max(),
+			)
+		}
+
+		if err := v1.CheckVLANRangeNotEmpty(vlans.Min(), vlans.Max()); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidVLANRange, err)
+		}
 	}
 
 	// the startup app marks a VM do not boot when its first disk image is missing; the disk check still reports it
@@ -769,7 +775,8 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 	launched := false
 
 	defer func() {
-		if err != nil {
+		// a recorded start that fails is stopped instead, see waitForStart
+		if err != nil && !recorded {
 			err = abortStart(exp, o.dryrun, launched, err)
 		}
 	}()
@@ -1979,9 +1986,9 @@ func waitedOnC2Clients(pending map[string]map[string]bool) []mm.C2ClientRef {
 }
 
 // checkCreateVLANRange returns an error wrapping ErrInvalidVLANRange unless the
-// range minID–maxID of a new experiment is within 1–4094, lowest first, where
-// 0 leaves an end open, as vlan.CheckRange and the start of an experiment
-// check it.
+// range minID–maxID of a new experiment is within 1–4094, lowest first and not
+// empty (see v1.CheckVLANRangeNotEmpty), where 0 leaves an end open, as
+// vlan.CheckRange and the start of an experiment check it.
 func checkCreateVLANRange(minID, maxID int) error {
 	valid := func(id int) bool { return id == 0 || (id >= v1.MinVLANID && id <= v1.MaxVLANID) }
 
@@ -1989,6 +1996,10 @@ func checkCreateVLANRange(minID, maxID int) error {
 		return fmt.Errorf(
 			"%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalidVLANRange, minID, maxID, v1.MinVLANID, v1.MaxVLANID,
 		)
+	}
+
+	if err := v1.CheckVLANRangeNotEmpty(minID, maxID); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidVLANRange, err)
 	}
 
 	return nil

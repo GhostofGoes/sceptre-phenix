@@ -66,6 +66,18 @@ const (
 	MaxVLANID = 4094
 )
 
+// CheckVLANRangeNotEmpty returns an error when the VLAN range minID–maxID, with both ends set, has one ID. minimega
+// gives out the IDs from the lowest up to, but not including, the highest, so it has none to give from such a range.
+func CheckVLANRangeNotEmpty(minID, maxID int) error {
+	if minID != 0 && minID == maxID {
+		return fmt.Errorf(
+			"the range %d–%d has no VLAN ID to give out: minimega does not use the highest ID of a range", minID, maxID,
+		)
+	}
+
+	return nil
+}
+
 // Range returns the experiment's VLAN range, lowest ID first, and whether it has one. An end left open (0) is taken
 // as MinVLANID or MaxVLANID, as phenix's VLAN view takes it.
 func (v VLANSpec) Range() (int, int, bool) {
