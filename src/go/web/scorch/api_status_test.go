@@ -1,12 +1,12 @@
 package scorch
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -61,14 +61,21 @@ func (failingGetStore) Get(*store.Config) error { return errStoreDown }
 func TestPipelineStatuses(t *testing.T) {
 	useScorch(t, map[string]any{"start": []string{"a"}, "cleanup": []string{"c"}})
 
-	runs := map[string]any{"runs": []map[string]any{{"start": []string{"a"}}}}
-	handlersStore(t, "stopped", handlersScorchSpec(runs), nil)
+	ready := map[string]any{
+		"runs":       []map[string]any{{"start": []string{"a"}}, {"start": []string{"a", "typo"}}},
+		"components": []map[string]any{{"name": "a", "type": "pause"}},
+	}
+	handlersStore(t, "stopped", handlersScorchSpec(ready), nil)
+	handlersStore(t, "ready", handlersScorchSpec(ready), map[string]any{"startTime": "2026-01-01T00:00:00Z"})
+	handlersStore(t, "stopping", handlersScorchSpec(ready), map[string]any{
+		"startTime": "2026-01-01T00:00:00Z",
+		"stopping":  map[string]any{"since": time.Now().UTC().Format(time.RFC3339), "pid": 1, "host": "another-host"},
+	})
 	handlersStore(t, "plain", map[string]any{}, map[string]any{"startTime": "2026-01-01T00:00:00Z"})
 	t.Cleanup(func() { DeletePipeline("stopped", -1, -1, false) })
 
 	// run 0 of exp is executing
-	scorchexe.AddCanceler(context.Background(), "exp", 0)
-	t.Cleanup(func() { scorchexe.GetCanceler("exp", 0)() })
+	handlersExecute(t, "exp", 0)
 
 	all := handlersRole("*", "experiments", "get", "experiments/trigger", "create")
 
@@ -124,6 +131,17 @@ func TestPipelineStatuses(t *testing.T) {
 		"start a run of a stopped experiment": {
 			http.MethodPost, "/experiments/stopped/scorch/pipelines/0", conflict("experiment stopped is not running"),
 		},
+		"start a run of an experiment that another process stops": {
+			http.MethodPost, "/experiments/stopping/scorch/pipelines/0", conflict("experiment stopping is being stopped"),
+		},
+		"start a run with a component that is not defined": {
+			http.MethodPost, "/experiments/ready/scorch/pipelines/1",
+			statusAnswer{
+				http.StatusBadRequest, weberror.CodeInvalidRequest,
+				`unable to start Scorch run 1 for experiment ready: scorch run 1: start stage: "typo": ` +
+					`component is not defined in the scorch app's components`,
+			},
+		},
 	}
 
 	for name, tc := range tests {
@@ -143,14 +161,28 @@ func TestStartPipelineWhileTheAppRuns(t *testing.T) {
 	// useScorch's experiment runs, and so does its SCORCH app
 	useScorch(t, map[string]any{"start": []string{"a"}, "cleanup": []string{"c"}})
 
+	// so does run 1 of another experiment, which is not in the store as running
+	ready := map[string]any{
+		"runs":       []map[string]any{{"start": []string{"a"}, "cleanup": []string{"a"}}, {}},
+		"components": []map[string]any{{"name": "a", "type": "pause"}},
+	}
+	handlersStore(t, "ending", handlersScorchSpec(ready), map[string]any{"startTime": "2026-01-01T00:00:00Z"})
+	handlersExecute(t, "ending", 1)
+
 	pubs := handlersPublications(t)
-	operator := roleFor("experiments", "get", "experiments/trigger", "create")
+	operator := handlersRole("*", "experiments", "get", "experiments/trigger", "create")
 
-	want := statusAnswer{http.StatusConflict, weberror.CodeConflict, "the Scorch app is already running for experiment exp"}
+	for _, exp := range []string{"exp", "ending"} {
+		want := statusAnswer{
+			http.StatusConflict, weberror.CodeConflict, "the Scorch app is already running for experiment " + exp,
+		}
 
-	for _, path := range []string{"/experiments/exp/scorch/pipelines/0", "/experiments/exp/scorch/pipelines/0/cleanup"} {
-		if diff := cmp.Diff(want, statusAnswerOf(t, http.MethodPost, path, operator)); diff != "" {
-			t.Errorf("POST %s mismatch (-want +got):\n%s", path, diff)
+		for _, end := range []string{"", "/cleanup"} {
+			path := "/experiments/" + exp + "/scorch/pipelines/0" + end
+
+			if diff := cmp.Diff(want, statusAnswerOf(t, http.MethodPost, path, operator)); diff != "" {
+				t.Errorf("POST %s mismatch (-want +got):\n%s", path, diff)
+			}
 		}
 	}
 
@@ -160,8 +192,8 @@ func TestStartPipelineWhileTheAppRuns(t *testing.T) {
 	default:
 	}
 
-	if scorchexe.HasCanceler("exp", 0) {
-		t.Error("after a refused start, run 0 has a canceler, want none")
+	if scorchexe.Executing("exp", 0) || scorchexe.Executing("ending", 0) {
+		t.Error("after a refused start, run 0 is executing")
 	}
 }
 

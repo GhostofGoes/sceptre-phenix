@@ -45,15 +45,21 @@ func (b Break) Start(ctx context.Context) error {
 	return b.breakPoint(ctx, ActionStart)
 }
 
+// Stop and Cleanup break with the context of the run, so that a cancel ends or
+// skips the breakpoint in these stages as well.
 func (b Break) Stop(ctx context.Context) error {
-	return b.breakPoint(ctx, ActionStop)
+	return b.breakPoint(runContext(ctx), ActionStop)
 }
 
 func (b Break) Cleanup(ctx context.Context) error {
-	return b.breakPoint(ctx, ActionCleanup)
+	return b.breakPoint(runContext(ctx), ActionCleanup)
 }
 
 func (b Break) breakPoint(ctx context.Context, stage Action) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	exp := b.options.Exp.Spec.ExperimentName()
 
 	var md BreakMetadata
@@ -63,6 +69,10 @@ func (b Break) breakPoint(ctx context.Context, stage Action) error {
 	}
 
 	if md.Tap != nil {
+		if err := checkScorchStatus(b.options.Exp); err != nil {
+			return err
+		}
+
 		pairs := discoverUsedPairs()
 		md.Tap.Init(b.options.Exp.Spec.DefaultBridge(), tap.Experiment(exp), tap.UsedPairs(pairs))
 
@@ -81,13 +91,6 @@ func (b Break) breakPoint(ctx context.Context, stage Action) error {
 		}
 
 		defer func() { _ = md.Tap.Delete(mm.Headnode()) }()
-
-		var status scorchmd.ScorchStatus
-
-		err := b.options.Exp.Status.ParseAppStatus(appName, &status)
-		if err != nil {
-			return fmt.Errorf("getting experiment status for scorch app: %w", err)
-		}
 
 		_ = setScorchStatus(&b.options.Exp, func(s *scorchmd.ScorchStatus) { s.Taps[b.options.Name] = md.Tap })
 	}

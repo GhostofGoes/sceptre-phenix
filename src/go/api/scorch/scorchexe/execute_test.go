@@ -17,72 +17,6 @@ import (
 	"phenix/util/tap"
 )
 
-// AddCanceler gives a run a context that its canceler ends; GetCanceler
-// returns the canceler once, and GetExperimentCancelers returns those of the
-// named experiment only.
-//
-//nolint:paralleltest // uses the package cancelers
-func TestCancelers(t *testing.T) {
-	ctx := AddCanceler(context.Background(), "cancel-a", 1)
-	_ = AddCanceler(context.Background(), "cancel-a", 2)
-	other := AddCanceler(context.Background(), "cancel-ab", 1)
-
-	t.Cleanup(func() {
-		for _, cancel := range GetExperimentCancelers("cancel-ab") {
-			cancel()
-		}
-	})
-
-	for _, run := range []int{1, 2} {
-		if !HasCanceler("cancel-a", run) {
-			t.Errorf("HasCanceler(cancel-a, %d) = false, want true", run)
-		}
-	}
-
-	if diff := cmp.Diff([]int{1, 2}, ExecutingRuns("cancel-a")); diff != "" {
-		t.Errorf("ExecutingRuns(cancel-a) mismatch (-want +got):\n%s", diff)
-	}
-
-	if got := ExecutingRuns("cancel-none"); got == nil || len(got) != 0 {
-		t.Errorf("ExecutingRuns(cancel-none) = %#v, want an empty slice", got)
-	}
-
-	if HasCanceler("cancel-a", 3) {
-		t.Errorf("HasCanceler(cancel-a, 3) = true, want false")
-	}
-
-	cancel := GetCanceler("cancel-a", 1)
-	if cancel == nil {
-		t.Fatalf("GetCanceler(cancel-a, 1) = nil, want a canceler")
-	}
-
-	cancel()
-
-	if !errors.Is(ctx.Err(), context.Canceled) {
-		t.Errorf("run context error = %v after its canceler, want %v", ctx.Err(), context.Canceled)
-	}
-
-	if HasCanceler("cancel-a", 1) || GetCanceler("cancel-a", 1) != nil {
-		t.Errorf("GetCanceler(cancel-a, 1) keeps the canceler, want it removed")
-	}
-
-	if got := GetExperimentCancelers("cancel-a"); len(got) != 1 {
-		t.Errorf("GetExperimentCancelers(cancel-a) = %d cancelers, want 1 (not those of cancel-ab)", len(got))
-	}
-
-	if HasCanceler("cancel-a", 2) {
-		t.Errorf("GetExperimentCancelers(cancel-a) keeps run 2, want it removed")
-	}
-
-	if other.Err() != nil || !HasCanceler("cancel-ab", 1) {
-		t.Errorf("GetExperimentCancelers(cancel-a) touched cancel-ab")
-	}
-
-	if got := GetExperimentCancelers("cancel-none"); got != nil {
-		t.Errorf("GetExperimentCancelers(cancel-none) = %v, want nil", got)
-	}
-}
-
 // SetRunID and SetCleanupOnly mark a context; an unmarked one has run 0 and
 // is not cleanup only.
 func TestContextValues(t *testing.T) {
@@ -90,8 +24,13 @@ func TestContextValues(t *testing.T) {
 
 	ctx := context.Background()
 
-	if MustRunID(ctx) != 0 || CleanupOnly(ctx) {
-		t.Errorf("MustRunID, CleanupOnly(background) = %d, %t; want 0, false", MustRunID(ctx), CleanupOnly(ctx))
+	if MustRunID(ctx) != 0 || HasRunID(ctx) || CleanupOnly(ctx) {
+		t.Errorf("MustRunID, HasRunID, CleanupOnly(background) = %d, %t, %t; want 0, false, false",
+			MustRunID(ctx), HasRunID(ctx), CleanupOnly(ctx))
+	}
+
+	if !HasRunID(SetRunID(ctx, 0)) {
+		t.Error("HasRunID(run 0) = false, want true")
 	}
 
 	ctx = SetCleanupOnly(SetRunID(ctx, 4))
@@ -214,6 +153,38 @@ func TestExecuteRefuses(t *testing.T) {
 				t.Errorf("Execute(%s) = nil, want an error", name)
 			}
 		})
+	}
+}
+
+// Execute refuses a run when the store says that SCORCH runs, although the
+// experiment it gets was read before that.
+//
+//nolint:paralleltest // replaces the store and PATH
+func TestExecuteRefusesARunThatBeganSinceTheRead(t *testing.T) {
+	exp := executeExperiment(t, true, true)
+
+	other := *exp
+	if err := RecordRun(&other, 7); err != nil {
+		t.Fatalf("RecordRun(exp, 7) error = %v", err)
+	}
+
+	executeRunning = func(context.Context, *types.Experiment) error {
+		t.Error("Execute() ran SCORCH, want it refused")
+
+		return nil
+	}
+
+	if err := Execute(context.Background(), exp, 2); !errors.Is(err, ErrAlreadyRunning) {
+		t.Errorf("Execute() error = %v, want %v", err, ErrAlreadyRunning)
+	}
+
+	var status scorchmd.ScorchStatus
+	if err := other.Reload(); err != nil {
+		t.Fatalf("Reload() error = %v", err)
+	}
+
+	if err := other.Status.ParseAppStatus("scorch", &status); err != nil || status.RunID != 7 {
+		t.Errorf("stored SCORCH status = %+v (%v), want the record of run 7 kept", status, err)
 	}
 }
 

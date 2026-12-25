@@ -196,9 +196,9 @@ func userWaitLog(t *testing.T, logs <-chan string, msg string) {
 	}
 }
 
-// A background user component returns before its program ends, and its end
-// stage removes it from the background components. Each program logs that it
-// is done, so the test waits for each background run to end.
+// The configure and start stages of a background user component return before
+// its program ends. Its cleanup and stop stages wait for that program and for
+// their own. Each program logs that it is done.
 //
 //nolint:paralleltest // sets PATH and replaces the background component state
 func TestUserComponentInBackground(t *testing.T) {
@@ -218,9 +218,8 @@ func TestUserComponentInBackground(t *testing.T) {
 			t.Errorf("background UserComponent.%s() error = %v, want nil", stages[0], err)
 		}
 
-		name := "exp/" + string(stages[0]) + "/probe"
-		if _, ok := backgrounded[stages[0]][name]; !ok {
-			t.Errorf("after background UserComponent.%s(), backgrounded[%s] has no %s", stages[0], stages[0], name)
+		if diff := cmp.Diff([]string{string(stages[0]) + " probe"}, backgroundStages()); diff != "" {
+			t.Errorf("after background UserComponent.%s(), background stages mismatch (-want +got):\n%s", stages[0], diff)
 		}
 
 		for _, stage := range stages {
@@ -237,8 +236,8 @@ func TestUserComponentInBackground(t *testing.T) {
 
 		userWaitLog(t, logs, string(stages[1])+" done")
 
-		if _, ok := backgrounded[stages[0]][name]; ok {
-			t.Errorf("after UserComponent.%s(), backgrounded[%s] keeps %s", stages[1], stages[0], name)
+		if left := backgroundStages(); len(left) != 0 {
+			t.Errorf("after UserComponent.%s(), background stages = %v, want none", stages[1], left)
 		}
 	}
 }
