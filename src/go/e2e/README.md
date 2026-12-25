@@ -16,8 +16,8 @@ GitHub-hosted `ubuntu-24.04` runners, which expose `/dev/kvm`.
   A draft waits until it is marked ready for review, or until it gets the
   `ci-full` label. Adding the label starts a run, and each later push to a draft
   with the label starts one too. Other labels start nothing.
-- For a push to `main`, each night (with the `nightly` tier) and by hand
-  (**Run workflow**). A push to another branch does not run it.
+- For a push to `main`, each night at 2 AM US Mountain time (with the `nightly`
+  tier) and by hand (**Run workflow**). A push to another branch does not run it.
 
 A push that only rebases a pull request does not repeat the tests when they
 passed for the previous commit, unless the pull request has the `ci-full` label.
