@@ -72,6 +72,12 @@ steps:
       rm -f /etc/apt/phenix-mirrors.list
 {{- end }}
   - fstab: root
+  # The grub step sees the disks of the build host. With os-prober, the host's system gets into the boot menu, and grub
+  # then shows that menu at each boot.
+  - chroot: root
+    shell: |
+      mkdir -p /etc/default/grub.d
+      echo 'GRUB_DISABLE_OS_PROBER=true' > /etc/default/grub.d/phenix-os-prober.cfg
   - grub: bios
     tag: root
 {{- if gt (len .Kernel) 0 }}

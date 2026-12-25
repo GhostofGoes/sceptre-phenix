@@ -112,8 +112,10 @@ the file and prints the command. The rendered steps, in order:
 9. `copy-dir: /` for each overlay.
 10. `chroot` with all scripts in one `shell:` block.
 11. `chroot` (only with step 6): puts the image mirror back in the apt sources.
-12. `fstab`, `grub: bios` (with `kernel` as its parameters when set), and
-    `ramdisk` when set.
+12. `fstab`.
+13. `chroot`: turns off os-prober, which finds the disks of the build host.
+14. `grub: bios` (with `kernel` as its parameters when set), and `ramdisk` when
+    set.
 
 ## Output files
 
