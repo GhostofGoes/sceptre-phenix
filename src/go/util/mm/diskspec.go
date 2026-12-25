@@ -153,9 +153,9 @@ type redeployDisks struct {
 // planRedeployDisks returns how a redeploy changes the disks of a VM, from
 // the VM's disks column and the new disk spec. Only the first disk changes. It
 // keeps the interface and cache mode of the old first disk that the new spec
-// does not set. With injects (also true for deletions), the first disk of a VM
-// deployed with a snapshot keeps its path and gets a new snapshot of the new disk.
-func planRedeployDisks(disks, disk string, injects bool) (redeployDisks, error) {
+// does not set. With rebuild, the first disk of a VM deployed with a snapshot
+// keeps its path and gets a new snapshot of the new disk.
+func planRedeployDisks(disks, disk string, rebuild bool) (redeployDisks, error) {
 	var plan redeployDisks
 
 	newDisk, err := parseDiskSpec(disk)
@@ -175,7 +175,7 @@ func planRedeployDisks(disks, disk string, injects bool) (redeployDisks, error) 
 		first.cache = cmp.Or(newDisk.cache, old[0].cache)
 	}
 
-	if injects && len(old) > 0 && strings.Contains(filepath.Base(old[0].path), "_snapshot") {
+	if rebuild && len(old) > 0 && strings.Contains(filepath.Base(old[0].path), "_snapshot") {
 		plan.snapshot = filepath.Base(old[0].path)
 		plan.source = newDisk.path
 		first.path = old[0].path
