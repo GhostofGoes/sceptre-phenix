@@ -45,7 +45,9 @@ from inside the guests (`TestImagesSmoke`, with each recipe's profile in
 
 Other repositories call the workflow with `workflow_call`. The apps repository
 passes `apps-ref`, and the images repository passes `images-ref` and the recipes
-it changed as `images`, so only those recipes are built and smoke-tested.
+it changed as `images`, so only those recipes are built and smoke-tested. After
+a push to a pull request there, a recipe that passed in an earlier run of it,
+with the same inputs and the same phenix commit, is not built again.
 
 ## Running locally
 
