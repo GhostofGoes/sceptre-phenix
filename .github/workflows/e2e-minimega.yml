@@ -369,6 +369,45 @@ jobs:
           done
           echo "keys=$keys" | tee -a "$GITHUB_OUTPUT"
 
+      # A push to a pull request of the images repository changes few of the
+      # recipes that the pull request changes. The others passed in an earlier run
+      # of it, from the same inputs and with the same phenix, and are not built and
+      # tested again. All other events, such as the ci-full label, test every one.
+      - name: Look for the images that passed before
+        id: passed
+        if: >-
+          steps.rebase.outputs.run != 'false' && steps.matrix.outputs.extra-images != '[]' &&
+          github.event_name == 'pull_request' && github.event.action == 'synchronize'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          EXTRA_IMAGES: ${{ steps.matrix.outputs.extra-images }}
+          KEYS: ${{ steps.keys.outputs.keys }}
+          PHENIX_REF: ${{ steps.refs.outputs.phenix-ref }}
+        run: |
+          set -euo pipefail
+          extra='[]'
+          passed=()
+          for image in $(jq -r '.[]' <<<"$EXTRA_IMAGES"); do
+            name=$(jq -r --arg image "$image" --arg ref "$PHENIX_REF" '.[$image] + "-passed-" + $ref' <<<"$KEYS")
+            # In any doubt, the image is built and tested.
+            run=$(gh api "repos/$REPO/actions/artifacts?per_page=100&name=$name" | jq -r '
+              [.artifacts[] | select(.expired | not) | .workflow_run
+               | select((.head_repository_id | tostring) == env.HEAD_REPOSITORY_ID and .head_branch == env.HEAD_BRANCH)
+               | .id][0] // empty') || run=
+            if [ -n "$run" ]; then
+              passed+=("$image (run $run)")
+            else
+              extra=$(jq -c --arg image "$image" '. + [$image]' <<<"$extra")
+            fi
+          done
+          echo "extra-images=$extra" | tee -a "$GITHUB_OUTPUT"
+          if [ "${#passed[@]}" -gt 0 ]; then
+            printf '%s\n' '### Images that passed before, from the same inputs' '' "${passed[@]/#/- }" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       # A run whose images are all in the cache has no image job to wait for.
       - name: Look for the images in the cache
         id: cache
@@ -385,7 +424,7 @@ jobs:
         env:
           SHARDS: ${{ steps.matrix.outputs.shards }}
           SHARD_IMAGES: ${{ steps.matrix.outputs.shard-images }}
-          EXTRA_IMAGES: ${{ steps.matrix.outputs.extra-images }}
+          EXTRA_IMAGES: ${{ steps.passed.outputs.extra-images || steps.matrix.outputs.extra-images }}
           MISSING: ${{ steps.cache.outputs.missing || '[]' }}
         run: |
           set -euo pipefail
@@ -511,6 +550,17 @@ jobs:
           sudo cp "$GITHUB_WORKSPACE/e2e-images/$IMAGE.qc2" "/phenix/images/$IMAGE.qc2"
           go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./e2e
           sudo -E "$RUNNER_TEMP/e2e.test" -test.run '^TestImagesSmoke$' -test.v -test.timeout 30m 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+
+      # The plan job of a later push to the same pull request looks for it.
+      - name: Record that the image passed
+        if: inputs.images != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.image-keys)[matrix.image] }}-passed-${{ needs.plan.outputs.phenix-ref }}
+          path: ${{ runner.temp }}/e2e.log
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
 
       # Only an image that passed its smoke test is cached and handed on; a
       # failed one would otherwise be restored by every later run until its
