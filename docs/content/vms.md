@@ -668,6 +668,9 @@ To unmount the VM's filesystem, run:
 phenix vm unmount <experiment-name> <vm-name>
 ```
 
+The Web-UI can browse a VM that `phenix vm mount` mounted. When the browser
+closes, the VM stays mounted until you run `phenix vm unmount`.
+
 !!! note
 
     Mounts are automatically unmounted, and their mount directories removed,

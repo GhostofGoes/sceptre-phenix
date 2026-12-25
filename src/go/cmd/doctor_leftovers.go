@@ -508,7 +508,7 @@ func leftoverMountsCheck(ctx context.Context, in *doctorInput, experiments []doc
 	live := in.minimegaInventory(ctx).liveNamespaces()
 
 	for _, m := range procMounts(in.env) {
-		rel, err := filepath.Rel(dir, m[1])
+		rel, err := filepath.Rel(dir, m.Path)
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue
 		}
@@ -517,7 +517,7 @@ func leftoverMountsCheck(ctx context.Context, in *doctorInput, experiments []doc
 		exp, vm, _ := strings.Cut(rel, string(filepath.Separator))
 
 		if _, ok := experimentNamed(experiments, exp); !ok && !live[exp] {
-			items = append(items, fmt.Sprintf("%s (the store has no experiment %s)", m[1], exp))
+			items = append(items, fmt.Sprintf("%s (the store has no experiment %s)", m.Path, exp))
 
 			continue
 		}
@@ -528,7 +528,7 @@ func leftoverMountsCheck(ctx context.Context, in *doctorInput, experiments []doc
 		case inv.why != "":
 			unchecked++
 		case !inv.vmAlive(exp, vm):
-			items = append(items, fmt.Sprintf("%s (minimega does not run the VM %s)", m[1], vm))
+			items = append(items, fmt.Sprintf("%s (minimega does not run the VM %s)", m.Path, vm))
 		}
 	}
 

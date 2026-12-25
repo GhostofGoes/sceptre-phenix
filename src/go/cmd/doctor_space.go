@@ -243,8 +243,8 @@ func injectDirsRow(in *doctorInput, base string, entries []fs.DirEntry) doctorCh
 		item := dir
 
 		for _, m := range mounts {
-			if filepath.Clean(m[1]) == dir {
-				item = fmt.Sprintf("%s (mounted from %s)", dir, m[0])
+			if filepath.Clean(m.Path) == dir {
+				item = fmt.Sprintf("%s (mounted from %s)", dir, m.Device)
 			}
 		}
 
