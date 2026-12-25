@@ -27,7 +27,7 @@ a CI-built binary, a container, or a full range node.
 CI (`.github/workflows/e2e.yml`) builds `bin/phenix` three times in one job,
 with the UI built with `VITE_AUTH=disabled`, `enabled` and `proxy`. The three
 binaries and the `disabled` UI build are the `phenix-e2e` artifact, which the
-`lighthouse` and `perf` jobs also use. Then up to six test jobs run in
+`lighthouse` and `perf` jobs also use. Then up to seven test jobs run in
 parallel. Each job, or each
 step of the last job, starts its own `bin/phenix ui` with
 `scripts/ci-start-phenix-ui.sh` against a throw-away store and base directory
@@ -38,7 +38,7 @@ part of the suite:
 | ---------------------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
 | Smoke 1/3 to 3/3                               | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 3 shards |
 | Firefox                                        | `disabled` | no flags                      | the two `firefox-*` projects without `@axe`                    |
-| Axe scans                                      | `disabled` | no flags                      | the `@axe` tests, in Chromium only                             |
+| Axe scans 1/2 and 2/2                          | `disabled` | no flags                      | the `@axe` tests, in Chromium only, in 2 shards                |
 | Read-only, auth, and multi-user (read-only)    | `disabled` | no flags, empty store         | the `read-only` project without `@axe`                         |
 | Read-only, auth, and multi-user (auth enabled) | `enabled`  | authentication on             | `auth-enabled.spec.js` and `health.spec.js`                    |
 | Read-only, auth, and multi-user (auth proxy)   | `proxy`    | `--jwt-signing-key proxy-jwt` | the same for proxy, in Chromium only                           |
@@ -260,7 +260,7 @@ npx playwright test
 npx playwright test --project=read-only
 npx playwright test --project=store --project=builder --no-deps --grep-invert @axe --shard=1/3
 npx playwright test --project='firefox-*' --no-deps --grep-invert @axe
-npx playwright test --project=store --project=builder --no-deps --grep @axe
+npx playwright test --project=read-only --project=store --project=builder --no-deps --grep @axe --shard=1/2
 
 # Builder suite, one project at a time
 npx playwright test builder --project=builder --no-deps
