@@ -26,16 +26,20 @@ No automation moves this branch.
    git fetch origin && git rebase origin/ci-e2e-minimega brew
    ```
 
-2. Run the tests and the hooks:
+2. Push the `brew` branches of the apps and of minimega first, and wait for the
+   image of minimega, because the image of phēnix takes both. If minimega
+   moved, write its new commit to [minimega.ref](e2e/minimega.ref). The E2E
+   tests build that minimega, and the images of the range get their guest agent
+   (`miniccc`) from it.
+
+3. Run the tests and the hooks:
 
    ```bash
    make test
    prek run --from-ref origin/ci-e2e-minimega --to-ref HEAD
    ```
 
-3. Push the `brew` branches of the apps and of minimega first, and wait for the
-   image of minimega, because the image of phēnix takes both. Then push this
-   branch with `git push --force-with-lease origin brew`.
+4. Push this branch with `git push --force-with-lease origin brew`.
 
 The workflow [packages.yml](workflows/packages.yml) then publishes the image
 `ghcr.io/<owner of the fork>/sceptre-phenix/phenix`, for amd64 and arm64, with
@@ -48,7 +52,7 @@ a new image, so pin an image by its digest:
 docker buildx imagetools inspect ghcr.io/<owner of the fork>/sceptre-phenix/phenix:brew
 ```
 
-The E2E workflow does not run on a push to this branch. If you start it by hand,
-it tests this phēnix with the apps and the minimega that
-[companions.env](e2e/companions.env) and [minimega.ref](e2e/minimega.ref) name,
-which are not the ones in the image.
+No other workflow runs on a push to this branch. Start **CI**, **Frontend**, and
+**Lint** by hand, and **minimega E2E** to test this phēnix with real VMs. The
+E2E tests take the apps that [companions.env](e2e/companions.env) names and the
+minimega of `minimega.ref`, both from the `brew` branches.
