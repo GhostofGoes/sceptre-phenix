@@ -658,6 +658,11 @@ func startChild(cmd *exec.Cmd) error {
 // ---------------------------------------------------------------------------
 // phenix ui and REST
 
+// uiHome is the home directory of phenix ui, and so of the SCORCH components:
+// a running phenix ui executes the SCORCH runs that the CLI starts. The ssh
+// component looks for its key in ~/.ssh.
+func uiHome() string { return filepath.Join(cfg.workDir, "home") }
+
 func startUI() (func(), error) {
 	// A listener left on the address (a phenix ui from an aborted run) would
 	// answer the readiness probe while the new phenix ui fails to bind.
@@ -665,6 +670,10 @@ func startUI() (func(), error) {
 		_ = conn.Close()
 
 		return nil, fmt.Errorf("something already listens on %s; stop it or set E2E_UI_ADDR", cfg.uiAddr)
+	}
+
+	if err := os.MkdirAll(uiHome(), 0o700); err != nil {
+		return nil, err
 	}
 
 	logPath := filepath.Join(cfg.workDir, "phenix-ui.log")
@@ -675,6 +684,8 @@ func startUI() (func(), error) {
 	}
 
 	cmd := exec.Command(cfg.phenix, phenixArgs("ui", "--listen-endpoint", cfg.uiAddr)...) //nolint:gosec // test harness
+	// A cc file send of a component that never lands fails in a minute, not five.
+	cmd.Env = append(os.Environ(), "HOME="+uiHome(), "PHENIX_CC_SEND_GRACE=60")
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 

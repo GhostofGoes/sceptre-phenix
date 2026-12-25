@@ -486,13 +486,11 @@ echo ready=yes
 // scorchNightEnv is what the checks share: the environment of the SCORCH CLI
 // runs and the host-side fakes.
 type scorchNightEnv struct {
-	// env is the SCORCH CLI's environment. Components inherit it: HOME
-	// holds the SSH key the ssh component logs in with (paramiko looks in
-	// ~/.ssh), the collector runs `phenix config get` against this test's
-	// store, and a cc file send that never lands fails in a minute.
+	// env is the SCORCH CLI's environment.
 	env []string
 
-	// pub is the public half of that key, authorized for root in g1.
+	// pub is the public half of the SSH key that the ssh component logs in
+	// with (see uiHome), authorized for root in g1.
 	pub string
 
 	// services are the fake RSCAD automation and Elasticsearch endpoints.
@@ -1202,12 +1200,13 @@ func scorchNightPrepare(t *testing.T) *scorchNightEnv {
 		_ = os.RemoveAll(filepath.Join(cfg.imagesDir, scorchNightName))
 	})
 
-	home := t.TempDir()
-	key := filepath.Join(home, ".ssh", "id_ed25519")
+	key := filepath.Join(uiHome(), ".ssh", "id_ed25519")
 
 	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(key)) })
 
 	if err := run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "e2e-scorch-night", "-f", key); err != nil {
 		t.Fatal(err)
@@ -1219,11 +1218,7 @@ func scorchNightPrepare(t *testing.T) *scorchNightEnv {
 	}
 
 	return &scorchNightEnv{
-		env: append(os.Environ(),
-			"HOME="+home,
-			"PHENIX_STORE_ENDPOINT="+cfg.store,
-			"PHENIX_CC_SEND_GRACE=60",
-		),
+		env:      append(os.Environ(), "PHENIX_STORE_ENDPOINT="+cfg.store),
 		pub:      strings.TrimSpace(string(pub)),
 		services: scorchNightServe(t),
 	}

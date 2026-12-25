@@ -1834,8 +1834,9 @@ def bennu(c):
     # not miniccc.service, puts on the library path.
     env = dict(os.environ, LD_LIBRARY_PATH="/usr/local/lib:" + os.environ.get("LD_LIBRARY_PATH", ""))
     p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-    # bennu servers end every reply with a NUL byte, which the probe prints
-    # after the value, where float() would refuse it.
+    # The probe prints "Reply:" for an ACK only. bennu servers end every reply
+    # with a NUL byte, which the probe prints after the value, where float()
+    # would refuse it.
     return p.stdout.decode("utf-8", "replace").replace("\x00", "")
 
 
@@ -1868,9 +1869,9 @@ def check(c):
             out = bennu(c)
             r["body"] = out[-300:]
             if c["cmd"] == "query":
-                r["ok"] = "I: ACK" in out and all(p in out for p in c["contains"])
+                r["ok"] = "Reply:" in out and all(p in out for p in c["contains"])
             elif c["cmd"] == "write":
-                r["ok"] = "I: ACK" in out
+                r["ok"] = "Reply:" in out
             else:
                 m = re.search(r"^\s*" + re.escape(c["tag"]) + r":(\S+)\s*$", out, re.M)
                 if m:
