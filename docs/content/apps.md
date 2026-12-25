@@ -962,7 +962,8 @@ The taps are created on the experiment host running the fewest VMs, the first
 by name among hosts with equally few, so every run places them the same way.
 Each tap must name a different VLAN. When `externalAccess.enabled` is `true`,
 `ip` must be an address in CIDR form, such as `172.20.5.254/24`.
-A dry run checks the taps but does not create them.
+A dry run checks the taps but does not create them. Triggering the stage of a
+running experiment again deletes the taps it created before and creates new ones.
 
 The following is an example of how the `tap` app can be configured via a
 [`Scenario`](configuration.md#scenario) configuration, showing all the possible options.

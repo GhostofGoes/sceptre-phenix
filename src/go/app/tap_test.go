@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"pgregory.net/rapid"
 
 	"phenix/store"
@@ -424,6 +426,110 @@ func TestTapRecordsTheTapsARollbackCannotDelete(t *testing.T) { //nolint:paralle
 	host, vlans, ok := tapStatusVLANs(t, exp)
 	if !ok || host != "compute1" || !slices.Equal(vlans, []string{"OTHER"}) {
 		t.Errorf("PostStart() recorded taps %v on %q (status %t), want [OTHER] on compute1", vlans, host, ok)
+	}
+}
+
+// tapStatusNames returns the names of the taps that the status of the tap app
+// records.
+func tapStatusNames(t *testing.T, exp *types.Experiment) []string {
+	t.Helper()
+
+	var status TapAppStatus
+	if err := exp.Status.ParseAppStatus("tap", &status); err != nil {
+		t.Fatalf("ParseAppStatus(tap) error = %v", err)
+	}
+
+	names := make([]string, 0, len(status.Taps))
+	for _, tp := range status.Taps {
+		names = append(names, tp.Name)
+	}
+
+	return names
+}
+
+// A triggered PostStart replaces the taps of the one before: nothing records
+// them after it, so they would outlive the experiment. When it cannot delete
+// them, it keeps them in the status and creates none.
+func TestTapReplacesItsTapsWhenTriggered(t *testing.T) { //nolint:paralleltest // replaces mm.DefaultMM
+	// calls 0 to 2 create the taps, 3 to 5 delete them, 6 to 8 create others,
+	// and 9 to 11 fail to delete those
+	var (
+		busy = errors.New("tap busy")
+		fake = &tapScriptMM{hosts: mm.Hosts{{Name: "compute1"}}, fails: append(make([]error, 9), busy, busy, busy)}
+	)
+
+	tapInstallMM(t, fake)
+
+	var (
+		exp    = tapAppExperiment(t, tapThreeTaps())
+		tapApp Tap
+		names  [2][]string
+	)
+
+	for i, calls := range []int{3, 9} {
+		if err := tapApp.PostStart(context.Background(), exp); err != nil {
+			t.Fatalf("PostStart() error = %v", err)
+		}
+
+		if fake.calls != calls {
+			t.Errorf("after PostStart() %d, %d tap commands, want %d", i+1, fake.calls, calls)
+		}
+
+		names[i] = tapStatusNames(t, exp)
+	}
+
+	if len(names[1]) != 3 || slices.Equal(names[0], names[1]) {
+		t.Errorf("the second PostStart() recorded taps %v, want three in place of %v", names[1], names[0])
+	}
+
+	err := tapApp.PostStart(context.Background(), exp)
+	if err == nil || !strings.Contains(err.Error(), "deleting the host taps created before") || fake.calls != 12 {
+		t.Errorf("PostStart() that cannot delete its taps error = %v after %d tap commands, want the failed deletes after 12",
+			err, fake.calls)
+	}
+
+	if diff := cmp.Diff(names[1], tapStatusNames(t, exp)); diff != "" {
+		t.Errorf("taps recorded after PostStart() cannot delete them mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// tapStore lists running experiments, by name, that each have a tap.
+type tapStore struct {
+	store.Store
+
+	subnets map[string]string
+}
+
+func (s tapStore) List(...string) (store.Configs, error) {
+	var configs store.Configs
+
+	for name, subnet := range s.subnets {
+		configs = append(configs, store.Config{
+			Version:  "phenix.sandia.gov/v1",
+			Kind:     "Experiment",
+			Metadata: store.ConfigMetadata{Name: name},
+			Spec:     map[string]any{"experimentName": name},
+			Status: map[string]any{
+				"startTime": "2026-01-02T15:04:05Z",
+				"apps":      map[string]any{"tap": map[string]any{"taps": []any{map[string]any{"subnet": subnet}}}},
+			},
+		})
+	}
+
+	return configs, nil
+}
+
+// An experiment that replaces its taps can use their subnets again, but not
+// those of another running experiment.
+func TestTapReusesItsOwnSubnets(t *testing.T) { //nolint:paralleltest // replaces store.DefaultStore
+	tapInstallMM(t, &tapScriptMM{})
+
+	store.DefaultStore = tapStore{subnets: map[string]string{ //nolint:reassign // tapInstallMM restores it
+		"tap-test": "10.213.0.0/30", "other": "10.213.0.4/30",
+	}}
+
+	if got := (Tap{}).discoverUsedPairs("tap-test"); len(got) != 1 || got[0].String() != "10.213.0.4/30" {
+		t.Errorf("discoverUsedPairs(tap-test) = %v, want [10.213.0.4/30]", got)
 	}
 }
 
