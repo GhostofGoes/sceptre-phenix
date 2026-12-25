@@ -106,7 +106,8 @@ runs:
       run: |
         set -euo pipefail
         sudo git init -q /opt/vmdb2
-        phenix/.github/e2e/retry.sh sudo git -C /opt/vmdb2 fetch -q --depth 1 https://gitlab.com/glattercj/vmdb2.git "$VMDB2_REF"
+        phenix/.github/e2e/retry.sh sudo git -C /opt/vmdb2 fetch -q --depth 1 \
+          https://gitlab.com/glattercj/vmdb2.git "$VMDB2_REF"
         sudo git -C /opt/vmdb2 checkout -q FETCH_HEAD
         sudo ln -sf /opt/vmdb2/vmdb2 /usr/bin/vmdb2
         sudo git -C /opt/vmdb2 log -1 --format='vmdb2 %H %cd'
@@ -119,4 +120,5 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        phenix/.github/e2e/retry.sh sudo wget -q -O /usr/share/keyrings/kali-archive-keyring.gpg https://archive.kali.org/archive-keyring.gpg
+        phenix/.github/e2e/retry.sh sudo wget -q \
+          -O /usr/share/keyrings/kali-archive-keyring.gpg https://archive.kali.org/archive-keyring.gpg
