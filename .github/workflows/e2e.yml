@@ -40,6 +40,10 @@ env:
   # read by scripts/ci-start-phenix-ui.sh, Playwright and Lighthouse CI
   E2E_PORT: '3197'
   E2E_BASE_URL: http://127.0.0.1:3197
+  # git gives up on a transfer that stalls, so that actions/checkout tries again.
+  # Without a limit, a stall at GitHub held a job for two minutes.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
 
 permissions:
   contents: read
@@ -144,9 +148,15 @@ jobs:
                 "tests": "--project=store --project=builder --no-deps --grep-invert @axe --shard=4/4"
               },
               {
-                "name": "Firefox",
-                "id": "firefox",
-                "tests": "--project=firefox-store --project=firefox-builder --no-deps --grep-invert @axe",
+                "name": "Firefox 1/2",
+                "id": "firefox-1",
+                "tests": "--project=firefox-store --project=firefox-builder --no-deps --grep-invert @axe --shard=1/2",
+                "ui": true
+              },
+              {
+                "name": "Firefox 2/2",
+                "id": "firefox-2",
+                "tests": "--project=firefox-store --project=firefox-builder --no-deps --grep-invert @axe --shard=2/2",
                 "ui": true
               },
               {
