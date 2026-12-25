@@ -40,6 +40,7 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 	tests := []struct {
 		name    string
 		running bool
+		dryRun  bool
 		opts    []vm.UpdateOption
 		wantErr error
 
@@ -165,6 +166,20 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			wantTagUpdates: 1,
 		},
 		{
+			name:     "appends tags to the labels of a dry run's VM, which minimega does not have",
+			running:  true,
+			dryRun:   true,
+			opts:     []vm.UpdateOption{vm.UpdateWithTags(map[string]string{"zone": "a"}, true)},
+			wantCPUs: 2, wantLabels: map[string]string{"role": "edge", "zone": "a"}, wantAnnotations: annotations,
+		},
+		{
+			name:    "rejects reconnecting the interface of a dry run's VM",
+			running: true,
+			dryRun:  true,
+			opts:    []vm.UpdateOption{vm.UpdateWithInterface(0, "EXP_1")},
+			wantErr: vm.ErrStoppedInterfaceUpdate,
+		},
+		{
 			name:    "rejects appending tags to an existing label minimega would fetch, before reconnecting",
 			running: true,
 			labels:  map[string]string{"url": "http://x"},
@@ -227,6 +242,10 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			started := ""
 			if test.running {
 				started = startTime
+			}
+
+			if test.dryRun {
+				started = dryRunTime
 			}
 
 			stored := useExperiment(t, started, node)

@@ -201,6 +201,13 @@ func (e Experiment) DryRun() bool {
 	return strings.Contains(e.Status.StartTime(), "DRYRUN")
 }
 
+// Launched reports whether minimega holds the VMs of the experiment: it runs, and is not a dry run, which minimega never
+// hears of. Check it, not Running, before asking minimega about the experiment, because minimega creates the namespace
+// of any command it does not know.
+func (e Experiment) Launched() bool {
+	return e.Running() && !e.DryRun()
+}
+
 func (e Experiment) FilesDir() string {
 	return filepath.Join(common.PhenixBase, "images", e.Metadata.Name, "files")
 }

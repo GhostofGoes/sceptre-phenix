@@ -91,7 +91,7 @@ func (c Capture) key() string {
 func find(exp, vm string, iface int) (Capture, error) {
 	missing := fmt.Errorf("%w: interface %d of VM %s in experiment %s", ErrNotCapturing, iface, vm, exp)
 
-	if !experiment.Running(exp) {
+	if !experiment.Launched(exp) {
 		return Capture{}, missing
 	}
 
@@ -117,7 +117,7 @@ func find(exp, vm string, iface int) (Capture, error) {
 func findExperiment(ctx context.Context, exp, id string) (Capture, error) {
 	missing := fmt.Errorf("%w: experiment capture %s in experiment %s", ErrNotCapturing, id, exp)
 
-	if !experiment.Running(exp) {
+	if !experiment.Launched(exp) {
 		return Capture{}, missing
 	}
 

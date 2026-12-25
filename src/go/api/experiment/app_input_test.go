@@ -12,8 +12,8 @@ import (
 	"phenix/util/mm"
 )
 
-// appInputMM is a minimega of one schedulable host and one VM, whose host
-// query fails with hostErr when it is set.
+// appInputMM is a minimega of one schedulable host and the experiment exp with
+// one VM, whose host query fails with hostErr when it is set.
 type appInputMM struct {
 	mm.MM
 
@@ -22,6 +22,10 @@ type appInputMM struct {
 
 func (m appInputMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	return mm.Hosts{{Name: "compute1", Schedulable: true}}, m.hostErr
+}
+
+func (appInputMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return []mm.Namespace{{Name: "exp"}}, nil
 }
 
 func (appInputMM) GetVMInfo(...mm.Option) mm.VMs {

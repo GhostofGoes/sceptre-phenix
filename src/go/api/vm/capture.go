@@ -425,7 +425,7 @@ func runningCaptureVMs(ctx context.Context, expName, verb string, vmList []strin
 		return nil, fmt.Errorf("getting experiment %s: %w", expName, err)
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		return nil, fmt.Errorf("%w: packet captures can only be %s for a running experiment", ErrExperimentNotRunning, verb)
 	}
 

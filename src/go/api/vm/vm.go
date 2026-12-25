@@ -92,7 +92,7 @@ func ListFor(ctx context.Context, exp *types.Experiment) []mm.VM {
 // experiment). Unless the observation is Known, the VMs minimega missed are listed as configured,
 // with no state; a listing whose commands gave up because ctx is done carries ctx's error.
 func ListForObserved(ctx context.Context, exp *types.Experiment) ([]mm.VM, freshness.Observation) {
-	if !exp.Running() {
+	if !exp.Launched() {
 		return listVMs(*exp, nil, false), freshness.Unobserved()
 	}
 
@@ -129,7 +129,7 @@ func listVMs(exp types.Experiment, running map[string]mm.VM, complete bool) []mm
 		vm, ifaceNameByVLAN := nodeVM(exp, idx, node)
 
 		details, exists := running[vm.Name]
-		if complete && exp.Running() && !exp.DryRun() && !node.External() && !vm.DoNotBoot && !exists {
+		if complete && exp.Launched() && !node.External() && !vm.DoNotBoot && !exists {
 			continue
 		}
 
@@ -333,7 +333,7 @@ func GetFor(ctx context.Context, exp *types.Experiment, vmName string) (*mm.VM, 
 		return vm, nil
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		vm.Host = exp.Spec.Schedules()[vm.Name]
 
 		return vm, nil
@@ -436,6 +436,64 @@ func validateUpdateWords(o updateOptions) error {
 	return nil
 }
 
+// updateRunning is Update for a VM of the running experiment exp: it connects or disconnects an interface, and changes
+// the tags and annotations of the VM.
+func updateRunning(o updateOptions, exp *types.Experiment, vm ifaces.NodeSpec) error {
+	// minimega holds no VMs for a dry run, so only the stored settings change
+	launched := exp.Launched()
+
+	if o.iface != nil && !launched {
+		return ErrStoppedInterfaceUpdate
+	}
+
+	ctx := o.ctx
+
+	if o.iface != nil {
+		if o.iface.vlan == "" {
+			err := disconnect(ctx, o.exp, o.vm, o.iface.index)
+			if err != nil {
+				return err
+			}
+		} else {
+			err := connect(ctx, o.exp, o.vm, o.iface.index, o.iface.vlan)
+			if err != nil {
+				return err
+			}
+		}
+
+		// the interface changed, so the tags and labels follow whatever ctx says
+		ctx = context.WithoutCancel(ctx)
+	}
+
+	if o.tags != nil {
+		// update both the live minimega tags and the experiment spec labels
+		if launched {
+			err := mm.SetVMTags(mm.NS(o.exp), mm.VMName(o.vm), mm.Tags(*o.tags), mm.Context(ctx))
+			if err != nil {
+				return err
+			}
+		}
+
+		vm.SetLabels(*o.tags)
+	}
+
+	if o.annotations != nil {
+		vm.SetAnnotations(o.annotations)
+	}
+
+	if o.tags != nil || o.annotations != nil {
+		err := experiment.Save(
+			experiment.SaveWithName(o.exp),
+			experiment.SaveWithSpec(exp.Spec),
+		)
+		if err != nil {
+			return fmt.Errorf("unable to save experiment with updated VM: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // complex logic
 	o := newUpdateOptions(opts...)
 
@@ -497,50 +555,7 @@ func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // com
 			return ErrRunningUpdate
 		}
 
-		ctx := o.ctx
-
-		if o.iface != nil {
-			if o.iface.vlan == "" {
-				err := disconnect(ctx, o.exp, o.vm, o.iface.index)
-				if err != nil {
-					return err
-				}
-			} else {
-				err := connect(ctx, o.exp, o.vm, o.iface.index, o.iface.vlan)
-				if err != nil {
-					return err
-				}
-			}
-
-			// the interface changed, so the tags and labels follow whatever ctx says
-			ctx = context.WithoutCancel(ctx)
-		}
-
-		if o.tags != nil {
-			// update both the live minimega tags and the experiment spec labels
-			err := mm.SetVMTags(mm.NS(o.exp), mm.VMName(o.vm), mm.Tags(*o.tags), mm.Context(ctx))
-			if err != nil {
-				return err
-			}
-
-			vm.SetLabels(*o.tags)
-		}
-
-		if o.annotations != nil {
-			vm.SetAnnotations(o.annotations)
-		}
-
-		if o.tags != nil || o.annotations != nil {
-			err = experiment.Save(
-				experiment.SaveWithName(o.exp),
-				experiment.SaveWithSpec(exp.Spec),
-			)
-			if err != nil {
-				return fmt.Errorf("unable to save experiment with updated VM: %w", err)
-			}
-		}
-
-		return nil
+		return updateRunning(o, exp, vm)
 	}
 
 	if o.iface != nil {

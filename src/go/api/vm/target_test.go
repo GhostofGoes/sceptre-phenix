@@ -33,6 +33,10 @@ func TestCheckTarget(t *testing.T) {
 			name: "a stopped experiment that must run", exp: testExp, vm: "vm1", running: true,
 			wantErr: vm.ErrExperimentNotRunning,
 		},
+		{
+			name: "a dry run that must run", started: dryRunTime, exp: testExp, vm: "vm1", running: true,
+			wantErr: vm.ErrExperimentNotRunning,
+		},
 		{name: "a VM the topology does not have", started: startTime, exp: testExp, vm: "vm2", wantErr: mm.ErrVMNotFound},
 		{name: "an experiment the store does not have", exp: "missing", vm: "vm1", wantErr: errAny},
 		{name: "no VM, a running experiment", started: startTime, exp: testExp, running: true},

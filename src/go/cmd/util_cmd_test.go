@@ -18,7 +18,7 @@ import (
 	"phenix/web/rbac"
 )
 
-// utilCmdMM is a minimega with one schedulable host and one VM. Any other
+// utilCmdMM is a minimega with one schedulable host and the experiment exp with one VM. Any other
 // method panics, since the embedded interface is nil.
 type utilCmdMM struct {
 	mm.MM
@@ -32,6 +32,10 @@ func (m utilCmdMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	}
 
 	return mm.Hosts{{Name: "compute1", Schedulable: true}}, nil
+}
+
+func (utilCmdMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return []mm.Namespace{{Name: "exp"}}, nil
 }
 
 func (utilCmdMM) GetVMInfo(...mm.Option) mm.VMs {

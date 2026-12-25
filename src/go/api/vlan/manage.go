@@ -267,7 +267,7 @@ func PinLive(ctx context.Context, name string) (map[string]int, error) {
 		return nil, err
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		return nil, fmt.Errorf("%w: start experiment %s first", ErrNotRunning, name)
 	}
 

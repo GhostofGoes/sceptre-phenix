@@ -134,7 +134,7 @@ func closedForwards(ls []ft.Listener) []ft.Listener {
 		// and one starting may not be marked running yet.
 		isRunning, ok := running[l.Exp]
 		if !ok {
-			isRunning = experiment.Running(l.Exp)
+			isRunning = experiment.Launched(l.Exp)
 			running[l.Exp] = isRunning
 		}
 

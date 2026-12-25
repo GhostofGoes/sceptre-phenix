@@ -1,6 +1,7 @@
 package mm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,7 +39,7 @@ func (Minimega) GetNamespaces(opts ...Option) ([]Namespace, error) {
 	o := NewOptions(opts...)
 
 	cmd := mmcli.NewCommand()
-	cmd.Command = "namespace"
+	cmd.Command = namespaceName
 
 	rows, err := mmcli.RunTabularReadOnlyChecked(o.ctx, mmcli.HeadRead, cmd, nil)
 	if err != nil {
@@ -48,7 +49,7 @@ func (Minimega) GetNamespaces(opts ...Option) ([]Namespace, error) {
 	namespaces := make([]Namespace, 0, len(rows))
 
 	for _, row := range rows {
-		ns := Namespace{Name: row["namespace"], MinVLAN: 0, MaxVLAN: 0, Active: row["active"] == "true"}
+		ns := Namespace{Name: row[namespaceName], MinVLAN: 0, MaxVLAN: 0, Active: row["active"] == "true"}
 
 		if r := row["vlans"]; r != "" {
 			lo, hi, ok := strings.Cut(r, "-")
@@ -68,6 +69,17 @@ func (Minimega) GetNamespaces(opts ...Option) ([]Namespace, error) {
 	slices.SortFunc(namespaces, func(a, b Namespace) int { return strings.Compare(a.Name, b.Name) })
 
 	return namespaces, nil
+}
+
+// HasNamespace reports whether minimega has the namespace ns. Any command sent to a namespace creates it, so ask this
+// before reading one that may not exist: that of an experiment that is not started, or whose failed start cleared it.
+func HasNamespace(ctx context.Context, ns string) (bool, error) {
+	namespaces, err := GetNamespaces(Context(ctx))
+	if err != nil {
+		return false, err
+	}
+
+	return slices.ContainsFunc(namespaces, func(n Namespace) bool { return n.Name == ns }), nil
 }
 
 // GetVLANBlacklist lists the VLAN IDs on minimega's blacklist, sorted.

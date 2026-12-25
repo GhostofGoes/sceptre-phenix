@@ -13,7 +13,7 @@ import (
 // and interface index. A stopped experiment has none, and minimega is not asked: asking it would recreate the
 // experiment's namespace. Once ctx is done, the minimega command gives up (see mm.Context).
 func ExperimentCaptures(ctx context.Context, expName string) []mm.Capture {
-	if !experiment.Running(expName) {
+	if !experiment.Launched(expName) {
 		return []mm.Capture{}
 	}
 
@@ -23,7 +23,7 @@ func ExperimentCaptures(ctx context.Context, expName string) []mm.Capture {
 // Captures returns the running packet captures of the VM vmName of the experiment expName, sorted by interface index.
 // A stopped experiment has none, as ExperimentCaptures says.
 func Captures(ctx context.Context, expName, vmName string) []mm.Capture {
-	if !experiment.Running(expName) {
+	if !experiment.Launched(expName) {
 		return []mm.Capture{}
 	}
 
