@@ -2141,7 +2141,8 @@ const (
 		"ip -4 -o addr show; free -m"
 
 	domrtDiagOTSim = domrtDiagCommon + "; systemctl --no-pager status ot-sim.service | tail -n 5; " +
-		"journalctl -u ot-sim --no-pager | tail -n 120; ss -tanH"
+		"journalctl -u ot-sim --no-pager | head -n 120; echo ...; " +
+		"journalctl -u ot-sim --no-pager | tail -n 60; ss -tanH"
 
 	domrtDiagHELICS = domrtDiagCommon + "; pgrep -af helics_broker; ss -tanH; " +
 		"tail -n 40 /var/log/helics-root-broker.log /var/log/helics-sub-broker.log"
