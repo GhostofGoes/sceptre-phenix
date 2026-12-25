@@ -11,7 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"phenix/store"
+	"phenix/store/storetest"
 	"phenix/types"
 	"phenix/util/common"
 	"phenix/util/mm"
@@ -26,6 +29,10 @@ type runtimeMM struct {
 
 func (m runtimeMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	return m.hosts, nil
+}
+
+func (runtimeMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return []mm.Namespace{{Name: "tap-test"}}, nil
 }
 
 func (m runtimeMM) GetVMInfo(...mm.Option) mm.VMs {
@@ -219,6 +226,68 @@ func TestUserAppTakesAnExternalNodeUnchecked(t *testing.T) {
 
 	if exp.Spec != result.Spec {
 		t.Errorf("adoptResult(configure) did not take the returned spec")
+	}
+}
+
+// The running stage of a user app stores the status that the app returns, and nothing else: another app can store its
+// own status at the same time, and the caller of the stage stores only the running flag.
+func TestUserAppStoresItsStatusAfterTheRunningStage(t *testing.T) {
+	const name = "status-test"
+
+	dir := t.TempDir()
+	script := `#!/bin/sh
+cat >/dev/null
+echo '{"metadata":{"name":"exp"},"spec":{"experimentName":"exp","baseDir":"/changed"},"status":{"apps":{"status-test":{"runs":3}}}}'
+`
+
+	if err := os.WriteFile(filepath.Join(dir, UserAppPrefix+name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	original := mm.DefaultMM
+	t.Cleanup(func() { mm.DefaultMM = original }) //nolint:reassign // restore test double
+
+	mm.DefaultMM = runtimeMM{hosts: mm.Hosts{{Name: "compute-0"}}} //nolint:reassign // install test double
+
+	storetest.Use(t)
+
+	c := &store.Config{
+		Version: "phenix.sandia.gov/v1", Kind: "Experiment", Metadata: store.ConfigMetadata{Name: "exp"},
+		Spec:   map[string]any{"experimentName": "exp", "baseDir": "/stored", "topology": map[string]any{"nodes": []any{}}},
+		Status: map[string]any{"startTime": "2026-01-01T00:00:00Z", "apps": map[string]any{name: map[string]any{"runs": 1}}},
+	}
+	if err := store.Create(c); err != nil {
+		t.Fatalf("store.Create(exp) error = %v", err)
+	}
+
+	exp, err := types.DecodeExperimentFromConfig(*c)
+	if err != nil {
+		t.Fatalf("types.DecodeExperimentFromConfig(exp) error = %v", err)
+	}
+
+	// another app stores its status after the stage read the experiment
+	c.Status["apps"] = map[string]any{name: map[string]any{"runs": 1}, "soh": map[string]any{"done": true}}
+	if err := store.Update(c); err != nil {
+		t.Fatalf("store.Update(exp) error = %v", err)
+	}
+
+	if err := (UserApp{options: NewOptions(Name(name))}).Running(t.Context(), exp); err != nil {
+		t.Fatalf("Running(exp) error = %v", err)
+	}
+
+	if err := store.Get(c); err != nil {
+		t.Fatalf("store.Get(exp) error = %v", err)
+	}
+
+	want := map[string]any{name: map[string]any{"runs": float64(3)}, "soh": map[string]any{"done": true}}
+	if diff := cmp.Diff(want, c.Status["apps"]); diff != "" {
+		t.Errorf("stored app status after Running(exp) mismatch (-want +got):\n%s", diff)
+	}
+
+	if got := c.Spec["baseDir"]; got != "/stored" {
+		t.Errorf("stored base directory after Running(exp) = %v, want it unchanged", got)
 	}
 }
 
