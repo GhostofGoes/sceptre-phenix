@@ -333,9 +333,9 @@ func netGuest(hostname string, ifaces ...string) string {
       memory: 1024
       os_type: linux
       drives:
-      - image: %s
+      - image: %s%s
     network:
-      interfaces:%s`, hostname, cfg.guest, strings.Join(ifaces, ""))
+      interfaces:%s`, hostname, cfg.guest, guestDisk, strings.Join(ifaces, ""))
 }
 
 // netCleanupHost removes what an experiment leaves on the host after phenix

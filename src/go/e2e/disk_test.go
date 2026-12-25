@@ -118,8 +118,8 @@ func diskRealTopology(motd string) string {
       phenix/startup-via-cc: true`
 
 	return topology(
-		diskVM("g1", cfg.guest, "linux", 1024, "", "", g1, staticIface("eth0", "LAN", "10.40.0.1")),
-		diskVM("g2", cfg.guest, "linux", 1024, "", "", g2, staticIface("eth0", "LAN", "10.40.0.2")),
+		diskVM("g1", cfg.guest, "linux", 1024, "", guestDisk, g1, staticIface("eth0", "LAN", "10.40.0.1")),
+		diskVM("g2", cfg.guest, "linux", 1024, "", guestDisk, g2, staticIface("eth0", "LAN", "10.40.0.2")),
 	)
 }
 

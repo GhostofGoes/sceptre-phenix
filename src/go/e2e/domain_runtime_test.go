@@ -92,6 +92,7 @@ spec:
       os_type: linux
       drives:
       - image: bennu.qc2
+        interface: virtio
     network:
       interfaces:
       - name: eth0
@@ -113,6 +114,7 @@ spec:
       os_type: linux
       drives:
       - image: bennu.qc2
+        interface: virtio
     network:
       interfaces:
       - name: eth0
@@ -135,6 +137,7 @@ spec:
       os_type: linux
       drives:
       - image: ot-sim.qc2
+        interface: virtio
     network:
       interfaces:
       - name: eth0
@@ -152,6 +155,7 @@ spec:
       os_type: linux
       drives:
       - image: ot-sim.qc2
+        interface: virtio
     network:
       interfaces:
       - name: eth0
@@ -169,6 +173,7 @@ spec:
       os_type: linux
       drives:
       - image: ot-sim.qc2
+        interface: virtio
     network:
       interfaces:
       - name: eth0
@@ -650,6 +655,7 @@ spec:
     hardware:
       drives:
       - image: ot-sim.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -674,6 +680,7 @@ spec:
     hardware:
       drives:
       - image: ot-sim.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -692,6 +699,7 @@ spec:
     hardware:
       drives:
       - image: ot-sim.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -710,6 +718,7 @@ spec:
     hardware:
       drives:
       - image: ot-sim.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -728,6 +737,7 @@ spec:
     hardware:
       drives:
       - image: ot-sim.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -1306,6 +1316,7 @@ spec:
     hardware:
       drives:
       - image: bennu.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -1324,6 +1335,7 @@ spec:
     hardware:
       drives:
       - image: bennu.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -1347,6 +1359,7 @@ spec:
     hardware:
       drives:
       - image: bennu.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1
@@ -1370,6 +1383,7 @@ spec:
     hardware:
       drives:
       - image: bennu.qc2
+        interface: virtio
       memory: 2048
       os_type: linux
       vcpus: 1

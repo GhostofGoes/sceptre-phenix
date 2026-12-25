@@ -89,7 +89,7 @@ func TestCoreLifecycleCLI(t *testing.T) { //nolint:gocyclo,cyclop,maintidx // on
       memory: 512
       os_type: linux
       drives:
-      - image: `+cfg.guest+`
+      - image: `+cfg.guest+guestDisk+`
     network:
       interfaces:
       - name: eth0

@@ -95,9 +95,9 @@ const (
 	c2fAutotunnelWait = time.Minute
 
 	// c2fPowerCycleWatch is how long the power-cycle characterization waits
-	// for C2 to return after a VM is started again from QUIT; a fresh boot
-	// registers in about 95 s.
-	c2fPowerCycleWatch = 150 * time.Second
+	// for C2 to return after a VM is started again from QUIT, several times
+	// what a fresh boot takes to register.
+	c2fPowerCycleWatch = time.Minute
 
 	// c2fTopologyCommand is c2a's topology `commands:` entry.
 	c2fTopologyCommand = `exec sh -c 'echo cmd-ok > /tmp/e2e-cmd; cat /tmp/e2e-cmd'`
@@ -253,17 +253,23 @@ func TestC2Flows(t *testing.T) {
 	t.Run("C2-06e port forward survives the reaper", func(t *testing.T) { c2fCheckForwardSurvives(t, env) })
 	t.Run("C2-06h REST port forward delete", func(t *testing.T) { c2fCheckForwardDelete(t, env) })
 	t.Run("C2-06 the reaper drops a forward whose tunnel is gone", func(t *testing.T) { c2fCheckReaperDrops(t, env, "c2a") })
+
+	// phenix ui gives up on h1's startup autotunnel 5 minutes after the start,
+	// so another experiment runs while it waits.
+	t.Run("a CLI-started experiment beside it", c2fCLIStartAndReboot)
+
 	t.Run("C2-07c startup autotunnel waits for C2, then gives up", func(t *testing.T) {
 		c2fCheckAutotunnelGivesUp(t, env, "h1")
 	})
 	t.Run("C2-05f stop cleans up mounts, forwards and the namespace", func(t *testing.T) { c2fCheckStop(t, env) })
 }
 
-// TestC2CLIStartAndReboot covers what only a CLI-started experiment and a
+// c2fCLIStartAndReboot covers what only a CLI-started experiment and a
 // power cycle show: that a CLI start warns and creates no startup autotunnel,
 // C2 across a guest reboot, and C2 after a VM goes QUIT and is started again.
-func TestC2CLIStartAndReboot(t *testing.T) {
-	requireImage(t, cfg.guest)
+// TestC2Flows runs it during a wait of its own experiment.
+func c2fCLIStartAndReboot(t *testing.T) {
+	t.Helper()
 
 	c2fCleanupHost(t, c2fCLIExp)
 
@@ -342,8 +348,9 @@ func TestC2AutotunnelStopBeforeRegistration(t *testing.T) {
 	})
 
 	// The wait would otherwise go on for up to 5 minutes (the C2 timeout),
-	// asking minimega about the VM and so creating its namespace again.
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+	// asking minimega about the VM every 2 s or so and so creating its
+	// namespace again.
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
 		if ns, ok := mmNamespaces(t)[name]; ok {
 			t.Fatalf("minimega has namespace %s again after the stop: %v", name, ns)
 		}
@@ -366,7 +373,7 @@ func c2fGuest(hostname, address, nodeExtra, driveExtra string) string {
       memory: 1024
       os_type: linux
       drives:
-      - image: %s%s
+      - image: %s%s%s
     network:
       interfaces:
       - name: eth0
@@ -374,7 +381,7 @@ func c2fGuest(hostname, address, nodeExtra, driveExtra string) string {
         proto: static
         vlan: LAN
         address: %s
-        mask: 24`, hostname, nodeExtra, cfg.guest, driveExtra, address)
+        mask: 24`, hostname, nodeExtra, cfg.guest, guestDisk, driveExtra, address)
 }
 
 func c2fFlowsTopology() string {
