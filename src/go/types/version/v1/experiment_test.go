@@ -903,3 +903,19 @@ func TestExperimentSpecInitRefusesAliasesAndHostsTheScriptWritesUnquoted(t *test
 		})
 	}
 }
+
+// The range of an experiment has a VLAN ID for minimega to give out unless both ends are the same ID. An open end (0)
+// is not checked.
+func TestCheckVLANRangeNotEmptyProperty(t *testing.T) {
+	t.Parallel()
+
+	rapid.Check(t, func(t *rapid.T) {
+		lo := rapid.IntRange(0, MaxVLANID).Draw(t, "min")
+		hi := rapid.OneOf(rapid.Just(lo), rapid.IntRange(0, MaxVLANID)).Draw(t, "max")
+
+		want := lo == hi && lo != 0
+		if err := CheckVLANRangeNotEmpty(lo, hi); (err != nil) != want {
+			t.Fatalf("CheckVLANRangeNotEmpty(%d, %d) = %v, want an error: %t", lo, hi, err, want)
+		}
+	})
+}
