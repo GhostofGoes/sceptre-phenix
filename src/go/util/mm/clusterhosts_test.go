@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,6 +414,80 @@ func TestGetClusterHostsReusesRecentListForDisplay(t *testing.T) { //nolint:para
 	if got := mmtest.Count(received(), meshHostCmd); got != 3 {
 		t.Errorf("GetClusterHosts(false, true) after %v brought the %q commands to %d, want 3 (three runs)",
 			clusterHostsTTL, meshHostCmd, got)
+	}
+}
+
+// A list, and the headnode's name, come from one run of minimega: once it
+// stops or restarts, they are read again however recent they are.
+func TestClusterHostsAreReadAgainAfterMinimegaRestarts(t *testing.T) { //nolint:paralleltest // shares the fake minimega
+	var (
+		head    atomic.Value
+		started = time.Now().Add(-time.Hour)
+	)
+
+	head.Store("head")
+
+	useFakeMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
+		name, _ := head.Load().(string)
+		if name == "" {
+			return mmtest.Disconnect()
+		}
+
+		return fakeMesh{head: name}.reply(cmd)
+	})
+
+	names := func() []string {
+		t.Helper()
+
+		// first, as listing the hosts also remembers the headnode's name
+		head := Minimega{}.Headnode()
+
+		hosts, err := Minimega{}.GetClusterHosts(false, false)
+		if err != nil {
+			t.Fatalf("GetClusterHosts(false, false) error = %v", err)
+		}
+
+		names := append(make([]string, 0, len(hosts)+1), head)
+		for _, host := range hosts {
+			names = append(names, host.Name)
+		}
+
+		return names
+	}
+
+	steps := []struct {
+		name    string
+		started time.Time
+		head    string // the name the running minimega gives
+		want    []string
+	}{
+		{name: "running", started: started, head: "head", want: []string{"head", "head"}},
+		{name: "still running", started: started, head: "unread", want: []string{"head", "head"}},
+		{name: "restarted under another name", started: started.Add(time.Minute), head: "other", want: []string{"other", "other"}},
+	}
+
+	for _, step := range steps {
+		startMinimega(t, step.started)
+		head.Store(step.head)
+
+		if diff := cmp.Diff(step.want, names()); diff != "" {
+			t.Errorf("%s: headnode and host names mismatch (-want +got):\n%s", step.name, diff)
+		}
+	}
+
+	// Stopped: the recent list is not served, and the error tells why.
+	startMinimega(t, time.Time{})
+	head.Store("")
+
+	hosts, err := Minimega{}.GetClusterHosts(false, false)
+	if cause := "server disconnected"; !errors.Is(err, errNoClusterHosts) || !strings.Contains(err.Error(), cause) {
+		t.Errorf("GetClusterHosts(false, false) with minimega stopped = %v, %v, want an error wrapping %q with %q",
+			hosts, err, errNoClusterHosts, cause)
+	}
+
+	// A lookup that fails keeps the last known name.
+	if got := (Minimega{}).Headnode(); got != "other" {
+		t.Errorf("Headnode() with minimega stopped = %q, want the last known %q", got, "other")
 	}
 }
 
