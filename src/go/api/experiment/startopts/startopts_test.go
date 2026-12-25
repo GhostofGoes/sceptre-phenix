@@ -108,11 +108,12 @@ func TestFields(t *testing.T) {
 	}
 }
 
-// validRange reports whether the CLI and the API take the VLAN range: each end 0 or a VLAN ID, lowest first.
+// validRange reports whether the CLI and the API take the VLAN range: each end 0 or a VLAN ID, lowest first, and more
+// than one ID, since minimega does not use the last one.
 func validRange(minID, maxID int) bool {
 	inRange := func(id int) bool { return id == 0 || (id >= vlan.MinID && id <= vlan.MaxID) }
 
-	return inRange(minID) && inRange(maxID) && (minID == 0 || maxID == 0 || minID <= maxID)
+	return inRange(minID) && inRange(maxID) && (minID == 0 || maxID == 0 || minID < maxID)
 }
 
 // Any options encode to a body that decodes to the same options when the VLAN range is valid, and to an error that

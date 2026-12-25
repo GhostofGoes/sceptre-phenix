@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	v1 "phenix/types/version/v1"
 )
 
 // ProposalError is why CheckProposal refuses a proposal. It wraps ErrInvalid.
@@ -46,11 +48,15 @@ func CheckProposal(p Proposal) error {
 	return CheckRange(p.Min, p.Max)
 }
 
-// CheckRange returns a *ProposalError unless the VLAN range minID–maxID is within MinID–MaxID, lowest first,
-// where 0 leaves an end open.
+// CheckRange returns a *ProposalError unless the VLAN range minID–maxID is within MinID–MaxID, lowest first
+// and not empty (see v1.CheckVLANRangeNotEmpty), where 0 leaves an end open.
 func CheckRange(minID, maxID int) error {
 	if (minID != 0 && !ValidID(minID)) || (maxID != 0 && !ValidID(maxID)) || (minID != 0 && maxID != 0 && minID > maxID) {
 		return proposalError("the range %d–%d is not within %d–%d, lowest first", minID, maxID, MinID, MaxID)
+	}
+
+	if err := v1.CheckVLANRangeNotEmpty(minID, maxID); err != nil {
+		return proposalError("%v", err)
 	}
 
 	return nil
