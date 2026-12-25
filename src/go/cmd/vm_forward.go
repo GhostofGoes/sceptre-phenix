@@ -118,8 +118,10 @@ func newVMForwardListCmd() *cobra.Command {
 		Short: "List the port forwards of a VM",
 		Long: `List the port forwards of a VM
 
-  Lists the forwards of every owner. -o json and -o yaml print the forwards
-  with the fields of GET /experiments/{exp}/vms/{name}/forwards.`,
+  Lists the forwards of every owner. The last column is the cluster host and
+  the port that the tunnel of an active forward listens on, which a program on
+  that network can use without phenix-tunneler. -o json and -o yaml print the
+  forwards with the fields of GET /experiments/{exp}/vms/{name}/forwards.`,
 		Example:           "  phenix vm forward list my-exp web\n  phenix vm forward list my-exp web -o json",
 		Args:              argsWithUsage(cobra.ExactArgs(forwardVMArgs)),
 		ValidArgsFunction: completeArgs(completeExperiments(expRunning, false), completeVMs),
@@ -132,10 +134,17 @@ func newVMForwardListCmd() *cobra.Command {
 			return out.printAPI(cmd, listeners, outputViews{
 				formatTable: func(w io.Writer) error {
 					table := tablewriter.NewWriter(w)
-					table.SetHeader([]string{"Source Port", "Destination Host", "Destination Port", "Owner"})
+					table.SetHeader([]string{"Source Port", "Destination Host", "Destination Port", "Owner", "Status", "Listens On"})
 
 					for _, l := range listeners {
-						table.Append([]string{strconv.Itoa(l.SrcPort), l.DstHost, strconv.Itoa(l.DstPort), l.Owner})
+						var endpoint string
+						if l.Status == ft.StatusActive {
+							endpoint = l.ClusterEndpoint()
+						}
+
+						table.Append([]string{
+							strconv.Itoa(l.SrcPort), l.DstHost, strconv.Itoa(l.DstPort), l.Owner, l.Status, endpoint,
+						})
 					}
 
 					table.Render()

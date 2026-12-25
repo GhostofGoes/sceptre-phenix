@@ -127,7 +127,14 @@ func TestVMForwardCommands(t *testing.T) {
 	fake := newFakeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			writeJSONBody(w, map[string][]ft.Listener{"listeners": {
-				{Exp: "exp", VM: "web", SrcPort: 2222, DstHost: "127.0.0.1", DstPort: 22, Owner: "alice"},
+				{
+					Exp: "exp", VM: "web", SrcPort: 2222, DstHost: "127.0.0.1", DstPort: 22, Owner: "alice",
+					Status: ft.StatusActive, ClusterHost: "node1", ClusterPort: 50123,
+				},
+				{
+					Exp: "exp", VM: "web", SrcPort: 8080, DstHost: "127.0.0.1", DstPort: 80, Owner: "bob",
+					Status: ft.StatusRetrying, ClusterHost: "node1", ClusterPort: 50124,
+				},
 			}})
 
 			return
@@ -143,6 +150,11 @@ func TestVMForwardCommands(t *testing.T) {
 
 	if !strings.Contains(out, "2222") || !strings.Contains(out, "alice") {
 		t.Errorf("vm forward list = %q, want the forward of alice from 2222", out)
+	}
+
+	// a tunnel that is not open listens nowhere
+	if !strings.Contains(out, "node1:50123") || !strings.Contains(out, "retrying") || strings.Contains(out, "50124") {
+		t.Errorf("vm forward list = %q, want the status of each forward, and where the active one listens", out)
 	}
 
 	if _, err := runVMForwardCmd(t, fake.socket, "add", "exp", "web", "22", "--source-port", "2222"); err != nil {
