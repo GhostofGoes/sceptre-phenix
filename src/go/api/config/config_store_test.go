@@ -139,7 +139,7 @@ func TestInitSeedsConfigs(t *testing.T) {
 		t.Errorf("BRANCH_NAME after Init = %q, want it unchanged", got)
 	}
 
-	for _, name := range []string{"topology/foo-topo", "scenario/from-json", "role/global-admin", "image/PHENIX-kali"} {
+	for _, name := range []string{"topology/foo-topo", "scenario/from-json", "role/global-admin"} {
 		if _, err := config.Get(name); err != nil {
 			t.Errorf("config.Get(%s) after Init error = %v, want nil", name, err)
 		}
@@ -156,6 +156,16 @@ func TestInitSeedsConfigs(t *testing.T) {
 
 	if got := kept.Metadata.Annotations["from"]; got != "store" {
 		t.Errorf("topology/kept annotation from = %q, want store", got)
+	}
+
+	// The image recipes are in the sceptre-phenix-images repository, not in phenix.
+	images, err := config.List("image")
+	if err != nil {
+		t.Fatalf(`config.List("image") error = %v`, err)
+	}
+
+	if len(images) != 0 {
+		t.Errorf("image configs after Init = %v, want none", fullNames(images))
 	}
 
 	if !store.IsInitialized(store.ComponentConfigs) {
