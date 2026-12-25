@@ -142,6 +142,7 @@ jobs:
       build: ${{ steps.runners.outputs.build }}
       shard-images: ${{ steps.matrix.outputs.shard-images }}
       image-keys: ${{ steps.keys.outputs.keys }}
+      published: ${{ steps.matrix.outputs.published }}
       runners: ${{ steps.runners.outputs.runners }}
     steps:
       - name: Harden Runner
@@ -265,6 +266,7 @@ jobs:
             echo "shards=$shards"
             echo "apps=$(jq 'any(.[]; .apps)' <<<"$shards")"
             echo "shard-images=$shard_images"
+            echo "published=$(jq -c .published "$config")"
             echo "extra-images=$(jq -nc '$ARGS.positional | unique' --args "${extra[@]}")"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -356,13 +358,16 @@ jobs:
         env:
           IMAGES: ${{ steps.matrix.outputs.shard-images }}
           EXTRA_IMAGES: ${{ steps.matrix.outputs.extra-images }}
+          PUBLISHED: ${{ steps.matrix.outputs.published }}
           BUILDER: ${{ hashFiles('phenix/src/go/api/image/**', 'phenix/src/go/cmd/image.go', 'phenix/src/go/types/version/v1/image.go', 'phenix/src/go/tmpl/templates/vmdb.tmpl', 'phenix/src/go/tmpl/templates/miniccc/**', 'phenix/src/go/tmpl/templates/minirouter/**', 'phenix/src/go/tmpl/templates/protonuke/**', 'phenix/src/go/tmpl/tmpl.go', 'phenix/src/go/util/mm/mmcli/**', 'phenix/src/go/util/shell/**', 'phenix/.github/e2e/minimega.ref', 'phenix/.github/e2e/vmdb2.ref', 'phenix/.github/actions/minimega/action.yml', 'phenix/.github/actions/e2e-setup/action.yml', '!phenix/src/go/**/*_test.go') }}
           ALL_RECIPES: ${{ hashFiles('images/Makefile', 'images/overlays/**', 'images/scripts/**') }}
         run: |
           set -euo pipefail
           keys='{}'
           for image in $(jq -r --argjson extra "$EXTRA_IMAGES" '. + $extra | unique[]' <<<"$IMAGES"); do
-            if [ -f images/.github/scripts/changed_recipes.py ]; then
+            if jq -e --arg image "$image" 'has($image)' <<<"$PUBLISHED" >/dev/null; then
+              recipe=published # no recipe, and never cached
+            elif [ -f images/.github/scripts/changed_recipes.py ]; then
               recipe=$(cd images && python3 .github/scripts/changed_recipes.py --inputs "$image" | sha256sum | cut -c1-32)
             else
               recipe="$ALL_RECIPES"
@@ -460,6 +465,9 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.plan.outputs.build) }}
+    env:
+      # where to pull the image from; empty for an image that a recipe builds
+      PUBLISHED: ${{ fromJSON(needs.plan.outputs.published)[matrix.image] }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
@@ -494,12 +502,25 @@ jobs:
       - name: Set up phenix and minimega (and the image builder to build)
         uses: ./phenix/.github/actions/e2e-setup  # zizmor: ignore[self-repository] the phenix under test, not this workflow's ref
         with:
-          image-builder: ${{ steps.cache.outputs.cache-hit != 'true' }}
+          image-builder: ${{ steps.cache.outputs.cache-hit != 'true' && !env.PUBLISHED }}
           kali-keyring: ${{ steps.cache.outputs.cache-hit != 'true' && startsWith(matrix.image, 'kali') }}
+
+      # The project publishes the disk image without phenix's guest agent, or with
+      # an older one: this run's miniccc replaces it.
+      - name: Pull ${{ matrix.image }} from its registry
+        if: env.PUBLISHED
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          phenix/.github/e2e/retry.sh phenix/.github/e2e/pull-image.sh "$PUBLISHED" "e2e-images/$IMAGE.qc2"
+          sudo phenix --store.endpoint bolt:///etc/phenix/store.bdb \
+            image inject-miniexe /usr/local/bin/miniccc "$PWD/e2e-images/$IMAGE.qc2"
+          qemu-img info "e2e-images/$IMAGE.qc2"
 
       # Deleting these takes a minute, and most runners have the space.
       - name: Free disk space for the build
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && !env.PUBLISHED
         run: |
           set -euo pipefail
           df -h /
@@ -509,7 +530,7 @@ jobs:
           fi
 
       - name: Build ${{ matrix.image }} with the images Makefile
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && !env.PUBLISHED
         working-directory: images
         env:
           IMAGE: ${{ matrix.image }}
@@ -570,9 +591,10 @@ jobs:
       # inputs changed. Only the images shards boot are cached: the smoke-only
       # extras from the images repository change with every recipe edit, and
       # the largest (kali-harmonie, 9 GiB) would evict the shards' images from
-      # the repository's 10 GB cache.
+      # the repository's 10 GB cache. So would a published image (ot-sim, 3 GiB),
+      # which is as fast to pull again.
       - name: Save the image
-        if: steps.cache.outputs.cache-hit != 'true' && contains(fromJSON(needs.plan.outputs.shard-images), matrix.image)
+        if: steps.cache.outputs.cache-hit != 'true' && !env.PUBLISHED && contains(fromJSON(needs.plan.outputs.shard-images), matrix.image)
         uses: actions/cache/save@v6.1.0
         with:
           path: e2e-images/${{ matrix.image }}.qc2

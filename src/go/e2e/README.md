@@ -32,7 +32,9 @@ passed for the previous commit, unless the pull request has the `ci-full` label.
    natively on the runner. A run that finds every image has no image job. The
    key of an image is a hash of its recipe, the phenix image builder and the
    pinned minimega and vmdb2. A job boots the image it built and checks it from
-   inside the guest before it caches it and hands it on.
+   inside the guest before it caches it and hands it on. An image listed under
+   `published` in `shards.json` (`ot-sim`) has no recipe: its job pulls it from
+   its project's registry in each run that needs it, and does not cache it.
 3. **Test** jobs run the shards that have the same `runner` in `shards.json`,
    one after the other, with `.github/e2e/run-shards.sh`. Each shard starts with
    a new minimega and an empty phenix store, and a shard that fails does not
