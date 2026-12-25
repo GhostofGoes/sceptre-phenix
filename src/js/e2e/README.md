@@ -24,11 +24,12 @@ a CI-built binary, a container, or a full range node.
 | `auth-enabled.spec.js`         | UI built with `VITE_AUTH=enabled`, server `--jwt-signing-key`, `E2E_AUTH_MODE=enabled`       | yes (own server)        |
 | `auth-proxy.spec.js`           | UI built with `VITE_AUTH=proxy`, server `--jwt-signing-key proxy-jwt`, `E2E_AUTH_MODE=proxy` | yes (own server)        |
 
-CI (`.github/workflows/e2e.yml`) builds `bin/phenix` three times in one job,
-with the UI built with `VITE_AUTH=disabled`, `enabled` and `proxy`. The three
-binaries and the `disabled` UI build are the `phenix-e2e` artifact, which the
-`lighthouse` and `perf` jobs also use. Then up to seven test jobs run in
-parallel. Each job, or each
+CI (`.github/workflows/e2e.yml`) builds the UI three times in one job, with
+`VITE_AUTH=disabled`, `enabled` and `proxy`, and `bin/phenix` once, with the
+`disabled` UI in it. The binary and the UI builds are the `phenix-e2e`
+artifact, which the `lighthouse` and `perf` jobs also use. The auth steps serve
+their UI from disk (`E2E_UI_DIR`, which makes `scripts/ci-start-phenix-ui.sh`
+use `--unbundled`). Then up to eight test jobs run in parallel. Each job, or each
 step of the last job, starts its own `bin/phenix ui` with
 `scripts/ci-start-phenix-ui.sh` against a throw-away store and base directory
 (`--base-dir.phenix`, given to the smoke tests as `E2E_BASE_DIR`) and runs one
@@ -36,7 +37,7 @@ part of the suite:
 
 | Job (step)                                     | UI build   | Server                        | Runs                                                           |
 | ---------------------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
-| Smoke 1/3 to 3/3                               | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 3 shards |
+| Smoke 1/4 to 4/4                               | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 4 shards |
 | Firefox                                        | `disabled` | no flags                      | the two `firefox-*` projects without `@axe`                    |
 | Axe scans 1/2 and 2/2                          | `disabled` | no flags                      | the `@axe` tests, in Chromium only, in 2 shards                |
 | Read-only, auth, and multi-user (read-only)    | `disabled` | no flags, empty store         | the `read-only` project without `@axe`                         |
@@ -271,7 +272,7 @@ npx playwright test
 
 # one part of the default set, as CI runs it
 npx playwright test --project=read-only
-npx playwright test --project=store --project=builder --no-deps --grep-invert @axe --shard=1/3
+npx playwright test --project=store --project=builder --no-deps --grep-invert @axe --shard=1/4
 npx playwright test --project='firefox-*' --no-deps --grep-invert @axe
 npx playwright test --project=read-only --project=store --project=builder --no-deps --grep @axe --shard=1/2
 
