@@ -8067,8 +8067,9 @@ paths:
         Mounts the running VM's disk under the server's mount directory, for
         the file routes that follow, and counts the caller as one of its
         users. A request made while another is mounting it waits for that
-        mount. Only with the `vm-mount` feature. Needs the `vms/mount` `post`
-        permission.
+        mount. A disk that `phenix vm mount` mounted stays as it is, and the
+        file routes serve it. Only with the `vm-mount` feature. Needs the
+        `vms/mount` `post` permission.
       operationId: postExperimentsNameVmsNameMount
       parameters:
         - $ref: "#/components/parameters/ExpName"
@@ -8413,7 +8414,8 @@ paths:
       description: >-
         Ends the caller's use of the VM's mount. Once no user is left, it waits
         up to 30 seconds for the mount's file requests to finish, then unmounts
-        the disk. A VM that is not mounted answers 200 too. Only
+        the disk. A VM that is not mounted answers 200 too, and so does one
+        that `phenix vm mount` mounted, which stays mounted. Only
         with the `vm-mount` feature. Needs the `vms/mount` `delete`
         permission.
       operationId: deleteExperimentsNameVmsNameUnmount
