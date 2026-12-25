@@ -29,6 +29,9 @@ bin/
 src/js/dist/
 *.deb
 
+# Settings of docker/docker-compose.yml
+docker/.env
+
 # Example binaries
 examples/go/example-app
 examples/go/example

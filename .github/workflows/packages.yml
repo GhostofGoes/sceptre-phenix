@@ -66,7 +66,11 @@ on:
         default: false
 
 env:
+  # The image takes minimega's Python library from this image, and the head of this branch of the apps.
+  MM_IMAGE: ghcr.io/sandia-minimega/minimega
   MM_REV: latest
+  APPS_REPOSITORY: sandialabs/sceptre-phenix-apps
+  APPS_BRANCH: main
   # The tag passed by release.yml (workflow_call) or a manual run (workflow_dispatch).
   # Only moves `latest` when publish-latest is true alongside a release tag.
   RELEASE_TAG: ${{ inputs.tag || '' }}
@@ -163,11 +167,11 @@ jobs:
         # The apps head as a build arg rebuilds the cached apps layers when it changes.
         id: refs
         env:
-          APPS_REPO: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repo || 'sandialabs/sceptre-phenix-apps' }}
+          APPS_REPO: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.repo || env.APPS_REPOSITORY }}
         run: |
-          apps_ref=$(git ls-remote "https://github.com/${APPS_REPO}.git" refs/heads/main | cut -f1)
+          apps_ref=$(git ls-remote "https://github.com/${APPS_REPO}.git" "refs/heads/${APPS_BRANCH}" | cut -f1)
           if [[ -z "$apps_ref" ]]; then
-            echo "::error::could not resolve the main branch of ${APPS_REPO}"
+            echo "::error::could not resolve the ${APPS_BRANCH} branch of ${APPS_REPO}"
             exit 1
           fi
           {
@@ -228,12 +232,13 @@ jobs:
           file: docker/Dockerfile
           platforms: linux/${{ matrix.arch }}
           build-args: |
+            MM_IMAGE=${{ env.MM_IMAGE }}
             MM_MIN_REV=${{ env.MM_REV }}
             PHENIX_COMMIT=${{ steps.refs.outputs.sha }}
             PHENIX_TAG=${{ env.RELEASE_TAG || steps.meta.outputs.version }}
             PHENIX_REPO=${{ github.event.pull_request.head.repo.full_name || github.repository }}
             APPS_REPO=github.com/${{ steps.refs.outputs.apps-repo }}
-            APPS_BRANCH=main
+            APPS_BRANCH=${{ env.APPS_BRANCH }}
             APPS_REF=${{ steps.refs.outputs.apps-ref }}
           load: ${{ env.PUSH != 'true' }}
           tags: ${{ env.PUSH != 'true' && steps.meta.outputs.tags || '' }}
