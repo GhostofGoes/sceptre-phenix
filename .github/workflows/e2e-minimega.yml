@@ -33,7 +33,10 @@ on:
     branches: [main]
     paths: *paths
   schedule:
-    - cron: '23 5 * * *'
+    # 2 AM US Mountain time. A few minutes past, because GitHub can delay or drop
+    # runs that are due when an hour starts.
+    - cron: '7 2 * * *'
+      timezone: America/Denver
   workflow_dispatch:
     inputs:
       tier:
