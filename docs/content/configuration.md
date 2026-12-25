@@ -721,8 +721,8 @@ Typically image configurations are
 configuration file similar to the one shown below. This file can then be created
 in the phēnix store using the `phenix cfg create <path-to-file>` command
 (`cfg` is an alias of [phenix config](cli/config.md#phenix-config)). A
-new phēnix store starts with the image configs `PHENIX-caldera`,
-`PHENIX-elasticsearch`, `PHENIX-kali`, and `PHENIX-packetbeat`. The
+new phēnix store has no image configs: see [Image
+recipes](image.md#image-recipes) for ready-made ones. The
 [Image schema](schema.md#image-schema) lists every field.
 
 ```yaml

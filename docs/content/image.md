@@ -25,6 +25,26 @@ cancel or select **Delete anyway**.
 phenix image list
 ```
 
+## Image recipes
+
+The [sceptre-phenix-images](https://github.com/sandialabs/sceptre-phenix-images)
+repository has the build scripts and overlays of the common images, and a
+`Makefile` that creates and builds each one, for example `make kali`. It also
+publishes built images.
+
+phēnix has no image configs of its own. Earlier releases stored four in each
+new store. These recipes replace them:
+
+| Earlier image config | Recipe |
+|---|---|
+| `PHENIX-caldera` | `caldera` |
+| `PHENIX-elasticsearch` | `elasticsearch` |
+| `PHENIX-kali` | `kali` |
+| `PHENIX-packetbeat` | `packetbeat` |
+
+A store that an earlier release made keeps its `PHENIX-*` configs, and you can
+still build them. To remove them, run `phenix image delete 'PHENIX-*'`.
+
 ## Creating a disk image
 
 The [`vmdb2` utility](https://gitlab.com/glattercj/vmdb2) is required -- in path
