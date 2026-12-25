@@ -26,6 +26,13 @@ const (
 	ext4Marker = "e2e-base-marker"
 )
 
+// haltCode is the boot code of the ext4 fixture: cli; hlt; jmp to the hlt. The
+// msdos label makes the disk look bootable to the BIOS, and without boot code
+// the guest runs through zeroed memory. That takes a whole CPU of the runner,
+// and at some point KVM fails to emulate an instruction and stops the VM with
+// an internal error, after which minimega cannot resume it.
+const haltCode = "\xfa\xf4\xeb\xfd"
+
 // guestDisk, appended to the image of a drive a guest boots from, attaches it
 // as a virtio disk. On minimega's default, IDE, the BIOS reads the kernel and
 // the initial RAM disk one sector at a time through I/O ports: about 2.7
@@ -77,6 +84,10 @@ func makeHollowImages() error {
 		return fmt.Errorf("sfdisk: %w\n%s", err, out)
 	}
 
+	if err := writeBootCode(raw, haltCode); err != nil {
+		return err
+	}
+
 	out, err := exec.Command("losetup", "-fP", "--show", raw).Output()
 	if err != nil {
 		return fmt.Errorf("losetup: %w", err)
@@ -115,6 +126,19 @@ func makeHollowImages() error {
 	}
 
 	return run("qemu-img", "convert", "-q", "-f", "raw", "-O", "qcow2", raw, filepath.Join(cfg.imagesDir, ext4Image))
+}
+
+// writeBootCode writes code to the start of the disk image raw, which keeps the
+// partition table in the rest of the first sector.
+func writeBootCode(raw, code string) error {
+	f, err := os.OpenFile(raw, os.O_WRONLY, 0) //nolint:gosec // path built by the harness
+	if err != nil {
+		return fmt.Errorf("writing the boot code: %w", err)
+	}
+
+	_, err = f.WriteString(code)
+
+	return errors.Join(err, f.Close())
 }
 
 // nbdDevice is the device the disk inspections use. minimega's GetDevice
