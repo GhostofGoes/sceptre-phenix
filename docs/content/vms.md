@@ -1090,7 +1090,7 @@ From the command line, use
 `phenix vm cdrom insert <experiment-name> <vm-name> <iso-path>` and
 `phenix vm cdrom eject <experiment-name> <vm-name>`. minimega reads the ISO
 path on the cluster node that runs the VM. A relative path is in the minimega
-files directory.
+files directory. A file outside that directory must be an `.iso` file.
 
 ![Change the CD-ROM dialog for site-1-hmi showing the inserted ISO and an ISO image drop-down, with Cancel, Eject and Change buttons.](images/vm_cdrom_picker.png){: width=500 .center}
 

@@ -7196,8 +7196,9 @@ paths:
         - name: isoPath
           in: query
           description: >-
-            the image to insert, as minimega names it; a relative path is in
-            the minimega files directory
+            the image to insert, as minimega names it: an ISO image (`.iso`),
+            or any file in the minimega files directory, where a relative path
+            is
           required: true
           schema:
             type: string
@@ -7207,9 +7208,10 @@ paths:
           description: the disc was changed
         "400":
           description: >-
-            no image path, or an image path minimega cannot use (white space,
+            no image path, an image path minimega cannot use (white space,
             quotes, a backslash, `#`, `$`, `,`, glob characters or a control
-            character)
+            character), or a file that is neither an ISO image nor in the
+            minimega files directory
           content:
             application/json:
               schema:
