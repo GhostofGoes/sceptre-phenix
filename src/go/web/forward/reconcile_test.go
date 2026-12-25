@@ -19,6 +19,7 @@ import (
 	"github.com/sandia-minimega/minimega/v2/pkg/minicli"
 
 	"phenix/api/experiment"
+	"phenix/api/vm"
 	"phenix/app"
 	"phenix/store"
 	"phenix/util/mm"
@@ -68,6 +69,9 @@ func (c *cluster) GetVNCInfo(...mm.Option) (mm.VNCInfo, error) {
 
 	return c.vnc, nil
 }
+
+// KillVM leaves the VM as it is: the tests set its state themselves.
+func (*cluster) KillVM(...mm.Option) error { return nil }
 
 func (c *cluster) GetVMStates(...mm.Option) (map[string]string, error) {
 	c.mu.Lock()
@@ -1008,12 +1012,14 @@ func TestVMChangeTriesAtOnce(t *testing.T) {
 	default:
 	}
 
-	vmChanged("restart", "exp", "vm")
+	if err := vm.Kill(t.Context(), "exp", "vm"); err != nil {
+		t.Fatalf("vm.Kill(exp, vm) = %v", err)
+	}
 
 	select {
 	case <-nudges:
 	default:
-		t.Error("vmChanged(restart, exp, vm) did not ask for a pass")
+		t.Error("vm.Kill(exp, vm) did not ask for a pass")
 	}
 
 	reconcile(t.Context())
