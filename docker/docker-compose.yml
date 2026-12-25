@@ -14,8 +14,13 @@ services:
     build:
       context: ../
       dockerfile: docker/Dockerfile
+      # The same sources as .github/workflows/packages.yml, so that a local build gives the image it is named after.
       args:
-        MM_MIN_REV: ${MM_REV:-latest}
+        MM_IMAGE: ${MM_IMAGE:-ghcr.io/ghostofgoes/minimega}
+        MM_MIN_REV: ${MM_REV:-brew}
+        APPS_REPO: ${APPS_REPO:-github.com/GhostofGoes/sceptre-phenix-apps}
+        APPS_BRANCH: ${APPS_BRANCH:-brew}
+        APPS_REF: ${APPS_REF:-}
         PHENIX_WEB_AUTH: disabled
     command:
       - phenix

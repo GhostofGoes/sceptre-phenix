@@ -7,9 +7,13 @@ CherryMountain Brewery range needs from phēnix. To list them:
 git log --reverse --oneline origin/ci-e2e-minimega..brew
 ```
 
-Only the last commit belongs to this branch alone: it holds this file, and it
-makes the image and the Compose file use the `brew` branches of the forks of
-the apps and of minimega. The other commits can go upstream.
+Only the commits that change this file belong to this branch alone. They make the
+image and the Compose file use the `brew` branches of the forks of the apps and
+of minimega. The other commits can go upstream. To list the ones that cannot:
+
+```bash
+git log --reverse --oneline origin/ci-e2e-minimega..brew -- .github/BREW_BRANCH.md
+```
 
 ## Move the branch forward
 
