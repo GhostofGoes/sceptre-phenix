@@ -288,18 +288,6 @@ var imageProfiles = map[string]imageProfile{ //nolint:gochecknoglobals // test t
 			desktopChecks...,
 		),
 	},
-	"kali-harmonie": {
-		vcpus: 2, memory: 2048,
-		checks: []imageCheck{
-			pythonImports("python packages", "scapy", "helics"),
-			{
-				name:   "ntp configuration link",
-				script: "readlink /etc/ntpsec/ntp.conf",
-				want:   "/etc/ntp.conf",
-			},
-			firefoxSkipsTermsOfUse,
-		},
-	},
 	"bennu": {
 		vcpus: 1, memory: 2048,
 		checks: []imageCheck{
