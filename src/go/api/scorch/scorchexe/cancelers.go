@@ -2,90 +2,122 @@ package scorchexe
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
-	"strconv"
-	"strings"
 	"sync"
+	"time"
 )
+
+// ErrAlreadyRunning is the refusal of a run while another SCORCH run of the
+// experiment executes.
+var ErrAlreadyRunning = errors.New("the Scorch app is currently already running")
+
+// execution is a run that Register registered and that has not returned.
+type execution struct {
+	run    int
+	cancel context.CancelFunc
+	done   chan struct{} // closed once the run has returned
+}
 
 var (
-	cancelers   = make(map[string]context.CancelFunc) //nolint:gochecknoglobals // global state
-	cancelersMu sync.Mutex                            //nolint:gochecknoglobals // global lock
+	executionsMu sync.Mutex //nolint:gochecknoglobals // global lock
+
+	// executions holds, for each experiment, the run of it that executes in
+	// this process, if any.
+	executions = make(map[string]*execution) //nolint:gochecknoglobals // global state
 )
 
-func AddCanceler(ctx context.Context, exp string, run int) context.Context {
-	key := fmt.Sprintf("%s/%d", exp, run)
+// Register records that run of experiment exp is about to execute in this
+// process. It returns the run's context, which Cancel and CancelExperiment
+// cancel, and the function to call once the run has returned. It refuses with
+// ErrAlreadyRunning while a registered run of the experiment has not returned,
+// such as a canceled run whose stop stage still executes.
+func Register(ctx context.Context, exp string, run int) (context.Context, func(), error) {
+	executionsMu.Lock()
+	defer executionsMu.Unlock()
 
-	cancelersMu.Lock()
-	defer cancelersMu.Unlock()
+	if _, ok := executions[exp]; ok {
+		return nil, nil, ErrAlreadyRunning
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
-	cancelers[key] = cancel
+	e := &execution{run: run, cancel: cancel, done: make(chan struct{})}
+	executions[exp] = e
 
-	return ctx
+	finished := sync.OnceFunc(func() {
+		cancel()
+
+		executionsMu.Lock()
+		defer executionsMu.Unlock()
+
+		delete(executions, exp)
+		close(e.done)
+	})
+
+	return ctx, finished, nil
 }
 
-func HasCanceler(exp string, run int) bool {
-	key := fmt.Sprintf("%s/%d", exp, run)
+// Executing reports whether this process executes run of experiment exp.
+func Executing(exp string, run int) bool {
+	executionsMu.Lock()
+	defer executionsMu.Unlock()
 
-	cancelersMu.Lock()
-	defer cancelersMu.Unlock()
+	e, ok := executions[exp]
 
-	_, ok := cancelers[key]
-
-	return ok
+	return ok && e.run == run
 }
 
-// ExecutingRuns returns, in order, the runs of experiment exp that have a
-// canceler: the runs that this process executes.
+// ExecutingRuns returns the runs of experiment exp that this process
+// executes: at most one, and none is an empty slice.
 func ExecutingRuns(exp string) []int {
-	runs := []int{}
+	executionsMu.Lock()
+	defer executionsMu.Unlock()
 
-	cancelersMu.Lock()
-	defer cancelersMu.Unlock()
-
-	for key := range cancelers {
-		rest, ok := strings.CutPrefix(key, exp+"/")
-		if !ok {
-			continue
-		}
-
-		if run, err := strconv.Atoi(rest); err == nil {
-			runs = append(runs, run)
-		}
+	if e, ok := executions[exp]; ok {
+		return []int{e.run}
 	}
 
-	slices.Sort(runs)
-
-	return runs
+	return []int{}
 }
 
-func GetExperimentCancelers(exp string) []context.CancelFunc {
-	var expCancelers []context.CancelFunc
+// Cancel cancels run of experiment exp if this process executes it, and
+// reports whether it does. The run still executes its stop and cleanup stages.
+func Cancel(exp string, run int) bool {
+	executionsMu.Lock()
+	defer executionsMu.Unlock()
 
-	cancelersMu.Lock()
-	defer cancelersMu.Unlock()
-
-	for run := range cancelers {
-		// run keys are prefixed with the name of the experiment
-		if strings.HasPrefix(run, exp+"/") {
-			expCancelers = append(expCancelers, cancelers[run])
-			delete(cancelers, run)
-		}
+	e, ok := executions[exp]
+	if !ok || e.run != run {
+		return false
 	}
 
-	return expCancelers
+	e.cancel()
+
+	return true
 }
 
-func GetCanceler(exp string, run int) context.CancelFunc {
-	key := fmt.Sprintf("%s/%d", exp, run)
+// CancelExperiment cancels the run of experiment exp that this process
+// executes, if any, and waits up to timeout for it to return, so that its stop
+// and cleanup stages execute while the VMs of the experiment still exist. It
+// returns an error that names the run when the run has not returned by then.
+func CancelExperiment(exp string, timeout time.Duration) error {
+	executionsMu.Lock()
+	e := executions[exp]
+	executionsMu.Unlock()
 
-	cancelersMu.Lock()
-	defer cancelersMu.Unlock()
+	if e == nil {
+		return nil
+	}
 
-	cancel := cancelers[key]
-	delete(cancelers, key)
+	e.cancel()
 
-	return cancel
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-e.done:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("run %d of experiment %s still executes %v after it was canceled", e.run, exp, timeout)
+	}
 }

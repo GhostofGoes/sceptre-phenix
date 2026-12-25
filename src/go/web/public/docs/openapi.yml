@@ -4252,7 +4252,8 @@ paths:
       description: >-
         Executes the run's configure, start, loop, stop and cleanup stages in
         the background and answers as soon as it has started. The pipeline
-        endpoints and the `apps/scorch` websocket resource report its progress.
+        endpoints and the `apps/scorch` websocket resource report its progress,
+        and `error` of the run's pipeline says why it failed.
         A run that is already executing is refused. Needs the
         `experiments/trigger` `create` and the `experiments` `get` permissions
         on the experiment. Also served on the unix socket.
@@ -4275,7 +4276,9 @@ paths:
         "204":
           description: the run has started
         "400":
-          description: the run ID is not a number
+          description: >-
+            the run ID is not a number, or a stage of the run names a component
+            that the scorch app metadata does not define
           content:
             application/json:
               schema:
@@ -4296,8 +4299,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >-
-            the run is already executing, the experiment is not running, or
-            the scorch app is already running a run
+            the run is already executing, the experiment is not running or is
+            being stopped, or the scorch app is already running a run
           content:
             application/json:
               schema:
@@ -4315,10 +4318,12 @@ paths:
         - Scorch
       summary: Cancel a Scorch run
       description: >-
-        Cancels the run's context, which ends the stage it is executing and
-        the run with it. A run that is not executing is left alone and the
-        answer is the same. Needs the `experiments/trigger` `delete`
-        permission on the experiment. Also served on the unix socket.
+        Ends the run's configure and start stages and its loops. The run still
+        executes its stop and cleanup stages, for up to four minutes, and is in
+        `executing` of the pipelines until they end. A run that is not
+        executing is left alone and the answer is the same. Needs the
+        `experiments/trigger` `delete` permission on the experiment. Also
+        served on the unix socket.
       operationId: deleteExperimentsNameScorchPipelinesRun
       parameters:
         - name: name
@@ -4381,7 +4386,10 @@ paths:
         "204":
           description: the cleanup stage has started
         "400":
-          description: the run ID is not a number, or the run has no cleanup components
+          description: >-
+            the run ID is not a number, the run has no cleanup components, or a
+            stage of the run names a component that the scorch app metadata
+            does not define
           content:
             application/json:
               schema:
@@ -4402,8 +4410,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >-
-            the run is already executing, the experiment is not running, or
-            the scorch app is already running a run
+            the run is already executing, the experiment is not running or is
+            being stopped, or the scorch app is already running a run
           content:
             application/json:
               schema:
@@ -17330,8 +17338,9 @@ components:
           title: Executing
           type: array
           description: >-
-            the runs that this server executes and can cancel, in order. A run
-            that the CLI executes in its own process is not here
+            the runs that this server executes and can cancel, in order. A
+            canceled run is here until its stop and cleanup stages have ended. A
+            run that the CLI executes in its own process is not here
           example: [0]
           items:
             type: integer
@@ -17370,6 +17379,16 @@ components:
             whether this loop defines cleanup components. For a run's top-level
             loop (loop 0), those are the run's, which can be run separately. For
             a nested loop, they are that loop's.
+        error:
+          title: Error
+          example: >-
+            [RUN: 0 - LOOP: 0 - COUNT: 0] start component ping for experiment
+            exp1: running start stage for component ping: exit status 1
+          type: string
+          description: >-
+            why the last execution of the run failed. Only the top-level loop
+            of a run that failed since the server started has it, and the next
+            start of the run clears it
         pipeline:
           title: Pipeline
           description: the loop's nodes. An edge names a node by its index here

@@ -1783,9 +1783,13 @@ func newExperimentScorchCmd() *cobra.Command {
   progress of the run, and exits with an error when the run fails.
 
   When phenix ui is running, the server executes the run, so the web UI
-  shows it and can cancel it. Ctrl+C cancels the run on the server. When
-  phenix ui is not running, this command executes the run in its own
-  process. The web UI does not show that run.
+  shows it and can cancel it. When phenix ui is not running, this command
+  executes the run in its own process. The web UI does not show that run.
+
+  Ctrl+C cancels the run. The command then waits until the stop and cleanup
+  stages of the run have ended, for a few minutes at most. A second Ctrl+C
+  exits without waiting. The stages then continue on the server, if it
+  executes the run.
 
   The --status, --cancel, --cleanup and --clear flags need phenix ui. Each
   acts on the run that --run selects, and only one can be given:
@@ -1896,7 +1900,8 @@ func newExperimentScorchCmd() *cobra.Command {
 			}
 
 			wait := scorchWait{
-				client: client, exp: name, run: run, cleanupOnly: cleanupOnly, interval: scorchWaitInterval, out: cmd.OutOrStdout(),
+				client: client, exp: name, run: run, cleanupOnly: cleanupOnly,
+				interval: scorchWaitInterval, endTimeout: scorchEndTimeout, out: cmd.OutOrStdout(),
 			}
 
 			err := wait.startAndWait(ctx)
@@ -1974,7 +1979,8 @@ func runScorchInProcess(ctx context.Context, name string, run int) error {
 	ctx = app.SetContextTriggerCLI(ctx)
 
 	if err := scorchexe.Execute(ctx, exp, run); err != nil {
-		if errors.Is(err, context.Canceled) {
+		// a stop or cleanup stage that failed after a cancel is still a failure
+		if scorchexe.Canceled(err) {
 			return nil
 		}
 

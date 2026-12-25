@@ -41,9 +41,9 @@ func (s SOH) Type() string {
 
 func (s SOH) Configure(ctx context.Context) error {
 	if s.options.Background {
-		ctx = background(ctx, ActionConfigure, s.options)
-
-		go func() { _ = s.check(ctx, ActionConfigure) }()
+		runInBackground(ctx, ActionConfigure, s.options, func(ctx context.Context) error {
+			return s.check(ctx, ActionConfigure)
+		})
 
 		return nil
 	}
@@ -53,9 +53,9 @@ func (s SOH) Configure(ctx context.Context) error {
 
 func (s SOH) Start(ctx context.Context) error {
 	if s.options.Background {
-		ctx = background(ctx, ActionStart, s.options)
-
-		go func() { _ = s.check(ctx, ActionStart) }()
+		runInBackground(ctx, ActionStart, s.options, func(ctx context.Context) error {
+			return s.check(ctx, ActionStart)
+		})
 
 		return nil
 	}
@@ -63,17 +63,21 @@ func (s SOH) Start(ctx context.Context) error {
 	return s.check(ctx, ActionStart)
 }
 
+// Stop ends the background start stage of the component if there is one, or
+// else runs the checks.
 func (s SOH) Stop(ctx context.Context) error {
-	if handleBackgrounded(ActionStop, s.options) {
-		return nil
+	if ended, err := handleBackgrounded(ctx, ActionStop, s.options); ended {
+		return err
 	}
 
 	return s.check(ctx, ActionStop)
 }
 
+// Cleanup ends the background configure stage of the component if there is one,
+// or else runs the checks.
 func (s SOH) Cleanup(ctx context.Context) error {
-	if handleBackgrounded(ActionCleanup, s.options) {
-		return nil
+	if ended, err := handleBackgrounded(ctx, ActionCleanup, s.options); ended {
+		return err
 	}
 
 	return s.check(ctx, ActionCleanup)

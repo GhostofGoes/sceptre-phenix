@@ -44,31 +44,27 @@ func (u UserComponent) Type() string {
 }
 
 func (u UserComponent) Configure(ctx context.Context) error {
-	if u.options.Background {
-		ctx = background(ctx, ActionConfigure, u.options)
-	}
-
 	return u.shellOut(ctx, ActionConfigure)
 }
 
 func (u UserComponent) Start(ctx context.Context) error {
-	if u.options.Background {
-		ctx = background(ctx, ActionStart, u.options)
-	}
-
 	return u.shellOut(ctx, ActionStart)
 }
 
+// Stop ends the background start stage of the component, if any, then runs its
+// stop stage.
 func (u UserComponent) Stop(ctx context.Context) error {
-	handleBackgrounded(ActionStop, u.options)
+	_, err := handleBackgrounded(ctx, ActionStop, u.options)
 
-	return u.shellOut(ctx, ActionStop)
+	return errors.Join(err, u.shellOut(ctx, ActionStop))
 }
 
+// Cleanup ends the background configure stage of the component, if any, then
+// runs its cleanup stage.
 func (u UserComponent) Cleanup(ctx context.Context) error {
-	handleBackgrounded(ActionCleanup, u.options)
+	_, err := handleBackgrounded(ctx, ActionCleanup, u.options)
 
-	return u.shellOut(ctx, ActionCleanup)
+	return errors.Join(err, u.shellOut(ctx, ActionCleanup))
 }
 
 func (u UserComponent) shellOut(ctx context.Context, stage Action) error {
@@ -94,8 +90,11 @@ func (u UserComponent) shellOut(ctx context.Context, stage Action) error {
 	// TODO: consider letting the child process send a signal indicating it wants
 	// to run in the background instead of having to configure it in the scenario.
 
-	if u.options.Background {
-		go func() { _ = u.run(ctx, stage, cmd, data) }()
+	// the stop and cleanup stages of a background component end its other stages
+	if u.options.Background && (stage == ActionConfigure || stage == ActionStart) {
+		runInBackground(ctx, stage, u.options, func(ctx context.Context) error {
+			return u.run(ctx, stage, cmd, data)
+		})
 
 		return nil
 	}
