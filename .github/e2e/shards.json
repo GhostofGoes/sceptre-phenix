@@ -1,36 +1,18 @@
 {
-  "comment": "E2E test shards. Each shard runs on its own runner with its own minimega and phenix ui. 'run' selects test functions by name prefix; 'images' are recipes from sceptre-phenix-images the shard boots (each image is also built and smoke tested in its own job); 'apps' installs sceptre-phenix-apps. The pr tier runs on pushes and pull requests; the nightly tier adds the slow shards.",
+  "comment": "E2E test shards. 'run' selects test functions by name prefix; 'images' are recipes from sceptre-phenix-images the shard boots; 'apps' installs sceptre-phenix-apps. Shards with the same 'runner' share a GitHub runner and run one after the other in this order, each with a new minimega and an empty phenix store; keep the groups about equally long. The 'smoke' shard boots every image of the tier. The pr tier runs on pull requests and on main; the nightly tier adds the slow shards.",
   "pr": [
     {
-      "name": "core",
-      "run": "^TestCore",
+      "name": "c2",
+      "runner": "c2",
+      "run": "^TestC2",
       "images": [
         "ntp"
       ],
-      "apps": false
-    },
-    {
-      "name": "disk",
-      "run": "^TestDisk",
-      "images": [
-        "ntp"
-      ],
-      "apps": false
-    },
-    {
-      "name": "config",
-      "run": "^TestConfig",
-      "images": [],
-      "apps": false
-    },
-    {
-      "name": "resilience",
-      "run": "^TestResilience",
-      "images": [],
       "apps": false
     },
     {
       "name": "builtin",
+      "runner": "builtin",
       "run": "^TestBuiltin",
       "images": [
         "ntp",
@@ -40,23 +22,16 @@
       "apps": false
     },
     {
-      "name": "c2",
-      "run": "^TestC2",
-      "images": [
-        "ntp"
-      ],
-      "apps": false
-    },
-    {
-      "name": "delay",
-      "run": "^TestDelay",
-      "images": [
-        "ntp"
-      ],
+      "name": "smoke",
+      "runner": "builtin",
+      "run": "^TestImagesSmoke$",
+      "smoke": true,
+      "images": [],
       "apps": false
     },
     {
       "name": "ops",
+      "runner": "ops",
       "run": "^TestOps",
       "images": [
         "ntp"
@@ -64,7 +39,49 @@
       "apps": false
     },
     {
+      "name": "core",
+      "runner": "ops",
+      "run": "^TestCore",
+      "images": [
+        "ntp"
+      ],
+      "apps": false
+    },
+    {
+      "name": "config",
+      "runner": "ops",
+      "run": "^TestConfig",
+      "images": [],
+      "apps": false
+    },
+    {
+      "name": "resilience",
+      "runner": "ops",
+      "run": "^TestResilience",
+      "images": [],
+      "apps": false
+    },
+    {
+      "name": "disk",
+      "runner": "disk",
+      "run": "^TestDisk",
+      "images": [
+        "ntp"
+      ],
+      "apps": false
+    },
+    {
+      "name": "delay",
+      "runner": "disk",
+      "run": "^TestDelay",
+      "images": [
+        "ntp"
+      ],
+      "apps": false
+    },
+    {
       "name": "net",
+      "runner": "disk",
       "run": "^TestNet",
       "images": [
         "ntp"
@@ -72,7 +89,17 @@
       "apps": false
     },
     {
+      "name": "scorch-guest",
+      "runner": "scorch",
+      "run": "^TestScorchGuest",
+      "images": [
+        "e2e"
+      ],
+      "apps": true
+    },
+    {
       "name": "apps",
+      "runner": "scorch",
       "run": "^TestApps",
       "images": [
         "e2e"
@@ -81,20 +108,14 @@
     },
     {
       "name": "scorch-host",
+      "runner": "host",
       "run": "^TestScorchHost",
       "images": [],
       "apps": true
     },
     {
-      "name": "scorch-guest",
-      "run": "^TestScorchGuest",
-      "images": [
-        "e2e"
-      ],
-      "apps": true
-    },
-    {
       "name": "domain-render",
+      "runner": "host",
       "run": "^TestDomainRender",
       "images": [],
       "apps": true
@@ -103,6 +124,7 @@
   "nightly": [
     {
       "name": "scorch-night",
+      "runner": "scorch-night",
       "run": "^TestScorchNight",
       "images": [
         "e2e"
@@ -111,6 +133,7 @@
     },
     {
       "name": "domain-otsim",
+      "runner": "domain-otsim",
       "run": "^TestDomainRuntimeOtsim",
       "images": [
         "ot-sim",
@@ -120,6 +143,7 @@
     },
     {
       "name": "domain-sceptre",
+      "runner": "domain-sceptre",
       "run": "^TestDomainRuntimeSceptre",
       "images": [
         "bennu"

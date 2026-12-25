@@ -10,22 +10,37 @@ boot and behave under phenix.
 The `minimega E2E` workflow (`.github/workflows/e2e-minimega.yml`) runs them on
 GitHub-hosted `ubuntu-24.04` runners, which expose `/dev/kvm`.
 
+## When the workflow runs
+
+- For a pull request into `main` that changes the Go module or the E2E setup.
+  A draft waits until it is marked ready for review, or until it gets the
+  `ci-full` label. Adding the label starts a run, and each later push to a draft
+  with the label starts one too. Other labels start nothing.
+- For a push to `main`, each night (with the `nightly` tier) and by hand
+  (**Run workflow**). A push to another branch does not run it.
+
+A push that only rebases a pull request does not repeat the tests when they
+passed for the previous commit, unless the pull request has the `ci-full` label.
+
 ## How the workflow runs them
 
-1. **Plan** picks the shards from `.github/e2e/shards.json` and resolves the
-   phenix ref, the apps ref when a shard installs the apps, and the images
-   ref when the run has image jobs.
-2. **Image** jobs build each image a shard needs with the images repository's
-   own `Makefile` targets, using this commit's `phenix image` natively on the
-   runner. Images are cached across runs, keyed by a hash of the recipes, the
-   phenix image builder and the pinned minimega and vmdb2, and handed to the
-   test jobs as artifacts.
-3. **Test** jobs run one shard each, on their own runner, with minimega built
-   from the commit in `.github/e2e/minimega.ref` (see
-   `.github/actions/minimega`).
+1. **Plan** picks the shards from `.github/e2e/shards.json`, resolves the
+   phenix, apps and images refs, looks for each image in the cache, and assigns
+   the shards to runners.
+2. **Image** jobs build the images the cache does not have, with the images
+   repository's own `Makefile` targets, using this commit's `phenix image`
+   natively on the runner. A run that finds every image has no image job. The
+   key of an image is a hash of its recipe, the phenix image builder and the
+   pinned minimega and vmdb2. A job boots the image it built and checks it from
+   inside the guest before it caches it and hands it on.
+3. **Test** jobs run the shards that have the same `runner` in `shards.json`,
+   one after the other, with `.github/e2e/run-shards.sh`. Each shard starts with
+   a new minimega and an empty phenix store, and a shard that fails does not
+   stop the next one. minimega is built from the commit in
+   `.github/e2e/minimega.ref` (see `.github/actions/minimega`).
 
-Every image job also boots its image in a phenix experiment and checks it from
-inside the guest (`TestImagesSmoke`, with each recipe's profile in
+The `smoke` shard boots the cached images in a phenix experiment and checks them
+from inside the guests (`TestImagesSmoke`, with each recipe's profile in
 `images_test.go`).
 
 Other repositories call the workflow with `workflow_call`. The apps repository
@@ -88,9 +103,9 @@ under minimega's base for their own.
   whether it installs the apps: `TestCore`, `TestDisk`, `TestConfig`,
   `TestResilience`, `TestBuiltin`, `TestC2`, `TestDelay`, `TestOps`,
   `TestNet`, `TestApps`, `TestScorchHost`, `TestScorchGuest` and
-  `TestDomainRender` on pushes and pull requests, and `TestScorchNight`,
-  `TestDomainRuntimeOtsim` and `TestDomainRuntimeSceptre` nightly. The image
-  jobs run `TestImagesSmoke`. The workflow's Plan job fails the run for a test
+  `TestDomainRender` on pull requests and on `main`, and `TestScorchNight`,
+  `TestDomainRuntimeOtsim` and `TestDomainRuntimeSceptre` nightly. The `smoke`
+  shard and the image jobs run `TestImagesSmoke`. The workflow's Plan job fails the run for a test
   that matches no shard's `run` pattern or more than one, and for a pattern
   that matches no test.
 - Create experiments with `newExperiment`; it registers cleanup that stops and
@@ -111,5 +126,9 @@ under minimega's base for their own.
 - Hollow VMs (`hollowNode`, on the `e2e-ext4.qc2` fixture from
   `hollowImages`) boot QEMU with no operating system; use them wherever no guest
   OS is needed. Use the real guest image (`node` with `cfg.guest`) for anything
-  seen from inside a guest. Real guests take about 90 s to register with C2.
+  seen from inside a guest.
+- Give the disk of a real guest `guestDisk`, which makes it a virtio disk. The
+  BIOS reads the kernel from minimega's default, an IDE disk, one sector at a
+  time, which costs 45 s of a CPU for each boot under nested KVM, and more when
+  guests boot together. `TestImagesSmoke` keeps the default disk covered.
 - A missing image is a harness failure (`requireImage`), never a skip.

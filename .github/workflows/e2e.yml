@@ -1,10 +1,12 @@
 name: E2E
 
-# Runs only for a change that can affect the browser tests. The pull request
-# run of a draft waits for the ci-full label (see src/js/e2e/README.md).
+# Runs only for a change that can affect the browser tests: for a pull request
+# into main, for a push to main, and by hand. A push to another branch does not
+# run it. The pull request run of a draft waits for the ci-full label (see
+# src/js/e2e/README.md).
 on:
   push:
-    branches: ['**', '!dependabot/**', '!dependabot-*']
+    branches: [main]
     paths: &paths
       - 'src/js/**'
       - '!src/js/test/**'
@@ -14,6 +16,7 @@ on:
       - 'src/go/cmd/**'
       - 'src/go/types/builder/**'
       - 'src/go/types/version/**'
+      - '!src/go/**_test.go'
       - 'src/go/go.mod'
       - 'src/go/go.sum'
       - 'Makefile'
@@ -23,8 +26,9 @@ on:
       - 'scripts/ci-rebase-only.sh'
       - '.github/workflows/e2e.yml'
   pull_request:
-    # closed: only to cancel this PR's runs (see concurrency); jobs skip it
-    types: [opened, synchronize, reopened, ready_for_review, closed]
+    # labeled: only ci-full starts jobs. closed: only to cancel this PR's runs
+    # (see concurrency); jobs skip it.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
     # main only: the plan job takes a pass for a head commit as a pass against this base
     branches: [main]
     paths: *paths
@@ -40,8 +44,13 @@ env:
 permissions:
   contents: read
 
+# The event for a label other than ci-full, which runs nothing, gets a group of
+# its own, so that it does not cancel the pull request's run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event.action == 'labeled' && github.event.label.name != 'ci-full' && github.run_id ||
+    github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -83,10 +92,11 @@ jobs:
   build:
     needs: plan
     # Waits for a draft to be ready for review, and skips a push that only
-    # rebased. With the ci-full label, each push runs.
+    # rebased. With the ci-full label, the event that adds it and each push run.
     if: >-
       !cancelled() && needs.plan.outputs.run != 'false' &&
       github.event.action != 'closed' &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci-full') &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft ||
       contains(github.event.pull_request.labels.*.name, 'ci-full'))
     name: Build phenix (E2E)

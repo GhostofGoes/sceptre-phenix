@@ -7,23 +7,31 @@
 # repository passes its ref as images-ref and the recipes it changed as images.
 name: minimega E2E
 
+# Runs for a pull request into main, a push to main, each night and by hand. A
+# draft pull request runs it only with the ci-full label, from the moment that
+# the label is added. Pushes to other branches do not run it.
 on:
   # Only the Go module (the phenix under test, with its embedded UI, and the
-  # tests) and the E2E setup reach the runners; src/js, the docs and the
-  # examples do not. The nightly schedule runs regardless.
+  # tests) and the E2E setup reach the runners; its unit tests, src/js, the
+  # docs and the examples do not. The nightly schedule runs regardless.
   push:
-    branches: ['main']
-    paths:
+    branches: [main]
+    paths: &paths
       - 'src/go/**'
+      - '!src/go/**.md'
+      - '!src/go/**_test.go'
+      - 'src/go/e2e/**_test.go'
       - '.github/e2e/**'
       - '.github/actions/**'
       - '.github/workflows/e2e-minimega.yml'
+      - 'scripts/ci-rebase-only.sh'
   pull_request:
-    paths:
-      - 'src/go/**'
-      - '.github/e2e/**'
-      - '.github/actions/**'
-      - '.github/workflows/e2e-minimega.yml'
+    # labeled: only ci-full starts jobs. closed: only to cancel this PR's runs
+    # (see concurrency); jobs skip it.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
+    # main only: the plan job takes a pass for a head commit as a pass against this base
+    branches: [main]
+    paths: *paths
   schedule:
     - cron: '23 5 * * *'
   workflow_dispatch:
@@ -89,16 +97,32 @@ permissions:
 
 # A newer push to a pull request cancels its running run. Branch, scheduled
 # and dispatched runs are never cancelled while they run: the next one waits
-# for it (and only the newest of those waiting starts).
+# for it (and only the newest of those waiting starts). The event for a label
+# other than ci-full, which runs nothing, gets a group of its own.
 concurrency:
-  group: phenix-e2e-${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}
+  group: >-
+    phenix-e2e-${{ github.repository }}-${{ github.event_name }}-${{
+    github.event.action == 'labeled' && github.event.label.name != 'ci-full' && github.run_id ||
+    github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
     name: Plan
+    # A caller's own event decides too: the draft of an apps or images pull
+    # request waits for that pull request's ci-full label.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action != 'closed' &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci-full') &&
+      (!github.event.pull_request.draft ||
+      contains(github.event.pull_request.labels.*.name, 'ci-full')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # to look for the run of a pull request's previous commit; a caller must grant it too
+      actions: read
     outputs:
       phenix-repository: ${{ steps.refs.outputs.phenix-repository }}
       phenix-ref: ${{ steps.refs.outputs.phenix-ref }}
@@ -106,9 +130,10 @@ jobs:
       apps-ref: ${{ steps.refs.outputs.apps-ref }}
       images-repository: ${{ steps.refs.outputs.images-repository }}
       images-ref: ${{ steps.refs.outputs.images-ref }}
-      images: ${{ steps.matrix.outputs.images }}
+      build: ${{ steps.runners.outputs.build }}
       shard-images: ${{ steps.matrix.outputs.shard-images }}
-      shards: ${{ steps.matrix.outputs.shards }}
+      image-keys: ${{ steps.keys.outputs.keys }}
+      runners: ${{ steps.runners.outputs.runners }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
@@ -122,6 +147,23 @@ jobs:
           path: phenix
           persist-credentials: false
 
+      # A push that only rebased a pull request does not repeat a run that
+      # passed. In all other cases, and in any doubt, the steps below run.
+      - name: Look for a push that only rebased
+        id: rebase
+        if: >-
+          github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+          !contains(github.event.pull_request.labels.*.name, 'ci-full')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # the workflow of this run: the caller's, when another repository calls this one
+          WORKFLOW=$(basename "${GITHUB_WORKFLOW_REF%@*}") phenix/scripts/ci-rebase-only.sh
+
       # gh actions-lock cannot follow ./phenix/.github/actions, so this use keeps
       # the lockfile entry that the runner checks their setup-go against.
       - name: Lock the setup-go of the composite actions
@@ -131,13 +173,12 @@ jobs:
           cache: false
 
       - name: Check that every E2E test runs in exactly one shard
+        if: steps.rebase.outputs.run != 'false'
         run: |
           set -euo pipefail
           # A -test.run pattern that matches nothing passes, so a test that no shard
-          # selects, or a shard that selects nothing, would never fail. The image
-          # jobs run TestImagesSmoke.
+          # selects, or a shard that selects nothing, would never fail.
           mapfile -t patterns < <(jq -r '(.pr + .nightly)[].run' phenix/.github/e2e/shards.json)
-          patterns+=('^TestImagesSmoke$')
           mapfile -t tests < <(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*/\1/p' phenix/src/go/e2e/*_test.go | grep -vx TestMain)
           bad=0
           for test in "${tests[@]}"; do
@@ -164,6 +205,7 @@ jobs:
           exit "$bad"
 
       - name: Select shards and images
+        if: steps.rebase.outputs.run != 'false'
         id: matrix
         env:
           TIER: ${{ inputs.tier || (github.event_name == 'schedule' && 'nightly') || 'pr' }}
@@ -201,17 +243,24 @@ jobs:
           if [ "$APPS_SHARDS" = true ]; then
             shards=$(jq -c 'map(select(.apps))' <<<"$shards")
           fi
-          # Every image is built and smoke tested in its own job; extra images
-          # (from the images repository) are only smoke tested.
-          shard_images=$(jq -c '[.[].images[]] | unique' <<<"$shards")
-          images=$(jq -c '(. + $ARGS.positional) | unique' --args "${extra[@]}" <<<"$shard_images")
+          # The smoke shard boots every image of the tier. Extra images (from
+          # the images repository) are built and smoke tested in jobs of their own.
+          if jq -e 'any(.smoke)' <<<"$shards" >/dev/null; then
+            shard_images=$(jq -c --arg tier "$TIER" \
+              '[(.pr + (if $tier == "nightly" then .nightly else [] end))[].images[]] | unique' "$config")
+          else
+            shard_images=$(jq -c '[.[].images[]] | unique' <<<"$shards")
+          fi
           echo "tier: $TIER"
-          echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
-          echo "apps=$(jq 'any(.[]; .apps)' <<<"$shards")" | tee -a "$GITHUB_OUTPUT"
-          echo "shard-images=$shard_images" | tee -a "$GITHUB_OUTPUT"
-          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "shards=$shards"
+            echo "apps=$(jq 'any(.[]; .apps)' <<<"$shards")"
+            echo "shard-images=$shard_images"
+            echo "extra-images=$(jq -nc '$ARGS.positional | unique' --args "${extra[@]}")"
+          } | tee -a "$GITHUB_OUTPUT"
 
       - name: Resolve repositories and refs
+        if: steps.rebase.outputs.run != 'false'
         id: refs
         env:
           PHENIX_REPOSITORY: ${{ inputs.phenix-repository || github.repository }}
@@ -220,7 +269,7 @@ jobs:
           IN_IMAGES_REPOSITORY: ${{ inputs.images-repository }}
           IN_IMAGES_REF: ${{ inputs.images-ref }}
           NEED_APPS: ${{ steps.matrix.outputs.apps }}
-          NEED_IMAGES: ${{ steps.matrix.outputs.images != '[]' }}
+          NEED_IMAGES: ${{ steps.matrix.outputs.shard-images != '[]' || steps.matrix.outputs.extra-images != '[]' }}
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
@@ -274,17 +323,95 @@ jobs:
             echo "images-ref=$images_ref"
           } | tee -a "$GITHUB_OUTPUT"
 
+      - name: Check out the image recipes
+        if: steps.refs.outputs.images-ref != ''
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ steps.refs.outputs.images-repository }}
+          ref: ${{ steps.refs.outputs.images-ref }}
+          path: images
+          persist-credentials: false
+
+      # The image depends on its recipe, on the phenix image builder (the
+      # image API and command, the templates it renders, and the minimega and
+      # shell helpers inject-miniexe runs), on the builder packages e2e-setup
+      # installs, and on the miniccc and minirouter injected into it; a change
+      # to any of those rebuilds it. The images repository lists a recipe's
+      # own inputs, so a change to one recipe does not rebuild the others.
+      # Go tests under those paths are no input and are left out.
+      # The month in the key rebuilds every image monthly against current
+      # upstream packages, since use keeps cache entries alive indefinitely.
+      - name: Compute the image cache keys
+        if: steps.rebase.outputs.run != 'false'
+        id: keys
+        env:
+          IMAGES: ${{ steps.matrix.outputs.shard-images }}
+          EXTRA_IMAGES: ${{ steps.matrix.outputs.extra-images }}
+          BUILDER: ${{ hashFiles('phenix/src/go/api/image/**', 'phenix/src/go/cmd/image.go', 'phenix/src/go/types/version/v1/image.go', 'phenix/src/go/tmpl/templates/vmdb.tmpl', 'phenix/src/go/tmpl/templates/miniccc/**', 'phenix/src/go/tmpl/templates/minirouter/**', 'phenix/src/go/tmpl/templates/protonuke/**', 'phenix/src/go/tmpl/tmpl.go', 'phenix/src/go/util/mm/mmcli/**', 'phenix/src/go/util/shell/**', 'phenix/.github/e2e/minimega.ref', 'phenix/.github/e2e/vmdb2.ref', 'phenix/.github/actions/minimega/action.yml', 'phenix/.github/actions/e2e-setup/action.yml', '!phenix/src/go/**/*_test.go') }}
+          ALL_RECIPES: ${{ hashFiles('images/Makefile', 'images/overlays/**', 'images/scripts/**') }}
+        run: |
+          set -euo pipefail
+          keys='{}'
+          for image in $(jq -r --argjson extra "$EXTRA_IMAGES" '. + $extra | unique[]' <<<"$IMAGES"); do
+            if [ -f images/.github/scripts/changed_recipes.py ]; then
+              recipe=$(cd images && python3 .github/scripts/changed_recipes.py --inputs "$image" | sha256sum | cut -c1-32)
+            else
+              recipe="$ALL_RECIPES"
+            fi
+            keys=$(jq -c --arg image "$image" --arg key "phenix-e2e-image-$image-$(date -u +%Y-%m)-$recipe-${BUILDER:0:32}" \
+              '.[$image] = $key' <<<"$keys")
+          done
+          echo "keys=$keys" | tee -a "$GITHUB_OUTPUT"
+
+      # A run whose images are all in the cache has no image job to wait for.
+      - name: Look for the images in the cache
+        id: cache
+        if: steps.rebase.outputs.run != 'false' && steps.matrix.outputs.shard-images != '[]'
+        uses: ./phenix/.github/actions/e2e-images  # zizmor: ignore[self-repository] the phenix under test, not this workflow's ref
+        with:
+          images: ${{ steps.matrix.outputs.shard-images }}
+          keys: ${{ steps.keys.outputs.keys }}
+          lookup-only: 'true'
+
+      - name: Assign the shards to runners
+        if: steps.rebase.outputs.run != 'false'
+        id: runners
+        env:
+          SHARDS: ${{ steps.matrix.outputs.shards }}
+          SHARD_IMAGES: ${{ steps.matrix.outputs.shard-images }}
+          EXTRA_IMAGES: ${{ steps.matrix.outputs.extra-images }}
+          MISSING: ${{ steps.cache.outputs.missing || '[]' }}
+        run: |
+          set -euo pipefail
+          build=$(jq -c --argjson extra "$EXTRA_IMAGES" '. + $extra | unique' <<<"$MISSING")
+          # The job that builds an image also smoke tests it, before it caches it.
+          smoke=$(jq -c --argjson build "$build" '. - $build' <<<"$SHARD_IMAGES")
+          # An image a runner boots comes from the cache, or from the job that built it in this run.
+          runners=$(jq -c --argjson build "$build" --argjson smoke "$smoke" '
+            reduce .[] as $s ([]; if any(.[]; .id == $s.runner)
+              then map(if .id == $s.runner then .shards += [$s] else . end)
+              else . + [{id: $s.runner, shards: [$s]}] end)
+            | map((if any(.shards[]; .smoke) then $smoke else [] end) as $boots
+              | ([.shards[].images[]] + $boots | unique) as $images
+              | . + {name: ([.shards[].name] | join(", ")), apps: any(.shards[]; .apps), smoke: $boots,
+                  images: $images, cached: ($images - $build), built: ($images - ($images - $build))})' <<<"$SHARDS")
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+          echo "runners=$runners" | tee -a "$GITHUB_OUTPUT"
+
+  # Pull requests of forks and of this repository read the images that runs on
+  # main cached, so most runs build none.
   images:
     name: Image ${{ matrix.image }}
     needs: plan
-    # GitHub fails a matrix with no values; shards that boot no image need none.
-    if: needs.plan.outputs.images != '[]'
+    # GitHub fails a matrix with no values; most runs find every image cached.
+    # The output is empty for a push that only rebased.
+    if: (needs.plan.outputs.build || '[]') != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.plan.outputs.images) }}
+        image: ${{ fromJSON(needs.plan.outputs.build) }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
@@ -306,36 +433,13 @@ jobs:
           path: images
           persist-credentials: false
 
-      # The image depends on its recipe, on the phenix image builder (the
-      # image API and command, the templates it renders, and the minimega and
-      # shell helpers inject-miniexe runs), on the builder packages e2e-setup
-      # installs, and on the miniccc and minirouter injected into it; a change
-      # to any of those rebuilds it. The images repository lists a recipe's
-      # own inputs, so a change to one recipe does not rebuild the others.
-      # Go tests under those paths are no input and are left out.
-      # The month in the key rebuilds every image monthly against current
-      # upstream packages, since use keeps cache entries alive indefinitely.
-      - name: Compute the cache key
-        id: key
-        env:
-          IMAGE: ${{ matrix.image }}
-          BUILDER: ${{ hashFiles('phenix/src/go/api/image/**', 'phenix/src/go/cmd/image.go', 'phenix/src/go/types/version/v1/image.go', 'phenix/src/go/tmpl/templates/vmdb.tmpl', 'phenix/src/go/tmpl/templates/miniccc/**', 'phenix/src/go/tmpl/templates/minirouter/**', 'phenix/src/go/tmpl/templates/protonuke/**', 'phenix/src/go/tmpl/tmpl.go', 'phenix/src/go/util/mm/mmcli/**', 'phenix/src/go/util/shell/**', 'phenix/.github/e2e/minimega.ref', 'phenix/.github/e2e/vmdb2.ref', 'phenix/.github/actions/minimega/action.yml', 'phenix/.github/actions/e2e-setup/action.yml', '!phenix/src/go/**/*_test.go') }}
-          ALL_RECIPES: ${{ hashFiles('images/Makefile', 'images/overlays/**', 'images/scripts/**') }}
-        run: |
-          set -euo pipefail
-          if [ -f images/.github/scripts/changed_recipes.py ]; then
-            recipe=$(cd images && python3 .github/scripts/changed_recipes.py --inputs "$IMAGE" | sha256sum | cut -c1-32)
-          else
-            recipe="$ALL_RECIPES"
-          fi
-          echo "key=phenix-e2e-image-$IMAGE-$(date -u +%Y-%m)-$recipe-${BUILDER:0:32}" | tee -a "$GITHUB_OUTPUT"
-
+      # Only an extra image can be in the cache here: it is smoke tested again.
       - name: Restore the image
         id: cache
         uses: actions/cache/restore@v6.1.0
         with:
           path: e2e-images/${{ matrix.image }}.qc2
-          key: ${{ steps.key.outputs.key }}
+          key: ${{ fromJSON(needs.plan.outputs.image-keys)[matrix.image] }}
 
       # minimega is needed both to build (inject-miniexe uses disk inject) and
       # to smoke test the image.
@@ -345,11 +449,16 @@ jobs:
           image-builder: ${{ steps.cache.outputs.cache-hit != 'true' }}
           kali-keyring: ${{ steps.cache.outputs.cache-hit != 'true' && startsWith(matrix.image, 'kali') }}
 
+      # Deleting these takes a minute, and most runners have the space.
       - name: Free disk space for the build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup || true
+          set -euo pipefail
           df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 60 ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+            df -h /
+          fi
 
       - name: Build ${{ matrix.image }} with the images Makefile
         if: steps.cache.outputs.cache-hit != 'true'
@@ -373,7 +482,11 @@ jobs:
               INJECT_BASE_IMAGE=mcr.microsoft.com/mirror/docker/library/ubuntu:24.04 \
               make vyos
           else
-            make "$IMAGE" PHENIX="sudo /usr/local/bin/phenix --store.endpoint bolt:///etc/phenix/store.bdb"
+            # The runner's own Ubuntu mirror is close to it: the default mirror of
+            # phenix takes 6 of the 8 minutes of a build. The builder falls back
+            # to the distribution's mirrors when a download fails.
+            mirror=$(awk '$1 ~ /^http/ { print $1; exit }' /etc/apt/apt-mirrors.txt 2>/dev/null || true)
+            make "$IMAGE" ${mirror:+UBUNTU_MIRROR="--mirror=${mirror%/}"} PHENIX="sudo /usr/local/bin/phenix --store.endpoint bolt:///etc/phenix/store.bdb"
           fi
           echo "built $IMAGE in $(( $(date +%s) - start )) s"
           mkdir -p ../e2e-images
@@ -404,7 +517,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: e2e-images/${{ matrix.image }}.qc2
-          key: ${{ steps.key.outputs.key }}
+          key: ${{ fromJSON(needs.plan.outputs.image-keys)[matrix.image] }}
 
       # Kept for a few days so that re-running a failed shard, which does not
       # re-run the image jobs that passed, still finds its images.
@@ -449,18 +562,18 @@ jobs:
           overwrite: true
 
   test:
-    name: E2E ${{ matrix.shard.name }}
+    name: E2E ${{ matrix.runner.name }}
     needs: [plan, images]
     # An image that fails to build or fails its smoke test fails its own job
     # and is not handed on; shards that do not boot it still run, and shards
     # that do fail on the missing image.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.shards != '[]' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.runners || '[]') != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@v2.24.0
@@ -475,7 +588,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the phenix apps
-        if: matrix.shard.apps
+        if: matrix.runner.apps
         uses: actions/checkout@v7.0.1
         with:
           repository: ${{ needs.plan.outputs.apps-repository }}
@@ -486,38 +599,34 @@ jobs:
       - name: Set up phenix and minimega
         id: setup
         uses: ./phenix/.github/actions/e2e-setup  # zizmor: ignore[self-repository] the phenix under test, not this workflow's ref
+        with:
+          test-tools: 'true'
 
-      - name: Install capture and traffic control tools
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          set -euo pipefail
-          # The SCORCH pcap component post-processes captures with tshark,
-          # capinfos, editcap and mergecap; qos shapes links with netem and tbf.
-          echo 'wireshark-common wireshark-common/install-setuid boolean false' | sudo debconf-set-selections
-          sudo apt-get install -y -q --no-install-recommends tshark
-          sudo modprobe sch_netem
-          sudo modprobe sch_tbf
-          sudo modprobe ip_gre
+      - name: Restore the cached images
+        if: join(matrix.runner.cached, '') != ''
+        uses: ./phenix/.github/actions/e2e-images  # zizmor: ignore[self-repository] the phenix under test, not this workflow's ref
+        with:
+          images: ${{ toJSON(matrix.runner.cached) }}
+          keys: ${{ needs.plan.outputs.image-keys }}
 
-      # Only this shard's images: e2e-image-@(ntp|minirouter) and the like.
-      - name: Download the images
-        if: join(matrix.shard.images, '') != ''
+      # Only this runner's images: e2e-image-@(ntp|minirouter) and the like.
+      - name: Download the images built in this run
+        if: join(matrix.runner.built, '') != ''
         uses: actions/download-artifact@v8.0.2
         with:
-          pattern: e2e-image-@(${{ join(matrix.shard.images, '|') }})
+          pattern: e2e-image-@(${{ join(matrix.runner.built, '|') }})
           path: e2e-images
           merge-multiple: true
 
       - name: Install the images
-        if: join(matrix.shard.images, '') != ''
+        if: join(matrix.runner.images, '') != ''
         env:
-          IMAGES: ${{ join(matrix.shard.images, ' ') }}
+          IMAGES: ${{ join(matrix.runner.images, ' ') }}
         run: |
           set -euo pipefail
           for image in $IMAGES; do
             if [ ! -f "e2e-images/$image.qc2" ]; then
-              echo "::error::image $image was not handed on; see its Image job"
+              echo "::error::there is no image $image: its Image job failed, or the cache dropped it after the Plan job (re-run all jobs)"
               exit 1
             fi
             sudo mv "e2e-images/$image.qc2" "/phenix/images/$image.qc2"
@@ -526,7 +635,7 @@ jobs:
           ls -lh /phenix/images
 
       - name: Install the phenix apps
-        if: matrix.shard.apps
+        if: matrix.runner.apps
         env:
           MM_PYTHON: ${{ steps.setup.outputs.minimega-python }}
         run: |
@@ -536,13 +645,15 @@ jobs:
           # refuses pip installs over packaged modules) and link the console
           # scripts into /usr/local/bin.
           sudo python3 -m venv /opt/phenix-apps
-          sudo /opt/phenix-apps/bin/pip install --quiet "$MM_PYTHON" ./apps/src/python
+          retry=phenix/.github/e2e/retry.sh
+          "$retry" sudo /opt/phenix-apps/bin/pip install --quiet "$MM_PYTHON" ./apps/src/python
           for s in /opt/phenix-apps/bin/phenix-app-* /opt/phenix-apps/bin/phenix-scorch-* /opt/phenix-apps/bin/phenix-scheduler-*; do
             [ -e "$s" ] || continue
             sudo ln -sf "$s" "/usr/local/bin/$(basename "$s")"
           done
           # The Go apps (phenix-app-mirror) build with the repository's script,
           # which builds the module in its working directory.
+          "$retry" go -C apps/src/go mod download
           (cd apps/src/go && ./build.sh)
           for b in apps/src/go/bin/phenix-app-*; do
             sudo install -m 0755 "$b" "/usr/local/bin/$(basename "$b")"
@@ -553,48 +664,19 @@ jobs:
         working-directory: phenix/src/go
         run: go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./e2e
 
-      - name: Run the ${{ matrix.shard.name }} shard
+      - name: Run the shards
         env:
-          RUN: ${{ matrix.shard.run }}
-          E2E_WORK_DIR: ${{ runner.temp }}/e2e-work
-          E2E_APPS: ${{ matrix.shard.apps && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          sudo -E "$RUNNER_TEMP/e2e.test" -test.run "$RUN" -test.v -test.timeout 50m 2>&1 | tee "$RUNNER_TEMP/e2e.log"
-          # A pattern that matches no test passes ("no tests to run").
-          if ! grep -q '^=== RUN' "$RUNNER_TEMP/e2e.log"; then
-            echo "::error::-test.run '$RUN' selected no test"
-            exit 1
-          fi
-
-      - name: Summarize
-        if: always()
-        env:
-          SHARD: ${{ matrix.shard.name }}
-        run: |
-          {
-            echo "### E2E $SHARD"
-            echo '```'
-            grep -E '^(--- (PASS|FAIL|SKIP)|    --- (PASS|FAIL|SKIP)|PASS|FAIL|ok )' "$RUNNER_TEMP/e2e.log" | head -200 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Collect logs
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/logs"
-          sudo cp -r "$RUNNER_TEMP/e2e-work" "$RUNNER_TEMP/logs/" 2>/dev/null || true
-          sudo cp /tmp/minimega/minimega.log /tmp/minimega/minimega.stdout "$RUNNER_TEMP/logs/" 2>/dev/null || true
-          sudo cp -r /var/log/phenix "$RUNNER_TEMP/logs/phenix" 2>/dev/null || true
-          sudo cp "$RUNNER_TEMP/e2e.log" "$RUNNER_TEMP/logs/" 2>/dev/null || true
-          sudo find "$RUNNER_TEMP/logs" -name '*.qc2' -delete || true
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/logs"
+          SHARDS: ${{ toJSON(matrix.runner.shards) }}
+          SMOKE_IMAGES: ${{ toJSON(matrix.runner.smoke) }}
+          E2E_TEST: ${{ runner.temp }}/e2e.test
+          LOGS: ${{ runner.temp }}/logs
+        run: phenix/.github/e2e/run-shards.sh
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: e2e-logs-${{ matrix.shard.name }}
+          name: e2e-logs-${{ matrix.runner.id }}
           path: ${{ runner.temp }}/logs
           retention-days: 7
           if-no-files-found: ignore
