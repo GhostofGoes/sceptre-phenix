@@ -84,6 +84,20 @@ func (u UserApp) Running(ctx context.Context, exp *types.Experiment) error {
 		return fmt.Errorf("running user app: %w", err)
 	}
 
+	// The caller of the running stage stores only the running flag, because apps
+	// such as soh store their own status while they run.
+	status, ok := exp.Status.AppStatus()[u.options.Name]
+	if !ok {
+		return nil
+	}
+
+	stored := *exp // UpdateStatus replaces the status of stored, not of exp
+
+	err = stored.UpdateStatus(func(s ifaces.ExperimentStatus) { s.SetAppStatus(u.options.Name, status) })
+	if err != nil {
+		return fmt.Errorf("storing the status of user app %s: %w", u.options.Name, err)
+	}
+
 	return nil
 }
 
