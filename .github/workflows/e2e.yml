@@ -269,9 +269,14 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
-      - name: Package build
+      # The jobs below need only these sources. They take them from here, not
+      # from GitHub: a git fetch now and then waits two minutes for an answer.
+      - name: Package the sources and the build
         # tar keeps the executable bit, which upload-artifact drops
-        run: tar -cf phenix-e2e.tar bin/phenix ui src/js/dist
+        run: |
+          git ls-files -z -- scripts src/js > "$RUNNER_TEMP/sources"
+          tar -cf phenix-e2e.tar --null -T "$RUNNER_TEMP/sources" \
+            --no-null bin/phenix ui src/js/dist
       - name: Upload build
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -299,19 +304,17 @@ jobs:
         # the build job's "Choose the test jobs" step lists them
         include: ${{ fromJSON(needs.build.outputs.suites) }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Download the sources and the build
+        uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: phenix-e2e
+      - name: Unpack
+        run: tar --no-same-owner -xf phenix-e2e.tar && rm phenix-e2e.tar
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: src/js/e2e/package-lock.json
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: phenix-e2e
-      - name: Unpack build
-        run: tar -xf phenix-e2e.tar && rm phenix-e2e.tar
       # scripts/ci-start-phenix-ui.sh starts bin/phenix. It sends the output to
       # the log, not the step's pipe, which would stop phenix when the step ends.
       - name: Start phenix UI
@@ -352,22 +355,21 @@ jobs:
       run:
         working-directory: src/js/e2e
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Download the sources and the build
+        uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: phenix-e2e
+      - name: Unpack
+        working-directory: .
+        run: tar --no-same-owner -xf phenix-e2e.tar && rm phenix-e2e.tar
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: src/js/e2e/package-lock.json
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: phenix-e2e
       - name: Install e2e dependencies
         id: deps
-        run: |
-          tar -xf "$GITHUB_WORKSPACE"/phenix-e2e.tar -C "$GITHUB_WORKSPACE"
-          npm ci
+        run: npm ci
       # Each step starts its own server, with its own port, socket, store and
       # base directory. E2E_UI_DIR names the UI build that it serves in place
       # of the disabled one in bin/phenix. With E2E_AUTH_MODE set,
@@ -464,20 +466,17 @@ jobs:
         uses: step-security/harden-runner@v2.24.0
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7.0.1
+      - name: Download the sources and the build
+        uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: phenix-e2e
+      - name: Unpack
+        run: tar --no-same-owner -xf phenix-e2e.tar && rm phenix-e2e.tar
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: src/js/perf/package-lock.json
-      - name: Download build
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: phenix-e2e
-      - name: Unpack build
-        run: tar -xf phenix-e2e.tar && rm phenix-e2e.tar
       - name: Install perf tooling
         working-directory: src/js/perf
         run: npm ci
@@ -523,21 +522,18 @@ jobs:
         uses: step-security/harden-runner@v2.24.0
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7.0.1
+      - name: Download the sources and the build
+        uses: actions/download-artifact@v8.0.2
         with:
-          persist-credentials: false
+          name: phenix-e2e
+      - name: Unpack
+        working-directory: .
+        run: tar --no-same-owner -xf phenix-e2e.tar && rm phenix-e2e.tar
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: src/js/perf/package-lock.json
-      - name: Download build
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: phenix-e2e
-      - name: Unpack build
-        working-directory: .
-        run: tar -xf phenix-e2e.tar && rm phenix-e2e.tar
       - name: Install perf tooling
         run: npm ci
       # The size and Lighthouse steps may fail without stopping the job, so
