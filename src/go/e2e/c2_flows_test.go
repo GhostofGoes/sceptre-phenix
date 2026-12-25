@@ -6,7 +6,7 @@ package e2e
 // them by hostname or UUID, topology commands and startup scripts delivered
 // through the rendered cc script, phenix's ExecC2Command options as the
 // subject under test, cc mounts over 9p through the CLI and REST, port
-// forwards, the forward reaper and startup autotunnels, and what a guest
+// forwards that phenix ui keeps open, startup autotunnels, and what a guest
 // reboot and a power cycle do to C2. Real guests (cfg.guest, built from
 // sceptre-phenix-images with miniccc as a systemd service) provide the C2
 // agent; hollow VMs stand in for VMs that never register.
@@ -76,9 +76,9 @@ const (
 	// no client.
 	c2fNotActiveTimeout = 8 * time.Second
 
-	// c2fReaperWait covers two ticks of phenix's 10 s port forward reaper
+	// c2fForwardWait covers two of phenix ui's 10 s checks of the port forwards
 	// (web/forward/forward.go forwardTickerInterval).
-	c2fReaperWait = 25 * time.Second
+	c2fForwardWait = 25 * time.Second
 
 	// c2fExpireWait bounds how long minimega keeps the cc client of a paused
 	// guest: ron drops a client that has not checked in for 30 s, checked
@@ -110,10 +110,8 @@ const (
 // c2fEnv is what the subtests of one C2 test share.
 type c2fEnv struct {
 	exp         *experiment
-	uiLog       int64               // size of the phenix ui log before the experiment started
 	uuids       map[string]string   // VM name -> lowercase minimega UUID
 	hist        map[string][]string // VM name -> hostnames its cc client reported, in order
-	startOut    string              // output of phenix experiment start, for a CLI-started experiment
 	forwardAt   time.Time           // when the c2b port forward was created
 	forwardPort int                 // the host port minimega listens on for it
 }
@@ -126,6 +124,9 @@ type c2fListener struct {
 	DstHost string `json:"dstHost"`
 	DstPort int    `json:"dstPort"`
 	Owner   string `json:"owner"`
+	Status  string `json:"status"` // active, waiting or retrying
+	Auto    bool   `json:"auto"`   // from phenix/startup-autotunnel
+	Error   string `json:"error"`
 }
 
 // c2fRESTVM is the part of a phenix REST VM the tests read.
@@ -145,8 +146,8 @@ type c2fRESTVM struct {
 //   - c2p: default apps off, so it keeps the hostname phenix images bake in;
 //   - c2d: inject_partition 0, so its startup scripts arrive over C2;
 //   - c2v: the phenix/startup-via-cc annotation, same delivery;
-//   - h1: a hollow VM with no C2 agent, and a startup autotunnel that
-//     phenix ui gives up on.
+//   - h1: a hollow VM with no C2 agent, so phenix ui cannot open its startup
+//     autotunnel.
 //
 // c2b, c2p, c2d and c2v have a `c2` delay on c2a, so c2a boots alone.
 func TestC2Flows(t *testing.T) {
@@ -163,29 +164,18 @@ func TestC2Flows(t *testing.T) {
 	// phenix ui, which only a REST stop ends before it clears the namespace.
 	delayStopRESTOnCleanup(t, exp)
 
-	// Runs first. The REST stop above drops phenix ui's forwards itself;
-	// should it fail, the teardown stops the experiment through the CLI,
-	// which drops forwards in its own process only, so phenix ui must not
-	// hold one by then.
-	t.Cleanup(func() { c2fCloseTunnels(t, exp.name, "c2a", "c2b") })
-
 	start := time.Now()
-	uiLog := fileSize(c2fUILog())
 
 	apiOK(t, http.MethodPost, "/experiments/"+exp.name+"/start", nil, nil)
 	exp.waitRunning(time.Minute, "c2a", "h1")
 
-	// phenix gives up on c2a's startup autotunnel (C2-07a) when c2a's cc
-	// client has not registered DefaultC2Timeout (5 min, util/mm/option.go)
-	// after PostStart, and five guests booting together on the runner's 4
-	// vCPUs took about 4.5 min. So the other guests wait in BUILDING for c2a
+	// Five guests booting together on the runner's 4 vCPUs took about 4.5 min
+	// to register with C2. So the other guests wait in BUILDING for c2a
 	// (c2fAfterC2a): phenix starts them at its first C2 check after c2a
-	// registered, and runs PostStart, and with it the autotunnel's wait, only
-	// after that (handleDelayedVMs, api/experiment/experiment.go). Nothing
-	// they are checked for has a deadline.
+	// registered (handleDelayedVMs, api/experiment/experiment.go).
 	later := []string{"c2b", "c2p", "c2d", "c2v"}
 
-	env := &c2fEnv{exp: exp, uiLog: uiLog}
+	env := &c2fEnv{exp: exp}
 
 	if !t.Run("guests register with C2", func(t *testing.T) {
 		_, first := c2fWaitClients(t, exp.name, map[string]string{"c2a": "c2a"}, guestBootTimeout)
@@ -250,22 +240,22 @@ func TestC2Flows(t *testing.T) {
 	})
 	t.Run("C2-05 cc mount through the CLI", func(t *testing.T) { c2fCheckMountCLI(t, env) })
 	t.Run("C2-05 cc mount through REST", func(t *testing.T) { c2fCheckMountREST(t, env) })
-	t.Run("C2-06e port forward survives the reaper", func(t *testing.T) { c2fCheckForwardSurvives(t, env) })
+	t.Run("C2-06e phenix ui keeps an open port forward", func(t *testing.T) { c2fCheckForwardSurvives(t, env) })
 	t.Run("C2-06h REST port forward delete", func(t *testing.T) { c2fCheckForwardDelete(t, env) })
-	t.Run("C2-06 the reaper drops a forward whose tunnel is gone", func(t *testing.T) { c2fCheckReaperDrops(t, env, "c2a") })
+	t.Run("C2-06 phenix ui opens a closed tunnel again", func(t *testing.T) { c2fCheckReopened(t, env, "c2a") })
 
-	// phenix ui gives up on h1's startup autotunnel 5 minutes after the start,
-	// so another experiment runs while it waits.
+	// phenix ui reports h1's startup autotunnel as failing once h1 ran for 5
+	// minutes without C2, so another experiment runs while it waits.
 	t.Run("a CLI-started experiment beside it", c2fCLIStartAndReboot)
 
-	t.Run("C2-07c startup autotunnel waits for C2, then gives up", func(t *testing.T) {
-		c2fCheckAutotunnelGivesUp(t, env, "h1")
+	t.Run("C2-07c startup autotunnel of a VM without C2", func(t *testing.T) {
+		c2fCheckAutotunnelRetries(t, env, "h1")
 	})
 	t.Run("C2-05f stop cleans up mounts, forwards and the namespace", func(t *testing.T) { c2fCheckStop(t, env) })
 }
 
 // c2fCLIStartAndReboot covers what only a CLI-started experiment and a
-// power cycle show: that a CLI start warns and creates no startup autotunnel,
+// power cycle show: that phenix ui opens the startup autotunnel of a CLI start,
 // C2 across a guest reboot, and C2 after a VM goes QUIT and is started again.
 // TestC2Flows runs it during a wait of its own experiment.
 func c2fCLIStartAndReboot(t *testing.T) {
@@ -280,16 +270,12 @@ func c2fCLIStartAndReboot(t *testing.T) {
 		c2fGuest("c2b", "10.41.0.2", "", ""),
 	), "")
 
-	// Should a tunnel to c2a exist after all, close it: the CLI stop in the
-	// teardown does not run the stop hook of the phenix ui holding its forward.
-	t.Cleanup(func() { c2fCloseTunnels(t, exp.name, "c2a") })
-
 	start := time.Now()
 
-	startOut := exp.start()
+	exp.start()
 	exp.waitRunning(time.Minute, "c2a", "c2b")
 
-	env := &c2fEnv{exp: exp, startOut: startOut}
+	env := &c2fEnv{exp: exp}
 
 	if !t.Run("guests register with C2", func(t *testing.T) {
 		env.uuids, env.hist = c2fWaitClients(t, exp.name, map[string]string{"c2a": "c2a", "c2b": "c2b"}, guestBootTimeout)
@@ -302,7 +288,10 @@ func c2fCLIStartAndReboot(t *testing.T) {
 	var bootID string
 
 	t.Run("C2-08a vm restart resets the guest in place", func(t *testing.T) { bootID = c2fCheckReset(t, env, "c2b") })
-	t.Run("C2-07b startup autotunnel of a CLI-started experiment", func(t *testing.T) { c2fCheckCLIAutotunnel(t, env) })
+	t.Run("C2-07b startup autotunnel of a CLI-started experiment", func(t *testing.T) {
+		c2fStartServer(t, exp.name, "c2a")
+		c2fCheckAutotunnel(t, env, "c2a")
+	})
 	t.Run("C2-08a C2 survives a guest reboot", func(t *testing.T) { c2fCheckRebootC2(t, env, "c2b", bootID) })
 	t.Run("C2-08b C2 after shutdown and start", func(t *testing.T) {
 		c2fCharacterizePowerCycle(t, env, "c2b")
@@ -311,9 +300,9 @@ func c2fCLIStartAndReboot(t *testing.T) {
 
 // TestC2AutotunnelStopBeforeRegistration stops, through the REST API, an
 // experiment whose startup autotunnel still waits for its VM's C2 client; a
-// hollow VM never registers. The stop must end the wait, which asks minimega
-// about the VM in the experiment's namespace, so minimega must not get the
-// namespace back from it.
+// hollow VM never registers. phenix ui asks minimega about the VM in the
+// experiment's namespace while it waits. The stop must end that, so minimega
+// must not get the namespace back from it.
 func TestC2AutotunnelStopBeforeRegistration(t *testing.T) {
 	hollowImages(t)
 
@@ -324,33 +313,31 @@ func TestC2AutotunnelStopBeforeRegistration(t *testing.T) {
       phenix/startup-autotunnel: ["8080"]`)), "")
 	delayStopRESTOnCleanup(t, exp)
 
-	uiLog := delayLogOffset(t, delayUILog())
-
 	apiOK(t, http.MethodPost, "/experiments/"+name+"/start", nil, nil)
 	exp.waitRunning(time.Minute, "h1")
 
-	eventually(t, time.Minute, time.Second, "the startup app's post-start", func() (bool, string) {
-		log := delayLogSince(t, delayUILog(), uiLog)
+	want := c2fListener{
+		Exp: name, VM: "h1", SrcPort: c2fGuestPort, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerBot,
+		Status: "waiting", Auto: true, Error: "",
+	}
 
-		return strings.Contains(log, "'startup' default app (post-start)"), "not logged yet"
+	eventually(t, time.Minute, time.Second, "the startup autotunnel to wait", func() (bool, string) {
+		got := c2fForwards(t, name, "h1")
+
+		return slices.Contains(got, want), fmt.Sprintf("forwards %+v", got)
 	})
 
-	// The wait asks minimega every 2 s or so; let it ask a few times.
-	time.Sleep(5 * time.Second)
+	// Let phenix ui ask minimega about the VM at least once more.
+	time.Sleep(c2fForwardWait / 2)
 
 	apiOK(t, http.MethodPost, "/experiments/"+name+"/stop", nil, nil)
 
-	eventually(t, 30*time.Second, time.Second, "the autotunnel wait to end", func() (bool, string) {
-		log := delayLogSince(t, delayUILog(), uiLog)
+	if got := c2fForwards(t, name, "h1"); len(got) != 0 {
+		t.Errorf("forwards of h1 survive the stop: %+v", got)
+	}
 
-		return strings.Contains(log, "startup autotunnel not created: the experiment stopped before the C2 client registered"),
-			"not logged yet"
-	})
-
-	// The wait would otherwise go on for up to 5 minutes (the C2 timeout),
-	// asking minimega about the VM every 2 s or so and so creating its
-	// namespace again.
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+	// A check of the forwards after the stop would create the namespace again.
+	for end := time.Now().Add(c2fForwardWait); time.Now().Before(end); time.Sleep(time.Second) {
 		if ns, ok := mmNamespaces(t)[name]; ok {
 			t.Fatalf("minimega has namespace %s again after the stop: %v", name, ns)
 		}
@@ -1280,7 +1267,15 @@ func c2fCheckForward(t *testing.T, env *c2fEnv) {
 
 	env.forwardAt = time.Now()
 
-	want := c2fListener{Exp: ns, VM: "c2b", SrcPort: 9000, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerREST}
+	want := c2fListener{
+		Exp:     ns,
+		VM:      "c2b",
+		SrcPort: 9000,
+		DstHost: c2fLoopback,
+		DstPort: c2fGuestPort,
+		Owner:   c2fForwardOwnerREST,
+		Status:  "active",
+	}
 	if got := c2fForwards(t, ns, "c2b"); !slices.Contains(got, want) {
 		t.Errorf("forwards of c2b = %+v, want %+v", got, want)
 	}
@@ -1322,7 +1317,7 @@ func c2fCheckForwardNoHost(t *testing.T, env *c2fEnv) {
 		t.Fatalf("creating a forward without a host: status %d: %s", code, body)
 	}
 
-	want := c2fListener{Exp: ns, VM: "c2b", SrcPort: 9001, DstHost: c2fLoopback, DstPort: dst, Owner: c2fForwardOwnerREST}
+	want := c2fListener{Exp: ns, VM: "c2b", SrcPort: 9001, DstHost: c2fLoopback, DstPort: dst, Owner: c2fForwardOwnerREST, Status: "active"}
 	if got := c2fForwards(t, ns, "c2b"); !slices.Contains(got, want) {
 		t.Errorf("forwards of c2b = %+v, want %+v", got, want)
 	}
@@ -1336,89 +1331,61 @@ func c2fCheckForwardNoHost(t *testing.T, env *c2fEnv) {
 	}
 }
 
-// c2fCheckAutotunnel checks the tunnel the startup app's
-// phenix/startup-autotunnel annotation asks phenix ui to create once vm's C2
-// is up, and that it carries data.
+// c2fCheckAutotunnel checks the tunnel that phenix ui opens for vm's
+// phenix/startup-autotunnel annotation once vm's C2 is up, whichever process
+// started the experiment, and that it carries data.
 func c2fCheckAutotunnel(t *testing.T, env *c2fEnv, vm string) {
 	t.Helper()
 
 	ns := env.exp.name
 
+	c2fWaitFetch(t, c2fWaitAutotunnel(t, ns, vm, c2fAutotunnelWait), "e2e-"+vm)
+}
+
+// c2fWaitAutotunnel waits until phenix ui lists vm's startup autotunnel as
+// active and minimega has its tunnel, and returns the tunnel's host port.
+func c2fWaitAutotunnel(t *testing.T, ns, vm string, limit time.Duration) int {
+	t.Helper()
+
+	want := c2fListener{
+		Exp: ns, VM: vm, SrcPort: c2fGuestPort, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerBot,
+		Status: "active", Auto: true, Error: "",
+	}
+
 	var port int
 
-	eventually(t, c2fAutotunnelWait, 2*time.Second, "the startup autotunnel to "+vm, func() (bool, string) {
+	eventually(t, limit, 2*time.Second, "the startup autotunnel to "+vm, func() (bool, string) {
 		var ok bool
 
 		port, ok = c2fFindTunnel(t, ns, vm, c2fGuestPort)
+		got := c2fForwards(t, ns, vm)
 
-		return ok, fmt.Sprintf("tunnels %v", mmTable(t, ns, "cc tunnel list "+vm))
+		return ok && slices.Contains(got, want),
+			fmt.Sprintf("forwards %+v, tunnels %v", got, mmTable(t, ns, "cc tunnel list "+vm))
 	})
 
-	want := c2fListener{Exp: ns, VM: vm, SrcPort: c2fGuestPort, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerBot}
-	if got := c2fForwards(t, ns, vm); !slices.Contains(got, want) {
-		t.Errorf("forwards of %s = %+v, want %+v", vm, got, want)
-	}
-
-	c2fWaitFetch(t, port, "e2e-"+vm)
+	return port
 }
 
-// c2fCheckAutotunnelGivesUp checks the startup autotunnel of vm, which has no
-// C2 agent: phenix ui waits DefaultC2Timeout from PostStart for its cc client,
-// then logs that it gave up and creates no forward. It must run before the
-// stop, which ends the wait before it can give up.
-func c2fCheckAutotunnelGivesUp(t *testing.T, env *c2fEnv, vm string) {
+// c2fCheckAutotunnelRetries checks the startup autotunnel of vm, which has no
+// C2 agent: once vm ran for DefaultC2Timeout without a cc client, phenix ui
+// keeps the forward and gives the reason why it is not open.
+func c2fCheckAutotunnelRetries(t *testing.T, env *c2fEnv, vm string) {
 	t.Helper()
-
-	const (
-		postStart = "'startup' default app (post-start)"
-		gaveUp    = "startup autotunnel not created: waiting for the C2 client"
-		// slack covers the log line of PostStart, written once it returned,
-		// against the wait it started.
-		slack = 5 * time.Second
-	)
 
 	ns := env.exp.name
 
-	started := c2fLogLines(c2fUILog(), env.uiLog, postStart)
-	if len(started) == 0 {
-		t.Fatalf("the phenix ui log has no %q line since %s started", postStart, ns)
+	want := c2fListener{
+		Exp: ns, VM: vm, SrcPort: c2fGuestPort, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerBot,
+		Status: "retrying", Auto: true, Error: "the miniccc client of the VM is not active",
 	}
 
-	ranAt, err := c2fLogTime(started[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	eventually(t, phenixmm.DefaultC2Timeout+time.Minute, 2*time.Second,
+		"phenix ui to report the startup autotunnel of "+vm, func() (bool, string) {
+			got := c2fForwards(t, ns, vm)
 
-	var line string
-
-	eventually(t, max(time.Until(ranAt.Add(phenixmm.DefaultC2Timeout+time.Minute)), time.Second), 2*time.Second,
-		"phenix ui to give up on the startup autotunnel of "+vm, func() (bool, string) {
-			lines := c2fLogLines(c2fUILog(), env.uiLog, gaveUp, "exp="+ns, "vm="+vm)
-			if len(lines) == 0 {
-				return false, fmt.Sprintf("PostStart ran at %s", ranAt.Format(time.TimeOnly))
-			}
-
-			line = lines[0]
-
-			return true, ""
+			return slices.Contains(got, want), fmt.Sprintf("forwards %+v", got)
 		})
-
-	at, err := c2fLogTime(line)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if waited := at.Sub(ranAt); waited < phenixmm.DefaultC2Timeout-slack {
-		t.Errorf("phenix ui gave up on the autotunnel of %s %v after PostStart, want its %v C2 wait:\n%s",
-			vm, waited.Round(time.Second), phenixmm.DefaultC2Timeout, line)
-	}
-
-	// minimega cannot list the tunnels of a VM without a cc client (ron
-	// ListForwards answers "no such client"), so phenix's forwards are what
-	// is left to check.
-	if got := c2fForwards(t, ns, vm); len(got) != 0 {
-		t.Errorf("phenix ui lists forwards of %s, which has no C2: %+v", vm, got)
-	}
 }
 
 func c2fCheckForwardSurvives(t *testing.T, env *c2fEnv) {
@@ -1428,15 +1395,23 @@ func c2fCheckForwardSurvives(t *testing.T, env *c2fEnv) {
 		t.Fatal("the C2-06 forward to c2b was not created")
 	}
 
-	// The reaper drops forwards whose tunnel `cc tunnel list` no longer
-	// shows; waiting out two ticks proves its filters match a live tunnel.
-	if wait := time.Until(env.forwardAt.Add(c2fReaperWait)); wait > 0 {
+	// phenix ui opens a tunnel that `cc tunnel list` no longer shows again;
+	// waiting out two checks proves that it finds a live tunnel there.
+	if wait := time.Until(env.forwardAt.Add(c2fForwardWait)); wait > 0 {
 		time.Sleep(wait)
 	}
 
 	ns := env.exp.name
 
-	want := c2fListener{Exp: ns, VM: "c2b", SrcPort: 9000, DstHost: c2fLoopback, DstPort: c2fGuestPort, Owner: c2fForwardOwnerREST}
+	want := c2fListener{
+		Exp:     ns,
+		VM:      "c2b",
+		SrcPort: 9000,
+		DstHost: c2fLoopback,
+		DstPort: c2fGuestPort,
+		Owner:   c2fForwardOwnerREST,
+		Status:  "active",
+	}
 	if got := c2fForwards(t, ns, "c2b"); !slices.Contains(got, want) {
 		t.Errorf("the forward to c2b is gone %v after it was created: %+v", time.Since(env.forwardAt).Round(time.Second), got)
 	}
@@ -1491,19 +1466,21 @@ func c2fCheckForwardDelete(t *testing.T, env *c2fEnv) {
 	}
 }
 
-// c2fCheckReaperDrops closes vm's autotunnel in minimega behind phenix's
-// back: phenix reaps the forward before it lists forwards.
-func c2fCheckReaperDrops(t *testing.T, env *c2fEnv, vm string) {
+// c2fCheckReopened closes vm's autotunnel in minimega behind phenix's back:
+// phenix ui opens it again on the same host port, and it carries data.
+func c2fCheckReopened(t *testing.T, env *c2fEnv, vm string) {
 	t.Helper()
 
 	var (
-		ns = env.exp.name
-		id string
+		ns   = env.exp.name
+		id   string
+		port int
 	)
 
 	for _, row := range mmTable(t, ns, "cc tunnel list "+vm) {
 		if row["dst"] == c2fLoopback && row["dst port"] == strconv.Itoa(c2fGuestPort) {
 			id = row["id"]
+			port, _ = strconv.Atoi(row["src port"])
 		}
 	}
 
@@ -1513,43 +1490,11 @@ func c2fCheckReaperDrops(t *testing.T, env *c2fEnv, vm string) {
 
 	mm(t, ns, fmt.Sprintf("cc tunnel close %s %s", vm, id))
 
-	for _, l := range c2fForwards(t, ns, vm) {
-		if l.DstPort == c2fGuestPort {
-			t.Errorf("phenix still lists %+v after its minimega tunnel was closed", l)
-		}
-	}
-}
-
-// c2fCheckCLIAutotunnel checks the documented limit of startup autotunnels
-// (skills/phenix/references/annotations.md): only phenix ui creates port
-// forwards, so `phenix experiment start` warns that it creates none
-// (app/startup.go Startup.PostStart) and c2a gets no tunnel, while the REST
-// start of TestC2Flows gets its autotunnel (C2-07a). No process can create the
-// tunnel later, so this needs no wait.
-func c2fCheckCLIAutotunnel(t *testing.T, env *c2fEnv) {
-	t.Helper()
-
-	const warning = "startup autotunnel not created: autotunnels are created only for experiments started through phenix ui"
-
-	ns := env.exp.name
-
-	warned := false
-
-	for line := range strings.SplitSeq(env.startOut, "\n") {
-		warned = warned || strings.Contains(line, warning) && strings.Contains(line, "vm=c2a")
+	if got := c2fWaitAutotunnel(t, ns, vm, c2fForwardWait); got != port {
+		t.Errorf("phenix ui opened the tunnel to %s again on host port %d, want %d", vm, got, port)
 	}
 
-	if !warned {
-		t.Errorf("phenix experiment start does not warn that c2a's startup autotunnel is not created:\n%s", env.startOut)
-	}
-
-	if _, ok := c2fFindTunnel(t, ns, "c2a", c2fGuestPort); ok {
-		t.Errorf("a CLI-started experiment got a tunnel to c2a:%d: %v", c2fGuestPort, mmTable(t, ns, "cc tunnel list c2a"))
-	}
-
-	if got := c2fForwards(t, ns, "c2a"); len(got) != 0 {
-		t.Errorf("phenix ui lists forwards of c2a in a CLI-started experiment: %+v", got)
-	}
+	c2fWaitFetch(t, port, "e2e-"+vm)
 }
 
 // c2fForwards lists phenix's port forwards of vm through REST.
@@ -1842,9 +1787,9 @@ func c2fCheckStop(t *testing.T, env *c2fEnv) {
 		t.Fatalf("%s is mounted as %q before stop, want 9p", mounted, fs)
 	}
 
-	// And a port forward: the stop must drop it before it clears the
-	// namespace, since phenix ui's reaper asks minimega about the tunnels of
-	// the forwards it holds every 10 s, which would create the namespace again.
+	// And a port forward: phenix ui asks minimega about the tunnels of the
+	// forwards it holds every 10 s, which would create the namespace again
+	// after the stop cleared it, so the stop must end that.
 	ws := recordWS(t)
 	q := url.Values{"src": {"9002"}, "host": {c2fLoopback}, "dst": {strconv.Itoa(c2fGuestPort)}}
 
@@ -1860,11 +1805,9 @@ func c2fCheckStop(t *testing.T, env *c2fEnv) {
 
 	stopped := time.Now()
 
-	// The stopping hook drops the forward, and announces it, before the stop
-	// clears the namespace, so before phenix ui announces the stop. The
-	// reaper drops and announces it too, but only once the stop is stored,
-	// moments before that announcement: the order tells the two apart.
-	// Polled without eventually, so the checks below still run.
+	// The stop hook drops the forward, and announces it, before phenix ui
+	// announces the stop. Polled without eventually, so the checks below still
+	// run.
 	var msgs []wsMessage
 
 	for end := stopped.Add(5 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
@@ -1908,8 +1851,8 @@ func c2fCheckStop(t *testing.T, env *c2fEnv) {
 	})
 
 	// A forward that outlived the stop would have its tunnel listed, and so
-	// the namespace created again, at one of the reaper's next two ticks.
-	time.Sleep(time.Until(stopped.Add(c2fReaperWait)))
+	// the namespace created again, at one of phenix ui's next two checks.
+	time.Sleep(time.Until(stopped.Add(c2fForwardWait)))
 
 	if nsRow, ok := mmNamespaces(t)[ns]; ok {
 		t.Errorf("namespace %s exists %v after the stop: %v", ns, time.Since(stopped).Round(time.Second), nsRow)
@@ -2162,32 +2105,6 @@ func c2fCleanupHost(t *testing.T, exp string) {
 
 		_ = os.RemoveAll(filepath.Join(cfg.imagesDir, exp))
 	})
-}
-
-// c2fCloseTunnels closes every minimega tunnel of the given VMs, then lists
-// their forwards through phenix ui, which reaps each forward whose tunnel is
-// gone. phenix ui then holds no forward whose 10 s reaper could query, and so
-// re-create, the namespace while a CLI stop clears it: the CLI drops forwards
-// only in its own process, and the reaper leaves the experiment alone only
-// once the stop is stored. It does nothing once the namespace is gone and
-// never fails the test.
-func c2fCloseTunnels(t *testing.T, ns string, vms ...string) {
-	t.Helper()
-
-	resp, err := mmRun("", "namespace")
-	if err != nil || !slices.ContainsFunc(mmRows(resp), func(r map[string]string) bool { return r["namespace"] == ns }) {
-		return
-	}
-
-	for _, vm := range vms {
-		if resp, err := mmRun(ns, "cc tunnel list "+vm); err == nil {
-			for _, row := range mmRows(resp) {
-				_, _ = mmRun(ns, fmt.Sprintf("cc tunnel close %s %s", vm, row["id"]))
-			}
-		}
-
-		_, _ = api(t, http.MethodGet, "/experiments/"+ns+"/vms/"+vm+"/forwards", nil)
-	}
 }
 
 // c2fDetachMounts lazily unmounts any 9p mount at or under root that a test
@@ -2443,28 +2360,6 @@ func c2fTryExec(t *testing.T, ns, uuid string, wait time.Duration, argv ...strin
 	}
 
 	return "", false
-}
-
-// c2fUILog is the log of the phenix ui the harness started.
-func c2fUILog() string {
-	return filepath.Join(cfg.workDir, "phenix-ui.log")
-}
-
-// c2fLogTime returns the time a phenix log line starts with.
-func c2fLogTime(line string) (time.Time, error) {
-	const layout = "2006-01-02 15:04:05.000" // util/plog's TimeFormat
-
-	if len(line) < len(layout) {
-		return time.Time{}, fmt.Errorf("no time in phenix log line %q", line)
-	}
-
-	//nolint:gosmopolitan // phenix logs its own local time
-	at, err := time.ParseInLocation(layout, line[:len(layout)], time.Local)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("phenix log line %q: %w", line, err)
-	}
-
-	return at, nil
 }
 
 // c2fLogLines returns the lines of the file after offset that contain every

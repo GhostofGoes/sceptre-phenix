@@ -290,7 +290,9 @@ A `dport` of `VNC` forwards to the VNC console of the VM. Other forwards need a
 in the VM. phēnix waits for the agent, and the experiment start does not wait
 for it. While the experiment runs, `phenix ui` keeps each forward open: when a
 tunnel closes, for example after a VM restart, phēnix opens it again on the
-same port. See [Port Forward Status](tunneler.md#port-forward-status).
+same port. This is also true for an experiment that you start with
+`phenix experiment start`, as soon as `phenix ui` runs. See
+[Port Forward Status](tunneler.md#port-forward-status).
 phēnix logs each entry that it cannot use, with the experiment and the VM, and
 skips it. phēnix creates these forwards as the user `bot`,
 so you must [activate](tunneler.md#activate-id) them in your tunneler. phēnix
