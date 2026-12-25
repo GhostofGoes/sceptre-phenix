@@ -69,17 +69,36 @@ var (
 	// replaced in tests.
 	mountFilesystem   = vm.MountFilesystem   //nolint:gochecknoglobals // see above
 	unmountFilesystem = vm.UnmountFilesystem //nolint:gochecknoglobals // see above
+	vmMounted         = vm.Mounted           //nolint:gochecknoglobals // see above
 )
+
+// forgetStaleMount drops the mount at key from activeMounts when its file
+// system is gone: an experiment stop and `phenix vm unmount` unmount it without
+// telling this process. The caller must hold activeMountsMu.
+func forgetStaleMount(key string) {
+	if info, ok := activeMounts[key]; ok && info.state == mountMounted && !vmMounted(key) {
+		plog.Info(plog.TypeSystem, "forgetting mount that is gone", "mount", key)
+
+		delete(activeMounts, key)
+	}
+}
 
 // lockMountForFiles returns the mount at key, read-locked for a file request,
 // if it is mounted. The caller unlocks it.
+//
+// A mount that another process made, such as `phenix vm mount`, is not in
+// activeMounts, so it gets a lock of its own.
 func lockMountForFiles(key string) (*MountInfo, bool) {
 	activeMountsMu.RLock()
 	defer activeMountsMu.RUnlock()
 
 	info, ok := activeMounts[key]
-	if !ok || info.state != mountMounted {
+	if (ok && info.state != mountMounted) || !vmMounted(key) {
 		return nil, false
+	}
+
+	if !ok {
+		info = &MountInfo{users: 0, lock: new(sync.RWMutex), state: mountMounted, ready: nil, err: nil}
 	}
 
 	// fails only while an unmount holds the lock
@@ -114,6 +133,8 @@ func lockMountForUnmount(ctx context.Context, info *MountInfo) bool {
 }
 
 // MountVM - POST /experiments/{exp}/vms/{name}/mount.
+//
+//nolint:funlen // handler
 func MountVM(w http.ResponseWriter, r *http.Request) error {
 	vars := mux.Vars(r)
 	role, _ := r.Context().Value(middleware.ContextKeyRole).(rbac.Role)
@@ -130,6 +151,8 @@ func MountVM(w http.ResponseWriter, r *http.Request) error {
 	user, _ := r.Context().Value(middleware.ContextKeyUser).(string)
 
 	activeMountsMu.Lock()
+
+	forgetStaleMount(mapKey)
 
 	mountInfo, exists := activeMounts[mapKey]
 	if exists {
@@ -159,6 +182,19 @@ func MountVM(w http.ResponseWriter, r *http.Request) error {
 			return waitForMount(w, r, mapKey, mountInfo, mounted)
 		}
 
+		audit.Success(r, audit.VMMount, "vm mounted", mounted)
+		w.WriteHeader(http.StatusOK)
+
+		return nil
+	}
+
+	// Another process, such as `phenix vm mount`, mounted the VM. Its files are
+	// served, but the mount stays that process's: recorded here, the next
+	// UnmountVM would unmount it.
+	if vmMounted(mapKey) {
+		activeMountsMu.Unlock()
+
+		plog.Info(plog.TypeAction, "vm already mounted by another process", "mount", mapKey, "user", user)
 		audit.Success(r, audit.VMMount, "vm mounted", mounted)
 		w.WriteHeader(http.StatusOK)
 
@@ -269,16 +305,15 @@ func UnmountVM(w http.ResponseWriter, r *http.Request) error {
 
 	activeMountsMu.Lock()
 
+	forgetStaleMount(mapKey)
+
 	mountInfo, exists := activeMounts[mapKey]
 	if !exists {
 		activeMountsMu.Unlock()
 
-		plog.Warn(
-			plog.TypeSystem,
-			"tried to unmount VM whose lock was not in map",
-			"vm",
-			vars["name"],
-		)
+		// Nothing to do for a VM that is not mounted, and the mount of another
+		// process, such as `phenix vm mount`, is not this one's to unmount.
+		plog.Info(plog.TypeSystem, "leaving VM that this process did not mount", "mount", mapKey, "mounted", vmMounted(mapKey))
 
 		w.WriteHeader(http.StatusOK)
 
