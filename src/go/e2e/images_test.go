@@ -41,6 +41,10 @@ type imageProfile struct {
 	// images phenix's builder does not produce.
 	notGeneric bool
 
+	// published skips only the checks of what this phenix's image builder does,
+	// for an image that another project builds with phenix and publishes.
+	published bool
+
 	// macs, when set, gives the guest one NIC per MAC, in this order: eth0 on
 	// the IMG VLAN, then each other NIC on a VLAN and a subnet of its own. The
 	// guest must name the NIC with the i-th MAC eth<i>.
@@ -49,9 +53,9 @@ type imageProfile struct {
 	checks []imageCheck
 }
 
-// genericImageChecks hold for every Linux image phenix builds: the phenix
-// startup service ran the scripts phenix injected, and miniccc runs as the
-// systemd service inject-miniexe installs.
+// genericImageChecks hold for every Linux image with phenix's guest files: the
+// phenix startup service ran the scripts phenix injected, and miniccc runs as
+// the systemd service inject-miniexe installs.
 func genericImageChecks(hostname, address string) []imageCheck {
 	// The guest is on C2 under its hostname once the first startup script ran.
 	// The checks run one after the other, so this wait gives all of them a
@@ -85,13 +89,18 @@ func genericImageChecks(hostname, address string) []imageCheck {
 			script: "ls /etc/phenix/startup | sort | tr '\\n' ' '",
 			want:   "1_hostname-start.sh 2_timezone-start.sh 3_interfaces-start.sh",
 		},
-		{
-			name:   "no grub menu after a reset",
-			script: "grep -c 'set timeout=30' /boot/grub/grub.cfg || true",
-			want:   "0",
-		},
-		{name: "phenix base files", script: "grep -c 'Built with phenix image' /etc/motd", want: "1"},
 	}
+}
+
+// builderChecks hold for every Linux image that this phenix's image builder
+// made, and not for an image that another project builds and publishes.
+var builderChecks = []imageCheck{ //nolint:gochecknoglobals // test table
+	{
+		name:   "no grub menu after a reset",
+		script: "grep -c 'set timeout=30' /boot/grub/grub.cfg || true",
+		want:   "0",
+	},
+	{name: "phenix base files", script: "grep -c 'Built with phenix image' /etc/motd", want: "1"},
 }
 
 // desktopChecks hold for the mingui images.
@@ -318,8 +327,10 @@ var imageProfiles = map[string]imageProfile{ //nolint:gochecknoglobals // test t
 			desktopChecks...,
 		),
 	},
+	// patsec/ot-sim builds and publishes this image (see .github/e2e/shards.json).
 	"ot-sim": {
 		vcpus: 1, memory: 2048,
+		published: true,
 		checks: []imageCheck{
 			commandsPresent("ot-sim installed", "ot-sim-cpu-module", "ot-sim-modbus-module"),
 			{
@@ -1054,6 +1065,10 @@ func smokeImageBatch(t *testing.T, name string, images []string) {
 			var checks []imageCheck
 			if !g.profile.notGeneric {
 				checks = genericImageChecks(g.hostname, g.address)
+
+				if !g.profile.published {
+					checks = append(checks, builderChecks...)
+				}
 			}
 
 			checks = append(checks, g.profile.checks...)
