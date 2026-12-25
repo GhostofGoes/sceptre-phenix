@@ -797,16 +797,25 @@ class BuilderPage {
       .toEqual(expected);
   }
 
-  // Resolves with the response to the next snapshot upload, whatever its
-  // status. Call it once earlier edits are saved.
-  nextSnapshot() {
-    return this.page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        /\/builder\/drafts\/[^/]+\/snapshots$/.test(
-          new URL(response.url()).pathname,
-        ),
-    );
+  // Resolves with the response to the next snapshot upload that gets one,
+  // whatever its status. Call it once the server has the earlier edits: the
+  // page may still be waiting for the answer to their upload, which does not
+  // count.
+  async nextSnapshot() {
+    for (;;) {
+      const upload = await this.page.waitForRequest(
+        (request) =>
+          request.method() === 'POST' &&
+          /\/builder\/drafts\/[^/]+\/snapshots$/.test(
+            new URL(request.url()).pathname,
+          ),
+      );
+      const response = await upload.response();
+
+      if (response) {
+        return response;
+      }
+    }
   }
 
   // Connects a device to a switch through the Add a connection dialog. Each
