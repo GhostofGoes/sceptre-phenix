@@ -13,7 +13,7 @@ runs:
   using: composite
   steps:
     - name: Name the cache entry
-      id: cache
+      id: entry
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
@@ -24,17 +24,27 @@ runs:
           echo "dir=$HOME/.cache/apt-packages"
         } | tee -a "$GITHUB_OUTPUT"
 
-    - name: Cache the packages
-      uses: actions/cache@v6.1.0  # zizmor: ignore[unpinned-uses]
+    - name: Restore the packages
+      id: cache
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
       with:
-        path: ${{ steps.cache.outputs.dir }}
-        key: ${{ steps.cache.outputs.key }}
+        path: ${{ steps.entry.outputs.dir }}
+        key: ${{ steps.entry.outputs.key }}
 
     - name: Install the packages
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
-        DIR: ${{ steps.cache.outputs.dir }}
+        DIR: ${{ steps.entry.outputs.dir }}
       run: |
         read -r -d '' -a packages <<<"$PACKAGES" || true
         "$GITHUB_ACTION_PATH/install.sh" "$DIR" "${packages[@]}"
+
+    # Not left to the post step of actions/cache: the runner skips that step when
+    # this action runs inside the minimega action inside e2e-setup.
+    - name: Save the packages
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: ${{ steps.entry.outputs.dir }}
+        key: ${{ steps.entry.outputs.key }}
