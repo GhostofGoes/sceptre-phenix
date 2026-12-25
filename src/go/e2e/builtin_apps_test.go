@@ -1799,10 +1799,10 @@ func builtinCheckRun0Artifacts(t *testing.T, name string) {
 
 	var soh builtinSOHStatus
 
-	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(runDir, "soh1", "loop-0-count-0", "soh.json"))), &soh); err != nil {
-		t.Errorf("soh.json does not parse: %v", err)
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(runDir, "soh1", "loop-0-count-0", "soh-start.json"))), &soh); err != nil {
+		t.Errorf("soh-start.json does not parse: %v", err)
 	} else if len(soh.Hosts) != 2 {
-		t.Errorf("soh.json has %d hosts, want 2: %+v", len(soh.Hosts), soh.Hosts)
+		t.Errorf("soh-start.json has %d hosts, want 2: %+v", len(soh.Hosts), soh.Hosts)
 	} else {
 		for _, h := range soh.Hosts {
 			builtinWantNoSOHErrors(t, h)
@@ -1845,7 +1845,7 @@ func builtinCheckRun0Artifacts(t *testing.T, name string) {
 	entries := strings.Join(builtinArchive(t, archive), "\n")
 
 	wantContains(t, "run 0 archive", entries,
-		filepath.Base(infoPath), "soh1/loop-0-count-0/soh.json", builtinComponent+"/start-echo1-0-0-0.args")
+		filepath.Base(infoPath), "soh1/loop-0-count-0/soh-start.json", builtinComponent+"/start-echo1-0-0-0.args")
 }
 
 // builtinCheckEcho checks what the SCORCH user component recorded in a run.
