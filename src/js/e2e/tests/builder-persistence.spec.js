@@ -631,11 +631,11 @@ test.describe('Builder persistence', () => {
       await expect
         .soft(builder.saveState)
         .toHaveText(/Offline: 1 change kept in this browser/);
+      const sent = builder.nextSnapshot();
       await page.unroute(DRAFT_ROUTES);
 
       // The toolbar has no Save button: edits save as they are made.
       await expect.soft(builder.toolbar('save')).toHaveCount(0);
-      const sent = builder.nextSnapshot();
       await page.keyboard.press('ControlOrMeta+s');
       expect.soft((await sent).ok()).toBeTruthy();
       await builder.waitSaved();
