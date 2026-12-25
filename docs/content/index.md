@@ -34,6 +34,11 @@ This is the recommended method for development.
 docker compose up -d --build
 ```
 
+The build takes the Python library of minimega from the image `MM_IMAGE` with the
+tag `MM_REV`, and the apps from the branch `APPS_BRANCH` of `APPS_REPO`, or from
+its commit `APPS_REF`. Set these variables to build with others. Docker keeps the
+apps of an earlier build until `APPS_REF` changes.
+
 ##### Using Pre-built Images
 
 To use the pre-built image from the registry instead of building from source, run:
