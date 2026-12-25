@@ -44,23 +44,25 @@ part of the suite:
 | Read-only, auth, and multi-user (Builder)      | `disabled` | authentication on             | `builder-multi-user.spec.js`, in Chromium                      |
 
 The workflow runs only for a change that can affect the browser: `src/js/`
-outside its unit tests in `src/js/test/`, `src/go/web/`, `src/go/api/`,
+outside its unit tests in `src/js/test/`, the Go code (not its `_test.go`
+files) in `src/go/web/`, `src/go/api/`,
 `src/go/store/`, `src/go/cmd/`, `src/go/types/builder/`,
 `src/go/types/version/`, the Go module files (`src/go/go.mod`, `go.sum`),
 the `Makefile`, `docker/`, `scripts/api-docs.sh`,
 `scripts/ci-start-phenix-ui.sh`, `scripts/ci-rebase-only.sh` or the workflow
 itself (its path filters).
 
-Only a pull request into `main` gets a pull request run. The pull request run
-of a draft waits until the draft is marked ready for review. A draft that has the `ci-full` label runs on each push. A push that
-only rebases a pull request does not repeat the pull request run when it
-passed for the previous commit (the `plan` job, `scripts/ci-rebase-only.sh`). On a pull
-request, the Firefox, axe and
-`perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
+It runs for a pull request into `main`, for a push to `main` and by hand
+(**Run workflow**). A push to another branch does not run it. The pull request
+run of a draft waits until the draft is marked ready for review or gets the
+`ci-full` label. Adding the label starts a run, and a draft that has it runs on
+each push. A push that only rebases a pull request does not repeat the pull
+request run when it passed for the previous commit (the `plan` job,
+`scripts/ci-rebase-only.sh`). On a pull request, the Firefox, axe and `perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
 Go files that serve the UI bundle (`server.go`, `compress*.go` and
 `*assets*.go` in `src/go/web/`), `scripts/ci-start-phenix-ui.sh` or the
 workflow itself. The `ci-full` label runs them for any change, and so does a
-push or a manual run.
+push to `main` or a manual run.
 
 On CI, a `test.only` left in a spec fails the run (`forbidOnly`). A test that
 fails on CI runs once more. A test that passes only on that retry is flaky,
