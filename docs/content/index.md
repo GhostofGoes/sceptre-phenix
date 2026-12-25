@@ -44,6 +44,22 @@ docker compose up -d --pull always
 
 This will pull the latest images specified in the `image` key for each service (e.g., `ghcr.io/sandialabs/sceptre-phenix/phenix:main` and `ghcr.io/sandia-minimega/minimega:latest`) and skip the build step.
 
+To start other images, for example those of a branch or a fork, or one that you
+built, set `PHENIX_IMAGE` and `MINIMEGA_IMAGE`. Compose reads them from the
+environment, or from a file named `.env` next to `docker-compose.yml`:
+
+```text title="docker/.env"
+PHENIX_IMAGE=ghcr.io/sandialabs/sceptre-phenix/phenix:sha-0123abc
+MINIMEGA_IMAGE=ghcr.io/sandia-minimega/minimega:4567def
+```
+
+A push to a branch of phēnix publishes an image, unless it changes only docs or
+tests of the UI. The image gets the name of the branch as a tag, which moves with
+the branch, and the tag `sha-` with the short commit. Its labels
+`gov.sandia.phenix.apps-revision` and `gov.sandia.phenix.minimega-min-revision`
+name the apps and the minimega that it was built with. To see them, run
+`docker image inspect -f '{{json .Config.Labels}}' <image>`.
+
 The phenix image is published for `linux/amd64` and `linux/arm64`. The JIT UI
 image, the minimega image and the Debian package are for amd64 only.
 `phenix image` builds VM images only on an amd64 host.

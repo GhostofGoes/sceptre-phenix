@@ -14,9 +14,11 @@
 #
 # The minimega image is published for linux/amd64 only. This stage only gives
 # its pure-Python library to a COPY, so the pin needs no emulation on arm64.
+# MM_IMAGE names the image of a fork of minimega.
+ARG  MM_IMAGE=ghcr.io/sandia-minimega/minimega
 ARG  MM_MIN_REV=latest
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ghcr.io/sandia-minimega/minimega:${MM_MIN_REV} AS minimega
+FROM --platform=linux/amd64 ${MM_IMAGE}:${MM_MIN_REV} AS minimega
 
 
 # ** jsbuilder **
@@ -273,9 +275,11 @@ COPY --from=websharkbuilder /opt/webshark /opt/phenix/webshark
 
 # Update GitHub workflow config to change the minimum version of minimega
 # required for use with phenix.
+ARG   MM_IMAGE=ghcr.io/sandia-minimega/minimega
 ARG   MM_MIN_REV=latest
 ARG   PHENIX_COMMIT
-LABEL gov.sandia.phenix.minimega-min-revision="ghcr.io/sandia-minimega/minimega:${MM_MIN_REV}" \
+LABEL gov.sandia.phenix.minimega-min-revision="${MM_IMAGE}:${MM_MIN_REV}" \
+  gov.sandia.phenix.apps-revision="${APPS_REPO}@${APPS_REF:-${APPS_BRANCH}}" \
   org.opencontainers.image.revision="${PHENIX_COMMIT}"
 
 WORKDIR /opt/phenix
