@@ -10,7 +10,7 @@ x-common: &common
 
 services:
   phenix:
-    image: ${PHENIX_IMAGE:-ghcr.io/sandialabs/sceptre-phenix/phenix:main}
+    image: ${PHENIX_IMAGE:-ghcr.io/ghostofgoes/sceptre-phenix/phenix:brew}
     build:
       context: ../
       dockerfile: docker/Dockerfile
@@ -50,7 +50,7 @@ services:
       retries: 3
       start_period: 60s
   minimega:
-    image: ${MINIMEGA_IMAGE:-ghcr.io/sandia-minimega/minimega:latest}
+    image: ${MINIMEGA_IMAGE:-ghcr.io/ghostofgoes/minimega:brew}
     container_name: minimega
     privileged: true
     cap_add:

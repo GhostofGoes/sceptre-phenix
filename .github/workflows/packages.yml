@@ -67,10 +67,11 @@ on:
 
 env:
   # The image takes minimega's Python library from this image, and the head of this branch of the apps.
-  MM_IMAGE: ghcr.io/sandia-minimega/minimega
-  MM_REV: latest
-  APPS_REPOSITORY: sandialabs/sceptre-phenix-apps
-  APPS_BRANCH: main
+  # On this branch both are the brew branches of the forks, for the brew cyber range.
+  MM_IMAGE: ghcr.io/ghostofgoes/minimega
+  MM_REV: brew
+  APPS_REPOSITORY: GhostofGoes/sceptre-phenix-apps
+  APPS_BRANCH: brew
   # The tag passed by release.yml (workflow_call) or a manual run (workflow_dispatch).
   # Only moves `latest` when publish-latest is true alongside a release tag.
   RELEASE_TAG: ${{ inputs.tag || '' }}
