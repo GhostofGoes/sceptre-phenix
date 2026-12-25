@@ -57,16 +57,22 @@ type ACLConfig struct {
 
 type IPSecConfig struct {
 	Interfaces map[string]string `mapstructure:"-"`
-	Sites      []struct {
-		Local        string `mapstructure:"local"`
-		Remote       string `mapstructure:"remote"`
-		Peer         string `mapstructure:"peer"`
-		PresharedKey string `mapstructure:"secret"`
-		Tunnels      []struct {
-			Local  string `mapstructure:"local"`
-			Remote string `mapstructure:"remote"`
-		} `mapstructure:"tunnels"`
-	} `mapstructure:"ipsec"`
+	Groups     []IPSecGroup      `mapstructure:"-"`
+	Sites      []IPSecSite       `mapstructure:"ipsec"`
+}
+
+type IPSecSite struct {
+	Local        string `mapstructure:"local"`
+	Remote       string `mapstructure:"remote"`
+	Peer         string `mapstructure:"peer"`
+	PresharedKey string `mapstructure:"secret"`
+	Suite        string `mapstructure:"suite"`
+	// the name of the site's group in IPSecConfig.Groups
+	Group   string `mapstructure:"-"`
+	Tunnels []struct {
+		Local  string `mapstructure:"local"`
+		Remote string `mapstructure:"remote"`
+	} `mapstructure:"tunnels"`
 }
 
 type DHCPConfig struct {
@@ -424,12 +430,7 @@ func (v *Vrouter) PreStart(ctx context.Context, exp *types.Experiment) error {
 
 	// loop through nodes
 	for _, node := range topo.Nodes() {
-		if node.External() || !defaultAppsEnabled(node) {
-			continue
-		}
-
-		if !strings.EqualFold(node.Type(), "router") &&
-			!strings.EqualFold(node.Type(), "firewall") {
+		if !isRouterNode(node) {
 			continue
 		}
 
@@ -534,6 +535,13 @@ func (v *Vrouter) PreStart(ctx context.Context, exp *types.Experiment) error {
 								host.Hostname(),
 								err,
 							)
+						}
+
+						if ipsec != nil {
+							err = ipsec.setSuites(host.Hostname(), isVyos, exp.Apps(), topo)
+							if err != nil {
+								return fmt.Errorf("processing IPSec metadata for host %s: %w", host.Hostname(), err)
+							}
 						}
 
 						data["ipsec"] = ipsec
