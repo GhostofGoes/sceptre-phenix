@@ -169,6 +169,20 @@ describe('whenPointed', () => {
     expect(show).toHaveBeenCalledTimes(1);
   });
 
+  // Firefox on a slow page: the pointermove waited for a frame to end, and
+  // arrives with the mouseenter.
+  it('shows a tooltip when a slow frame held the pointermove', async () => {
+    const whenPointed = await load();
+    whenPointed({ type: 'focus' }, () => {});
+    const show = vi.fn();
+
+    listeners.pointermove({ clientX: 10, clientY: 20, timeStamp: 1000 });
+    whenPointed(enter(1250), show);
+    vi.runAllTimers();
+
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
   it('shows nothing for a pointermove that comes too late', async () => {
     const whenPointed = await load();
     const show = vi.fn();
@@ -223,6 +237,7 @@ describe('whenPointed', () => {
     const whenPointed = await load();
     whenPointed({ type: 'focus' }, () => {});
     listeners.pointermove({ clientX: 10, clientY: 20, timeStamp: 1000 });
+    vi.advanceTimersByTime(500);
     const show = vi.fn();
 
     whenPointed(enter(1500), show);
