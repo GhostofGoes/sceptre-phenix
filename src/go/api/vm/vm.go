@@ -840,9 +840,11 @@ func ResetDiskState(ctx context.Context, expName, vmName string) error {
 	}
 
 	var (
-		origSnap  = strings.Split(status[0]["disks"], ",")[0]
-		finalDst  = fmt.Sprintf("%s/%s/%s", common.MinimegaBase, status[0]["id"], "disk-0.qcow2")
-		tmpSnap   = fmt.Sprintf("%s_%s_disk-0.qcow2", expName, vmName)
+		origSnap    = strings.Split(status[0]["disks"], ",")[0]
+		instanceDir = fmt.Sprintf("%s/%s", common.MinimegaBase, status[0]["id"])
+		finalDst    = instanceDir + "/disk-0.qcow2"
+		// Beside finalDst: minimega can record the original snapshot by its path relative to the new one's folder.
+		tmpSnap   = instanceDir + "/reset-disk-0.qcow2"
 		node      = status[0]["host"]
 		cmdPrefix = ""
 		cmd       = resetDiskInfoCmd(expName, vmName)
@@ -891,8 +893,7 @@ func ResetDiskState(ctx context.Context, expName, vmName string) error {
 	}
 
 	// Move the snapshot to the vm instance path
-	tmpSnapFullPath := fmt.Sprintf("%s/%s", filepath.Dir(origSnap), tmpSnap)
-	cmd.Command = fmt.Sprintf("%s shell mv %s %s", cmdPrefix, tmpSnapFullPath, finalDst)
+	cmd.Command = fmt.Sprintf("%s shell mv %s %s", cmdPrefix, tmpSnap, finalDst)
 
 	err = mmcli.ErrorResponse(mmcli.Run(cmd))
 	if err != nil {

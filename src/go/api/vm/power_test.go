@@ -393,10 +393,13 @@ func TestShutdownRejectsEmptyNames(t *testing.T) {
 //
 //nolint:paralleltest // replaces minimega
 func TestResetDiskState(t *testing.T) {
-	const (
-		disk    = "/phenix/images/" + testExp + "_vm1_snapshot"
-		tmpSnap = testExp + "_vm1_disk-0.qcow2"
-	)
+	const disk = "/phenix/images/" + testExp + "_vm1_snapshot"
+
+	// The fake minimega sets common.MinimegaBase as it starts. The temporary
+	// snapshot is beside the instance disk it replaces.
+	mmtest.Use(t, nil)
+
+	tmpSnap := common.MinimegaBase + "/5/reset-disk-0.qcow2"
 
 	columns := []string{"host", "name", "id", "state", "disks", "snapshot"}
 
@@ -415,7 +418,7 @@ func TestResetDiskState(t *testing.T) {
 				return []string{
 					"vm info", "version", "capture", "vm kill vm1",
 					"mesh send compute1 disk snapshot " + disk + " " + tmpSnap,
-					"mesh send compute1 shell mv /phenix/images/" + tmpSnap + " " + dst,
+					"mesh send compute1 shell mv " + tmpSnap + " " + dst,
 					"vm start vm1",
 				}
 			},
@@ -427,7 +430,7 @@ func TestResetDiskState(t *testing.T) {
 				return []string{
 					"vm info", "version", "capture", "vm kill vm1",
 					"mesh send compute1 disk snapshot " + disk + " " + tmpSnap,
-					"mesh send compute1 shell mv /phenix/images/" + tmpSnap + " " + dst,
+					"mesh send compute1 shell mv " + tmpSnap + " " + dst,
 					"vm start vm1",
 				}
 			},
@@ -439,7 +442,7 @@ func TestResetDiskState(t *testing.T) {
 				// with no mesh prefix, the commands start with a space
 				return []string{
 					"vm info", " disk snapshot " + disk + " " + tmpSnap,
-					" shell mv /phenix/images/" + tmpSnap + " " + dst, "vm start vm1",
+					" shell mv " + tmpSnap + " " + dst, "vm start vm1",
 				}
 			},
 		},
