@@ -982,8 +982,9 @@ type resilienceAPIVM struct {
 }
 
 type resilienceAPIVMList struct {
-	VMs   []resilienceAPIVM `json:"vms"`
-	Total int               `json:"total"`
+	VMs            []resilienceAPIVM `json:"vms"`
+	Total          int               `json:"total"`
+	RuntimeUnknown bool              `json:"runtime_unknown"`
 }
 
 func resilienceGetHosts(t *testing.T) (int, []resilienceAPIHost, []byte) {
@@ -1260,14 +1261,23 @@ func resilienceCheckDown(t *testing.T, exp *experiment) {
 		t.Error("phenix marked the experiment stopped while minimega was down")
 	}
 
+	// The REST API lists the VMs as configured and tells that it does not know
+	// their state, which the UI shows as a warning.
+	code, list, body := resilienceRESTVMs(t, exp.name)
+
+	if code != http.StatusOK || !list.RuntimeUnknown || len(list.VMs) != list.Total || list.Total == 0 {
+		t.Errorf("GET /experiments/%s/vms with minimega down = %d %s, want 200 with every VM and runtime_unknown", exp.name, code, body)
+	}
+
+	for _, vm := range list.VMs {
+		if vm.Running || vm.State != "" {
+			t.Errorf("GET /experiments/%s/vms with minimega down gives %s running %t, state %q, want no state",
+				exp.name, vm.Name, vm.Running, vm.State)
+		}
+	}
+
 	// vm.List names the experiment it could not ask minimega about.
 	want := "getting VMs of " + exp.name + " from minimega"
-
-	code, _, body := resilienceRESTVMs(t, exp.name)
-
-	if code != http.StatusInternalServerError || !bytes.Contains(body, []byte(want)) {
-		t.Errorf("GET /experiments/%s/vms with minimega down = %d %s, want 500 %q", exp.name, code, body, want)
-	}
 
 	out, err := phenixRun("vm", "info", exp.name)
 
