@@ -151,8 +151,9 @@ change it.
   run for a push to a branch other than `main`. A push that only rebases a
   pull request does not repeat the `pull_request` runs of `e2e.yml`,
   `e2e-minimega.yml`, `packages.yml`, or `podman.yml` when they passed for the
-  previous commit. On a pull request, the Firefox, axe, and `perf` jobs of `e2e.yml`
-  run only for a UI change. A skipped check is not a passed check.
+  previous commit. On a pull request, the Firefox, axe, `lighthouse`, and
+  `perf` jobs of `e2e.yml` run only for a UI change. A skipped check is not a
+  passed check.
 - Do not publish artifacts, push images, or create releases. One exception:
   a push of a branch to a fork is allowed, and the workflows of the fork then
   publish packages to the registry of that fork.

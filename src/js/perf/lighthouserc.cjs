@@ -1,5 +1,7 @@
 // Lighthouse CI: audits the built UI served by a running `phenix ui`.
 // Override the target with E2E_BASE_URL (same variable as the e2e suite).
+// LIGHTHOUSE_SHARD=<n>/<count> audits one part of the routes: CI collects the
+// parts in jobs of their own, then asserts on all of them.
 const base = (process.env.E2E_BASE_URL || 'http://127.0.0.1:3197').replace(
   /\/$/,
   '',
@@ -16,10 +18,23 @@ const routes = [
   '/scorch',
 ];
 
+function shardRoutes(shard) {
+  if (!shard) {
+    return routes;
+  }
+  const [, n, count] = (/^(\d+)\/(\d+)$/.exec(shard) ?? []).map(Number);
+  if (!(n >= 1 && n <= count && count <= routes.length)) {
+    throw new Error(
+      `LIGHTHOUSE_SHARD must be <n>/<count>, with at most ${routes.length} parts, not "${shard}"`,
+    );
+  }
+  return routes.filter((_, i) => i % count === n - 1);
+}
+
 module.exports = {
   ci: {
     collect: {
-      url: routes.map((r) => base + r),
+      url: shardRoutes(process.env.LIGHTHOUSE_SHARD).map((r) => base + r),
       numberOfRuns: 3,
       settings: {
         preset: 'desktop',
