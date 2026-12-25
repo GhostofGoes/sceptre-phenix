@@ -562,6 +562,7 @@ func TestRedeploy(t *testing.T) {
 		disks    string // the VM's disks, as minimega reports them
 		noDrives bool   // the topology node has no drives
 		noPart   bool   // the topology node's drive sets no inject partition
+		noFiles  bool   // the topology node has no injections
 		wantErr  error
 		want     []string
 	}{
@@ -586,6 +587,18 @@ func TestRedeploy(t *testing.T) {
 				"file delete " + snapshot,
 				"disk snapshot /images/vm1.qc2 " + snapshot,
 				"disk inject " + snapshot + ":2 files \"/src/a\":\"/dst/a\" \"/src/b\":\"/dst/b c\"",
+				"vm config disk /phenix/images/" + snapshot + ",writeback",
+			}, launch),
+		},
+		{
+			// on the image itself, the VM would lose its snapshot for a later reset-disk, snapshot or commit
+			name: "makes a new snapshot of the topology's image without files to inject",
+			exp:  testExp, vm: "vm1", disks: "/phenix/images/" + snapshot + ",writeback", noFiles: true,
+			opts: []vm.RedeployOption{vm.Inject(true)},
+			want: slices.Concat(kill, []string{
+				"mesh send all file delete " + snapshot,
+				"file delete " + snapshot,
+				"disk snapshot /images/vm1.qc2 " + snapshot,
 				"vm config disk /phenix/images/" + snapshot + ",writeback",
 			}, launch),
 		},
@@ -669,6 +682,10 @@ func TestRedeploy(t *testing.T) {
 			node := injectNode()
 			if test.noDrives {
 				delete(node["hardware"].(map[string]any), "drives") //nolint:forcetypeassert // vmNode's hardware
+			}
+
+			if test.noFiles {
+				delete(node, "injections")
 			}
 
 			if test.noPart {

@@ -867,11 +867,8 @@ func (Minimega) RedeployVM(opts ...Option) error { //nolint:funlen // complex lo
 	var disks redeployDisks
 
 	if o.disk != "" {
-		// Injects and deletions each need a new snapshot of the disk.
-		rebuild := len(o.injects) > 0 || len(o.deletions) > 0
-
 		// Should only be one row of data since we filtered by VM name.
-		plan, err := planRedeployDisks(info[0]["disks"], o.disk, rebuild)
+		plan, err := planRedeployDisks(info[0]["disks"], o.disk, o.rebuildsSnapshot())
 		if err != nil {
 			return fmt.Errorf("disks of VM %s in namespace %s: %w", o.vm, o.ns, err)
 		}
