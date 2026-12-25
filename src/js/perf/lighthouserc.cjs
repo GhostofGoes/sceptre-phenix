@@ -28,7 +28,9 @@ function collected(shard) {
     return { url: routes, numberOfRuns: runs };
   }
   // A part takes single runs, not whole routes. So the runs of one route are on
-  // different machines, and one slow machine cannot move a median.
+  // different machines, and one slow machine cannot move a median. The first
+  // audit on a machine is slow too (about 120 ms of blocking time, and up to
+  // 640, where the rest have 5), so each part starts at another route.
   const all = routes.flatMap((route) => Array(runs).fill(route));
   const [, n, count] = (/^(\d+)\/(\d+)$/.exec(shard) ?? []).map(Number);
   if (!(n >= 1 && n <= count && count <= all.length)) {
@@ -37,7 +39,13 @@ function collected(shard) {
     );
   }
 
-  return { url: all.filter((_, i) => i % count === n - 1), numberOfRuns: 1 };
+  const part = all.filter((_, i) => i % count === n - 1);
+  const first = (n - 1) % part.length;
+
+  return {
+    url: [...part.slice(first), ...part.slice(0, first)],
+    numberOfRuns: 1,
+  };
 }
 
 const { url, numberOfRuns } = collected(process.env.LIGHTHOUSE_SHARD);

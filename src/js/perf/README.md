@@ -52,7 +52,8 @@ failed budget and exits 1 if any failed.
 
 Lighthouse audits each page three times. Each `lighthouse` job sets
 `LIGHTHOUSE_SHARD=<n>/6` to do four of the 24 audits, each of another page, so
-the three audits of a page run on three machines. The `perf` job puts the audits
+the three audits of a page run on three machines. The first audit on a
+machine is slow, so each job starts at another page. The `perf` job puts the audits
 together and checks each page's median against the budgets. It fails if a
 `lighthouse` job did.
 
