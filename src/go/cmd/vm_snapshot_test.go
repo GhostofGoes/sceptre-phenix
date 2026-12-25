@@ -403,7 +403,7 @@ func TestVMCmdSnapshotCreate(t *testing.T) { //nolint:paralleltest // replaces t
 func TestVMCmdSnapshotRestore(t *testing.T) { //nolint:paralleltest // replaces the phenix store, minimega and cluster files
 	relaunch := []string{
 		"vm config clone web", "vm config uuid uuid-web", "vm config state exp/files/web__s1.state",
-		"vm config disk exp/files/web__s1.hdd,writeback", "vm kill web", "vm flush web", "vm launch kvm web",
+		"vm config disk exp/files/web__s1.hdd,virtio,writeback", "vm kill web", "vm flush web", "vm launch kvm web",
 		"vm launch", "vm start web",
 	}
 

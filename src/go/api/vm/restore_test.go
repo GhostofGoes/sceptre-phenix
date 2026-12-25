@@ -42,16 +42,21 @@ func TestRestore(t *testing.T) {
 		"vm start vm1",
 	}
 
-	// the commands for the snapshot vm1__v1.2, and for the snapshot of the longest name Snapshot takes
+	// the commands for the snapshot vm1__v1.2, for the snapshot of the longest name Snapshot takes, and for a VM whose
+	// disk has an interface, with and without a cache mode
 	var (
-		long    = "vm1__" + strings.Repeat("a", 128)
-		dotted  = make([]string, len(relaunch))
-		longest = make([]string, len(relaunch))
+		long     = "vm1__" + strings.Repeat("a", 128)
+		dotted   = make([]string, len(relaunch))
+		longest  = make([]string, len(relaunch))
+		virtio   = make([]string, len(relaunch))
+		uncached = make([]string, len(relaunch))
 	)
 
 	for i, cmd := range relaunch {
 		dotted[i] = strings.ReplaceAll(cmd, "vm1__snap", "vm1__v1.2")
 		longest[i] = strings.ReplaceAll(cmd, "vm1__snap", long)
+		virtio[i] = strings.ReplaceAll(cmd, ".hdd,writeback", ".hdd,virtio,writeback")
+		uncached[i] = strings.ReplaceAll(cmd, ".hdd,writeback", ".hdd,virtio,none")
 	}
 
 	tests := []struct {
@@ -70,6 +75,29 @@ func TestRestore(t *testing.T) {
 				{Host: "compute1", Error: "vm not found: vm1"},
 			},
 			want: relaunch,
+		},
+		{
+			// QEMU exits when the memory state has another disk interface than the VM
+			name: "keeps the interface of the VM's disk",
+			snap: "vm1__snap",
+			disks: []*minicli.Response{mmtest.Tabular("compute1", []string{"disks", "snapshot"},
+				[]string{"/phenix/images/exp_vm1_snapshot,virtio", "true"})},
+			want: virtio,
+		},
+		{
+			name: "keeps the interface and the cache mode of the VM's disk",
+			snap: "vm1__snap",
+			disks: []*minicli.Response{mmtest.Tabular("compute1", []string{"disks", "snapshot"},
+				[]string{"/phenix/images/exp_vm1_snapshot,virtio,none", "true"})},
+			want: uncached,
+		},
+		{
+			name: "rejects a disk it cannot read before it changes anything",
+			snap: "vm1__snap",
+			disks: []*minicli.Response{mmtest.Tabular("compute1", []string{"disks", "snapshot"},
+				[]string{"/phenix/images/exp_vm1_snapshot,nvme", "true"})},
+			wantErr: mm.ErrMalformedDiskSpec,
+			want:    relaunch[:1],
 		},
 		{
 			name: "stops at an error flushing the VM",

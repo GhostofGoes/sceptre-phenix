@@ -1378,8 +1378,15 @@ func Restore(ctx context.Context, expName, vmName, snap string) error {
 		return &mm.VMNotFoundError{Err: errors.New("error getting vm details")}
 	}
 
-	if err := checkVMDisks(ctx, expName, vmName); err != nil {
+	disks, err := checkVMDisks(ctx, expName, vmName)
+	if err != nil {
 		return err
+	}
+
+	// QEMU exits when the devices in the memory state are not the VM's own, so the disk keeps its interface.
+	diskSpec, err := mm.DiskSpecWithPath(disks, snap+".hdd")
+	if err != nil {
+		return fmt.Errorf("reading the disk of VM %s: %w", vmName, err)
 	}
 
 	cmd := mmcli.NewNamespacedCommand(expName)
@@ -1406,7 +1413,7 @@ func Restore(ctx context.Context, expName, vmName, snap string) error {
 		return fmt.Errorf("configuring state file for VM %s: %w", vmName, err)
 	}
 
-	cmd.Command = fmt.Sprintf("vm config disk %s.hdd,writeback", snap)
+	cmd.Command = "vm config disk " + diskSpec
 	if err := mmcli.ErrorResponse(mmcli.Run(cmd)); err != nil {
 		return fmt.Errorf("configuring disk file for VM %s: %w", vmName, err)
 	}
