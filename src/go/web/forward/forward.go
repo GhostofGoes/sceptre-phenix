@@ -55,24 +55,33 @@ var (
 	forwardsMu sync.Mutex                //nolint:gochecknoglobals // global lock
 )
 
-func init() { //nolint:gochecknoinits // background worker
+func init() { //nolint:gochecknoinits // registers the stop hook
 	experiment.RegisterHook("stop", func(_, name string) {
 		dropExperimentForwards(name)
 	})
+}
 
-	go runForwards()
+// Start creates the forwards apps ask for, and drops the forwards that ended,
+// until ctx is done. phenix ui runs it while it serves. Only then does the
+// create-tunnel topic have a subscriber, so the startup app of any other
+// process warns that it creates no autotunnel.
+func Start(ctx context.Context) {
+	createTunnel := pubsub.Subscribe(app.CreateTunnelTopic)
+	defer pubsub.Unsubscribe(app.CreateTunnelTopic, createTunnel)
+
+	runForwards(ctx, createTunnel)
 }
 
 // runForwards drops the forwards that ended and creates the ones apps ask
-// for, until the process exits.
-func runForwards() {
-	var (
-		ticker       = time.NewTicker(forwardTickerInterval)
-		createTunnel = pubsub.Subscribe("create-tunnel")
-	)
+// for on createTunnel, until ctx is done.
+func runForwards(ctx context.Context, createTunnel chan any) {
+	ticker := time.NewTicker(forwardTickerInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
 			reapForwards()
 		case pub := <-createTunnel:
@@ -558,7 +567,7 @@ func changeEnded(r *http.Request, change context.Context, err error) (bool, erro
 // restoreForward puts back a forward whose tunnel failed to close, unless its
 // key was taken or its experiment stopped meanwhile.
 func restoreForward(l ft.Listener) {
-	running := experiment.Running(l.Exp)
+	running := experiment.Launched(l.Exp)
 
 	forwardsMu.Lock()
 	defer forwardsMu.Unlock()

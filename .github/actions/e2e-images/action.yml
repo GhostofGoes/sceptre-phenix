@@ -1,0 +1,88 @@
+name: Restore E2E images from the cache
+description: >-
+  Restores up to five guest images into ./e2e-images from the repository's
+  cache, or only looks them up. A step cannot loop over an action, so each
+  image has a step of its own.
+
+inputs:
+  images:
+    description: Recipe names, a JSON array
+    required: true
+  keys:
+    description: The cache key of each recipe, a JSON object
+    required: true
+  lookup-only:
+    description: Look the images up and download nothing (true/false)
+    required: false
+    default: 'false'
+
+outputs:
+  missing:
+    description: The recipes with no cached image, a JSON array
+    value: ${{ steps.result.outputs.missing }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore image 1
+      id: i0
+      if: fromJSON(inputs.images)[0]
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: e2e-images/${{ fromJSON(inputs.images)[0] }}.qc2
+        key: ${{ fromJSON(inputs.keys)[fromJSON(inputs.images)[0]] }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: Restore image 2
+      id: i1
+      if: fromJSON(inputs.images)[1]
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: e2e-images/${{ fromJSON(inputs.images)[1] }}.qc2
+        key: ${{ fromJSON(inputs.keys)[fromJSON(inputs.images)[1]] }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: Restore image 3
+      id: i2
+      if: fromJSON(inputs.images)[2]
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: e2e-images/${{ fromJSON(inputs.images)[2] }}.qc2
+        key: ${{ fromJSON(inputs.keys)[fromJSON(inputs.images)[2]] }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: Restore image 4
+      id: i3
+      if: fromJSON(inputs.images)[3]
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: e2e-images/${{ fromJSON(inputs.images)[3] }}.qc2
+        key: ${{ fromJSON(inputs.keys)[fromJSON(inputs.images)[3]] }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: Restore image 5
+      id: i4
+      if: fromJSON(inputs.images)[4]
+      uses: actions/cache/restore@v6.1.0  # zizmor: ignore[unpinned-uses]
+      with:
+        path: e2e-images/${{ fromJSON(inputs.images)[4] }}.qc2
+        key: ${{ fromJSON(inputs.keys)[fromJSON(inputs.images)[4]] }}
+        lookup-only: ${{ inputs.lookup-only }}
+
+    - name: List the missing images
+      id: result
+      shell: bash
+      env:
+        IMAGES: ${{ inputs.images }}
+        HITS: >-
+          ["${{ steps.i0.outputs.cache-hit }}", "${{ steps.i1.outputs.cache-hit }}",
+          "${{ steps.i2.outputs.cache-hit }}", "${{ steps.i3.outputs.cache-hit }}",
+          "${{ steps.i4.outputs.cache-hit }}"]
+      run: |
+        set -euo pipefail
+        if [ "$(jq length <<<"$IMAGES")" -gt 5 ]; then
+          echo "::error::$IMAGES is more than five images; add a step to .github/actions/e2e-images/action.yml"
+          exit 1
+        fi
+        missing=$(jq -c --argjson hits "$HITS" '[to_entries[] | select($hits[.key] != "true") | .value]' <<<"$IMAGES")
+        echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"

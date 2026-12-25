@@ -24,10 +24,12 @@ a CI-built binary, a container, or a full range node.
 | `auth-enabled.spec.js`         | UI built with `VITE_AUTH=enabled`, server `--jwt-signing-key`, `E2E_AUTH_MODE=enabled`       | yes (own server)        |
 | `auth-proxy.spec.js`           | UI built with `VITE_AUTH=proxy`, server `--jwt-signing-key proxy-jwt`, `E2E_AUTH_MODE=proxy` | yes (own server)        |
 
-CI (`.github/workflows/e2e.yml`) builds `bin/phenix` three times in one job,
-with the UI built with `VITE_AUTH=disabled`, `enabled` and `proxy`. The three
-binaries and the `disabled` UI build are the `phenix-e2e` artifact, which the
-`perf` job also uses. Then up to five jobs run in parallel. Each job, or each
+CI (`.github/workflows/e2e.yml`) builds the UI three times in one job, with
+`VITE_AUTH=disabled`, `enabled` and `proxy`, and `bin/phenix` once, with the
+`disabled` UI in it. The binary and the UI builds are the `phenix-e2e`
+artifact, which the `lighthouse` and `perf` jobs also use. The auth steps serve
+their UI from disk (`E2E_UI_DIR`, which makes `scripts/ci-start-phenix-ui.sh`
+use `--unbundled`). Then up to nine test jobs run in parallel. Each job, or each
 step of the last job, starts its own `bin/phenix ui` with
 `scripts/ci-start-phenix-ui.sh` against a throw-away store and base directory
 (`--base-dir.phenix`, given to the smoke tests as `E2E_BASE_DIR`) and runs one
@@ -35,37 +37,41 @@ part of the suite:
 
 | Job (step)                                     | UI build   | Server                        | Runs                                                           |
 | ---------------------------------------------- | ---------- | ----------------------------- | -------------------------------------------------------------- |
-| Smoke 1/2 and 2/2                              | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 2 shards |
-| Firefox                                        | `disabled` | no flags                      | the `firefox` project without `@axe`                           |
-| Axe scans                                      | `disabled` | no flags                      | the `@axe` tests, in Chromium only                             |
+| Smoke 1/4 to 4/4                               | `disabled` | no flags                      | the `store` and `builder` projects without `@axe`, in 4 shards |
+| Firefox 1/2 and 2/2                            | `disabled` | no flags                      | the two `firefox-*` projects without `@axe`, in 2 shards       |
+| Axe scans 1/2 and 2/2                          | `disabled` | no flags                      | the `@axe` tests, in Chromium only, in 2 shards                |
 | Read-only, auth, and multi-user (read-only)    | `disabled` | no flags, empty store         | the `read-only` project without `@axe`                         |
 | Read-only, auth, and multi-user (auth enabled) | `enabled`  | authentication on             | `auth-enabled.spec.js` and `health.spec.js`                    |
 | Read-only, auth, and multi-user (auth proxy)   | `proxy`    | `--jwt-signing-key proxy-jwt` | the same for proxy, in Chromium only                           |
 | Read-only, auth, and multi-user (Builder)      | `disabled` | authentication on             | `builder-multi-user.spec.js`, in Chromium                      |
 
 The workflow runs only for a change that can affect the browser: `src/js/`
-outside its unit tests in `src/js/test/`, `src/go/web/`, `src/go/api/`,
+outside its unit tests in `src/js/test/`, the Go code (not its `_test.go`
+files) in `src/go/web/`, `src/go/api/`,
 `src/go/store/`, `src/go/cmd/`, `src/go/types/builder/`,
 `src/go/types/version/`, the Go module files (`src/go/go.mod`, `go.sum`),
 the `Makefile`, `docker/`, `scripts/api-docs.sh`,
 `scripts/ci-start-phenix-ui.sh`, `scripts/ci-rebase-only.sh` or the workflow
 itself (its path filters).
 
-Only a pull request into `main` gets a pull request run. The pull request run
-of a draft waits until the draft is marked ready for review. A draft that has the `ci-full` label runs on each push. A push that
-only rebases a pull request does not repeat the pull request run when it
-passed for the previous commit (the `plan` job, `scripts/ci-rebase-only.sh`). On a pull
-request, the Firefox, axe and
-`perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
+It runs for a pull request into `main`, for a push to `main` and by hand
+(**Run workflow**). A push to another branch does not run it. The pull request
+run of a draft waits until the draft is marked ready for review or gets the
+`ci-full` label. Adding the label starts a run, and a draft that has it runs on
+each push. A push that only rebases a pull request does not repeat the pull
+request run when it passed for the previous commit (the `plan` job,
+`scripts/ci-rebase-only.sh`). On a pull request, the Firefox, axe, `lighthouse` and `perf` jobs also need a change to the UI: `src/js/` outside `src/js/test/`, the
 Go files that serve the UI bundle (`server.go`, `compress*.go` and
 `*assets*.go` in `src/go/web/`), `scripts/ci-start-phenix-ui.sh` or the
 workflow itself. The `ci-full` label runs them for any change, and so does a
-push or a manual run.
+push to `main` or a manual run.
 
 On CI, a `test.only` left in a spec fails the run (`forbidOnly`). A test that
 fails on CI runs once more. A test that passes only on that retry is flaky,
-and it fails the run too (`failOnFlakyTests`). The trace and screenshot of the
-failed try are in the job's failure artifacts. On CI the Playwright run stops
+and it fails the run too (`failOnFlakyTests`). The job's failure artifacts have
+a screenshot of each failed try and a trace of the retry. The first try has no
+trace on CI, because recording one for every test takes 40% of the test time.
+On CI the Playwright run stops
 after 10 minutes (`globalTimeout`), and each test job stops after 30 or 40
 minutes.
 
@@ -106,6 +112,19 @@ the full axe report is attached to each test result. Content these scans
 don't reach, such as notifications and the running experiment page, is not
 covered.
 
+A scan takes over a second. On a page that changes meanwhile, such as the live
+log, axe can pair a color from before the change with one from after it. So when
+a scan finds a violation and the page changed during the scan, it runs again, at
+most twice (`axeResults` in `helpers.js`). Use `expectNoAxeViolations`,
+`expectAccessible` or `expectTextContrast`, not `AxeBuilder` itself.
+
+Take `test` from `helpers.js` or `builder-support.js` in a spec that calls
+`page.route()`. Chromium can lose a request that it sends at the moment
+Playwright turns request interception off, as removing a page's last route does,
+and the page then waits for ever. These fixtures keep interception on after the
+first route (`keepIntercepting` in `helpers.js`). A test that makes its own
+browser context calls `keepIntercepting(context)`.
+
 `vnc.spec.js` tests the VNC console page and the live tiles without minimega.
 `tests/vnc-support.js` stands in for a running experiment: `page.route`
 answers its VM rows and VNC sessions, and `page.routeWebSocket` is a small
@@ -117,14 +136,15 @@ no keys and no pointer events.
 
 ## Projects
 
-`playwright.config.js` splits the default set in four projects:
+`playwright.config.js` splits the default set in five projects:
 
-| Project     | Browser  | Runs                                                                                     |
-| ----------- | -------- | ---------------------------------------------------------------------------------------- |
-| `read-only` | Chromium | the specs that never change the store (routes, performance, health, vlans), in parallel  |
-| `store`     | Chromium | the rest, one at a time once `read-only` finishes                                        |
-| `builder`   | Chromium | the `builder-*.spec.js` specs, in parallel and beside `store`, once `read-only` finishes |
-| `firefox`   | Firefox  | only tests tagged `@cross-browser`, one at a time once `store` and `builder` finish      |
+| Project           | Browser  | Runs                                                                                                   |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `read-only`       | Chromium | the specs that never change the store (routes, performance, health, vlans), in parallel                |
+| `store`           | Chromium | the rest, one at a time once `read-only` finishes                                                      |
+| `builder`         | Chromium | the `builder-*.spec.js` specs, in parallel and beside `store`, once `read-only` finishes               |
+| `firefox-store`   | Firefox  | the `@cross-browser` tests outside the Builder, one at a time once `store` and `builder` finish        |
+| `firefox-builder` | Firefox  | the `@cross-browser` Builder tests, in parallel and beside `firefox-store`, once those projects finish |
 
 The read-only specs therefore always see the empty store. A failure in
 `read-only` skips `store` and `builder`. With `E2E_AUTH_MODE` set, only that
@@ -252,13 +272,13 @@ npx playwright test
 
 # one part of the default set, as CI runs it
 npx playwright test --project=read-only
-npx playwright test --project=store --project=builder --no-deps --grep-invert @axe --shard=1/2
-npx playwright test --project=firefox --no-deps --grep-invert @axe
-npx playwright test --project=store --project=builder --no-deps --grep @axe
+npx playwright test --project=store --project=builder --no-deps --grep-invert @axe --shard=1/4
+npx playwright test --project='firefox-*' --no-deps --grep-invert @axe
+npx playwright test --project=read-only --project=store --project=builder --no-deps --grep @axe --shard=1/2
 
 # Builder suite, one project at a time
 npx playwright test builder --project=builder --no-deps
-npx playwright test builder --project=firefox --no-deps
+npx playwright test builder --project=firefox-builder --no-deps
 
 # Builder files a topology names (the server started with
 # `--base-dir.phenix /tmp/phenix-e2e`, a directory this user can write)

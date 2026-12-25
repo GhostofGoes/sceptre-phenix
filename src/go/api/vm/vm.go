@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +25,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/types"
 	ifaces "phenix/types/interfaces"
+	v1 "phenix/types/version/v1"
 	"phenix/util/common"
 	"phenix/util/file"
 	"phenix/util/freshness"
@@ -63,10 +63,16 @@ func Count(expName string) (int, error) {
 	return len(exp.Spec.Topology().Nodes()), nil
 }
 
+// ErrPartialList is wrapped by the error List returns with its VMs when
+// minimega reported only some of them, for callers that show what they can.
+var ErrPartialList = errors.New("minimega did not report every VM")
+
 // List collects VMs, combining topology settings with running VM details if the
 // experiment is running. It returns a slice of VM structs and any errors
 // encountered while gathering them. Its minimega commands give up once ctx is
-// done (see mm.Context), leaving the running VMs' details out.
+// done (see mm.Context). When minimega fails, List returns no VMs, as they
+// would read as not running; when it reported some of them, List returns them
+// all, the others as configured, with an error wrapping ErrPartialList.
 func List(ctx context.Context, expName string) ([]mm.VM, error) {
 	if expName == "" {
 		return nil, errors.New("no experiment name provided")
@@ -77,11 +83,38 @@ func List(ctx context.Context, expName string) ([]mm.VM, error) {
 		return nil, fmt.Errorf("getting experiment %s: %w", expName, err)
 	}
 
-	return ListFor(ctx, exp), nil
+	if !exp.Launched() {
+		return ListConfigured(*exp), nil
+	}
+
+	details, obs := mm.GetVMInfoObserved(mm.NS(expName), mm.Context(ctx))
+
+	switch vms := ListFromObserved(*exp, details, obs); {
+	case obs.Known:
+		return vms, nil
+	case len(details) > 0:
+		return vms, fmt.Errorf("getting VMs of %s from minimega: %w: %w", expName, ErrPartialList, obs.Err)
+	default:
+		return nil, fmt.Errorf("getting VMs of %s from minimega: %w", expName, obs.Err)
+	}
 }
 
-// ListFor is List for an experiment the caller already read from the store, so
-// the experiment is not read again.
+// listReported is List for a change of the VMs that minimega reports. It logs
+// that a list is partial and returns it: a host that does not answer does not
+// keep the VMs of the other hosts from the change.
+func listReported(ctx context.Context, expName string) ([]mm.VM, error) {
+	vms, err := List(ctx, expName)
+	if errors.Is(err, ErrPartialList) {
+		plog.Warn(plog.TypeSystem, "going on with the VMs minimega reported", "exp", expName, "err", err)
+
+		return vms, nil
+	}
+
+	return vms, err
+}
+
+// ListFor lists the VMs as List does, for an experiment the caller already
+// read from the store. Those minimega did not report are as configured.
 func ListFor(ctx context.Context, exp *types.Experiment) []mm.VM {
 	vms, _ := ListForObserved(ctx, exp)
 
@@ -92,7 +125,7 @@ func ListFor(ctx context.Context, exp *types.Experiment) []mm.VM {
 // experiment). Unless the observation is Known, the VMs minimega missed are listed as configured,
 // with no state; a listing whose commands gave up because ctx is done carries ctx's error.
 func ListForObserved(ctx context.Context, exp *types.Experiment) ([]mm.VM, freshness.Observation) {
-	if !exp.Running() {
+	if !exp.Launched() {
 		return listVMs(*exp, nil, false), freshness.Unobserved()
 	}
 
@@ -129,7 +162,7 @@ func listVMs(exp types.Experiment, running map[string]mm.VM, complete bool) []mm
 		vm, ifaceNameByVLAN := nodeVM(exp, idx, node)
 
 		details, exists := running[vm.Name]
-		if complete && exp.Running() && !exp.DryRun() && !node.External() && !vm.DoNotBoot && !exists {
+		if complete && exp.Launched() && !node.External() && !vm.DoNotBoot && !exists {
 			continue
 		}
 
@@ -333,7 +366,7 @@ func GetFor(ctx context.Context, exp *types.Experiment, vmName string) (*mm.VM, 
 		return vm, nil
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		vm.Host = exp.Spec.Schedules()[vm.Name]
 
 		return vm, nil
@@ -418,6 +451,82 @@ func updateFirstDrive(node ifaces.NodeSpec, o updateOptions) error {
 	return nil
 }
 
+// validateUpdateWords refuses the VLAN of an update that minimega cannot take as one argument, and the cluster host
+// that the minimega script, which writes it unquoted, cannot hold. An experiment stored with such a host cannot be read.
+func validateUpdateWords(o updateOptions) error {
+	if o.iface != nil && o.iface.vlan != "" {
+		if err := mm.ValidateArg(o.iface.vlan); err != nil {
+			return fmt.Errorf("VLAN: %w", err)
+		}
+	}
+
+	if o.host != nil && *o.host != "" {
+		if err := mm.ValidateWord(*o.host); err != nil {
+			return fmt.Errorf("cluster host: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// updateRunning is Update for a VM of the running experiment exp: it connects or disconnects an interface, and changes
+// the tags and annotations of the VM.
+func updateRunning(o updateOptions, exp *types.Experiment, vm ifaces.NodeSpec) error {
+	// minimega holds no VMs for a dry run, so only the stored settings change
+	launched := exp.Launched()
+
+	if o.iface != nil && !launched {
+		return ErrStoppedInterfaceUpdate
+	}
+
+	ctx := o.ctx
+
+	if o.iface != nil {
+		if o.iface.vlan == "" {
+			err := disconnect(ctx, o.exp, o.vm, o.iface.index)
+			if err != nil {
+				return err
+			}
+		} else {
+			err := connect(ctx, o.exp, o.vm, o.iface.index, o.iface.vlan)
+			if err != nil {
+				return err
+			}
+		}
+
+		// the interface changed, so the tags and labels follow whatever ctx says
+		ctx = context.WithoutCancel(ctx)
+	}
+
+	if o.tags != nil {
+		// update both the live minimega tags and the experiment spec labels
+		if launched {
+			err := mm.SetVMTags(mm.NS(o.exp), mm.VMName(o.vm), mm.Tags(*o.tags), mm.Context(ctx))
+			if err != nil {
+				return err
+			}
+		}
+
+		vm.SetLabels(*o.tags)
+	}
+
+	if o.annotations != nil {
+		vm.SetAnnotations(o.annotations)
+	}
+
+	if o.tags != nil || o.annotations != nil {
+		err := experiment.Save(
+			experiment.SaveWithName(o.exp),
+			experiment.SaveWithSpec(exp.Spec),
+		)
+		if err != nil {
+			return fmt.Errorf("unable to save experiment with updated VM: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // complex logic
 	o := newUpdateOptions(opts...)
 
@@ -435,10 +544,8 @@ func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // com
 		}
 	}
 
-	if o.iface != nil && o.iface.vlan != "" {
-		if err := mm.ValidateArg(o.iface.vlan); err != nil {
-			return fmt.Errorf("VLAN: %w", err)
-		}
+	if err := validateUpdateWords(o); err != nil {
+		return err
 	}
 
 	exp, err := experiment.Get(o.exp)
@@ -481,50 +588,7 @@ func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // com
 			return ErrRunningUpdate
 		}
 
-		ctx := o.ctx
-
-		if o.iface != nil {
-			if o.iface.vlan == "" {
-				err := disconnect(ctx, o.exp, o.vm, o.iface.index)
-				if err != nil {
-					return err
-				}
-			} else {
-				err := connect(ctx, o.exp, o.vm, o.iface.index, o.iface.vlan)
-				if err != nil {
-					return err
-				}
-			}
-
-			// the interface changed, so the tags and labels follow whatever ctx says
-			ctx = context.WithoutCancel(ctx)
-		}
-
-		if o.tags != nil {
-			// update both the live minimega tags and the experiment spec labels
-			err := mm.SetVMTags(mm.NS(o.exp), mm.VMName(o.vm), mm.Tags(*o.tags), mm.Context(ctx))
-			if err != nil {
-				return err
-			}
-
-			vm.SetLabels(*o.tags)
-		}
-
-		if o.annotations != nil {
-			vm.SetAnnotations(o.annotations)
-		}
-
-		if o.tags != nil || o.annotations != nil {
-			err = experiment.Save(
-				experiment.SaveWithName(o.exp),
-				experiment.SaveWithSpec(exp.Spec),
-			)
-			if err != nil {
-				return fmt.Errorf("unable to save experiment with updated VM: %w", err)
-			}
-		}
-
-		return nil
+		return updateRunning(o, exp, vm)
 	}
 
 	if o.iface != nil {
@@ -553,6 +617,11 @@ func Update(opts ...UpdateOption) error { //nolint:funlen,gocyclo,cyclop  // com
 
 	if o.annotations != nil {
 		vm.SetAnnotations(o.annotations)
+	}
+
+	// the startup app's reason would let its next pre-start undo the user's do not boot
+	if o.dnb != nil {
+		delete(vm.Annotations(), v1.DoNotBootReasonAnnotation)
 	}
 
 	if o.host != nil {
@@ -804,9 +873,11 @@ func ResetDiskState(ctx context.Context, expName, vmName string) error {
 	}
 
 	var (
-		origSnap  = strings.Split(status[0]["disks"], ",")[0]
-		finalDst  = fmt.Sprintf("%s/%s/%s", common.MinimegaBase, status[0]["id"], "disk-0.qcow2")
-		tmpSnap   = fmt.Sprintf("%s_%s_disk-0.qcow2", expName, vmName)
+		origSnap    = strings.Split(status[0]["disks"], ",")[0]
+		instanceDir = fmt.Sprintf("%s/%s", common.MinimegaBase, status[0]["id"])
+		finalDst    = instanceDir + "/disk-0.qcow2"
+		// Beside finalDst: minimega can record the original snapshot by its path relative to the new one's folder.
+		tmpSnap   = instanceDir + "/reset-disk-0.qcow2"
 		node      = status[0]["host"]
 		cmdPrefix = ""
 		cmd       = resetDiskInfoCmd(expName, vmName)
@@ -855,8 +926,7 @@ func ResetDiskState(ctx context.Context, expName, vmName string) error {
 	}
 
 	// Move the snapshot to the vm instance path
-	tmpSnapFullPath := fmt.Sprintf("%s/%s", filepath.Dir(origSnap), tmpSnap)
-	cmd.Command = fmt.Sprintf("%s shell mv %s %s", cmdPrefix, tmpSnapFullPath, finalDst)
+	cmd.Command = fmt.Sprintf("%s shell mv %s %s", cmdPrefix, tmpSnap, finalDst)
 
 	err = mmcli.ErrorResponse(mmcli.Run(cmd))
 	if err != nil {
@@ -967,8 +1037,15 @@ func Redeploy(ctx context.Context, expName, vmName string, opts ...RedeployOptio
 
 			osType = n.Hardware().OSType()
 
-			for _, i := range n.Injections() {
-				injects = append(injects, fmt.Sprintf(`"%s":"%s"`, i.Src(), i.Dst()))
+			// the pairs of the start-time script: escaped, relative to the base directory, with the permissions
+			injects, err = v1.InjectPairs(exp.Spec.BaseDir(), n.Injections())
+			if err != nil {
+				return fmt.Errorf("redeploying VM %s with injections: %w", vmName, err)
+			}
+
+			// the check of FileDeletions at the start; mm.RedeployVM quotes each path as FileDeletions does
+			if err := v1.CheckDeletions(n.Deletions()); err != nil {
+				return fmt.Errorf("redeploying VM %s with deletions: %w", vmName, err)
 			}
 
 			for _, d := range n.Deletions() {
@@ -989,6 +1066,7 @@ func Redeploy(ctx context.Context, expName, vmName string, opts ...RedeployOptio
 		mm.CPU(o.cpu),
 		mm.Mem(o.mem),
 		mm.Disk(o.disk),
+		mm.NewSnapshot(o.inject),
 		mm.Injects(injects...),
 		mm.Deletions(deletions...),
 		mm.InjectPartition(o.part),
@@ -1088,6 +1166,19 @@ func Snapshots(ctx context.Context, expName, vmName string) ([]string, error) {
 	return names, nil
 }
 
+// findSnapshot returns the name in snapshots, as Snapshots lists them, that snap gives: snap itself, or else snap
+// without its extension. A listed name can hold a ".", so the name as given comes first. It reports false when
+// snapshots has neither.
+func findSnapshot(snapshots []string, snap string) (string, bool) {
+	if slices.Contains(snapshots, snap) {
+		return snap, true
+	}
+
+	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
+
+	return snap, slices.Contains(snapshots, snap)
+}
+
 // SnapshotOption changes how Snapshot waits for the VM's memory snapshot.
 type SnapshotOption func(*saveTiming)
 
@@ -1105,8 +1196,13 @@ func WithSaveTiming(poll, timeout time.Duration) SnapshotOption {
 // Snapshot saves the VM's disk and memory state as a snapshot it can later be restored from. Unsent minimega commands
 // give up once ctx is done, until the save starts; after that it ignores ctx. Before the save, it refuses a VM that is
 // not running (ErrVMNotRunning), whose snapshot flag is not set (ErrSnapshotDisabled) or that has more than one disk
-// (ErrMultipleDisks). The snapshot's files stay on the VM's node, in the experiment's files directory.
+// (ErrMultipleDisks). It refuses first a name that disk.ValidateSnapshotName refuses. The snapshot's files stay on the
+// VM's node, in the experiment's files directory.
 func Snapshot(ctx context.Context, expName, vmName, out string, cb func(string), opts ...SnapshotOption) error {
+	if err := disk.ValidateSnapshotName(out); err != nil {
+		return err
+	}
+
 	timing := saveTiming{poll: time.Second, timeout: time.Hour}
 	for _, opt := range opts {
 		opt(&timing)
@@ -1196,11 +1292,40 @@ func Snapshot(ctx context.Context, expName, vmName, out string, cb func(string),
 	return nil
 }
 
+// migrateStatus is QEMU's answer to the QMP query-migrate command: the state of the VM's memory snapshot.
+type migrateStatus struct {
+	Return struct {
+		Status string `json:"status"`
+		RAM    struct {
+			Total       float64 `json:"total"`
+			Transferred float64 `json:"transferred"`
+		} `json:"ram"`
+	} `json:"return"`
+}
+
+// querySave reads the state of the VM's memory snapshot from its own QEMU. minimega's `vm save` status table asks
+// every VM of the namespace and fails while any of them is powered off.
+func querySave(expName, vmName string) (migrateStatus, error) {
+	cmd := mmcli.NewNamespacedCommand(expName)
+	cmd.Command = fmt.Sprintf("vm qmp %s '%s'", vmName, `{ "execute": "query-migrate" }`)
+
+	var status migrateStatus
+
+	res, err := mmcli.SingleResponse(mmcli.RunReadOnly(context.Background(), mmcli.MeshRead, cmd))
+	if err != nil {
+		return status, err
+	}
+
+	if err := json.Unmarshal([]byte(res), &status); err != nil {
+		return status, fmt.Errorf("reading QEMU's save status %q: %w", res, err)
+	}
+
+	return status, nil
+}
+
 // awaitSave reports the progress of the VM's memory snapshot to cb, if set, until it completes, fails or
 // outlasts timing.timeout, then resumes the VM whatever the outcome.
 func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err error) {
-	cmd := mmcli.NewNamespacedCommand(expName)
-
 	defer func() {
 		resume := mmcli.NewNamespacedCommand(expName)
 		resume.Command = "vm start " + vmName
@@ -1210,10 +1335,6 @@ func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err 
 		}
 	}()
 
-	cmd.Command = "vm save"
-	cmd.Columns = []string{"name", "status", "complete (%)"}
-	cmd.Filters = []string{"name=" + vmName}
-
 	var (
 		deadline = time.Now().Add(timing.timeout)
 		lastErr  error
@@ -1222,26 +1343,31 @@ func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err 
 	for {
 		time.Sleep(timing.poll)
 
-		rows, qerr := mmcli.RunTabularReadOnlyChecked(context.Background(), mmcli.MeshRead, cmd, nil)
+		status, qerr := querySave(expName, vmName)
+		state := status.Return.Status
 
 		switch {
 		case qerr != nil:
 			lastErr = qerr
-		case len(rows) == 0:
+		case state == "" || state == "none":
 			lastErr = errors.New("no status reported")
-		case rows[0]["status"] == statusCompleted:
+		case state == statusCompleted:
 			if cb != nil {
 				cb(statusCompleted)
 			}
 
 			return nil
-		case rows[0]["status"] == statusFailed || rows[0]["status"] == "cancelled":
-			return fmt.Errorf("memory snapshot for VM %s %s", vmName, rows[0]["status"])
+		case state == statusFailed || state == "cancelled":
+			return fmt.Errorf("memory snapshot for VM %s %s", vmName, state)
 		default:
 			lastErr = nil
 
 			if cb != nil {
-				progress, _ := strconv.ParseFloat(rows[0]["complete (%)"], 64)
+				var progress float64
+				if ram := status.Return.RAM; ram.Total > 0 {
+					progress = ram.Transferred / ram.Total * 100 //nolint:mnd // a percentage, as minimega reports it
+				}
+
 				cb(fmt.Sprintf("%f", progress))
 			}
 		}
@@ -1258,24 +1384,22 @@ func awaitSave(expName, vmName string, cb func(string), timing saveTiming) (err 
 
 // Restore relaunches the VM from one of its snapshots. Unsent minimega commands give up once ctx is done, until the
 // first change is sent; after that it ignores ctx. Before the first change, it refuses a snapshot the VM does not have
-// (ErrSnapshotNotFound), a VM whose snapshot flag is not set (ErrSnapshotDisabled) and a VM with more than one disk
-// (ErrMultipleDisks).
+// (ErrSnapshotNotFound), a snapshot whose name disk.ValidateSnapshotName refuses, a VM whose snapshot flag is not set
+// (ErrSnapshotDisabled) and a VM with more than one disk (ErrMultipleDisks).
 func Restore(ctx context.Context, expName, vmName, snap string) error {
-	snap = strings.TrimSuffix(snap, filepath.Ext(snap))
-
 	snapshots, err := Snapshots(ctx, expName, vmName)
 	if err != nil {
 		return fmt.Errorf("getting list of snapshots for VM: %w", err)
 	}
 
-	var found bool
-
-	if slices.Contains(snapshots, snap) {
-		found = true
-	}
-
+	snap, found := findSnapshot(snapshots, snap)
 	if !found {
 		return ErrSnapshotNotFound
+	}
+
+	// a file put in the experiment's files, or a snapshot of an older phenix, can have a name a shell would run
+	if err := disk.ValidateSnapshotName(strings.TrimPrefix(snap, vmName+"__")); err != nil {
+		return err
 	}
 
 	snap = fmt.Sprintf("%s/files/%s", expName, snap)
@@ -1289,8 +1413,15 @@ func Restore(ctx context.Context, expName, vmName, snap string) error {
 		return &mm.VMNotFoundError{Err: errors.New("error getting vm details")}
 	}
 
-	if err := checkVMDisks(ctx, expName, vmName); err != nil {
+	disks, err := checkVMDisks(ctx, expName, vmName)
+	if err != nil {
 		return err
+	}
+
+	// QEMU exits when the devices in the memory state are not the VM's own, so the disk keeps its interface.
+	diskSpec, err := mm.DiskSpecWithPath(disks, snap+".hdd")
+	if err != nil {
+		return fmt.Errorf("reading the disk of VM %s: %w", vmName, err)
 	}
 
 	cmd := mmcli.NewNamespacedCommand(expName)
@@ -1317,7 +1448,7 @@ func Restore(ctx context.Context, expName, vmName, snap string) error {
 		return fmt.Errorf("configuring state file for VM %s: %w", vmName, err)
 	}
 
-	cmd.Command = fmt.Sprintf("vm config disk %s.hdd,writeback", snap)
+	cmd.Command = "vm config disk " + diskSpec
 	if err := mmcli.ErrorResponse(mmcli.Run(cmd)); err != nil {
 		return fmt.Errorf("configuring disk file for VM %s: %w", vmName, err)
 	}
@@ -1375,8 +1506,8 @@ func WithCommitShutdownPoll(poll time.Duration) CommitOption {
 // stops the VM, rebases copies of its snapshots onto the copy, commits them and starts the VM. Once ctx is done the
 // VM's status read gives up; from the copy on it ignores ctx. It removes its copies in <images>/<exp>/tmp. On a failure
 // it removes out if it made out, and starts a VM that it stopped or tried to stop. It returns only after its last
-// progress report to cb. It commits only the VM's first disk, and refuses a VM whose snapshot flag is not set
-// (ErrSnapshotDisabled) before it changes anything.
+// progress report to cb. It commits only the VM's first disk. Before it changes anything, it refuses an out that exists
+// (disk.ErrExists) and a VM whose snapshot flag is not set (ErrSnapshotDisabled).
 //
 //nolint:cyclop,funlen,gocyclo,maintidx // complex logic
 func CommitToDisk(
@@ -1418,6 +1549,10 @@ func CommitToDisk(
 
 	if !filepath.IsAbs(out) {
 		out = common.PhenixBase + "/images/" + out
+	}
+
+	if err := checkNewImage(out); err != nil {
+		return "", err
 	}
 
 	base, err := getBackingImage(ctx, disk)
@@ -1747,6 +1882,21 @@ func CommitToDisk(
 	}
 
 	return out, nil
+}
+
+// checkNewImage returns an error wrapping disk.ErrExists when the new image path exists: a commit would write over an
+// image that other VMs can boot from.
+func checkNewImage(path string) error {
+	_, err := os.Lstat(path)
+
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: %s", disk.ErrExists, path)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	default:
+		return fmt.Errorf("checking new image %s: %w", path, err)
+	}
 }
 
 // removeCommitCopies removes the copies that CommitToDisk made in <images>/<exp>/tmp. The copy of the VM's
@@ -2172,10 +2322,10 @@ func minimegaLacksVM(err error) error {
 	return &mm.VMNotFoundError{Err: err}
 }
 
-// ChangeOpticalDisc changes the optical disc in the first drive. It rejects an
-// empty path with ErrNoDiscPath, and, with an error wrapping ErrInvalidDisk, a
-// path minimega would not take as one literal argument. Once ctx is done, the change gives up if minimega has not
-// been sent it (see mm.Context).
+// ChangeOpticalDisc changes the optical disc in the first drive. A relative isoPath is in the minimega files
+// directory, and minimega gets the absolute path. It rejects an empty path with ErrNoDiscPath, and, with an error
+// wrapping ErrInvalidDisk, a path minimega would not take as one literal argument and a host file that is not a disc
+// image (see checkDiscImage). Once ctx is done, the change gives up if minimega has not been sent it (see mm.Context).
 func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) error {
 	if expName == "" {
 		return errors.New("no experiment name provided")
@@ -2193,6 +2343,13 @@ func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) err
 		return err
 	}
 
+	// minimega reads a relative path against its working directory, not its files directory
+	isoPath = mm.GetMMFullPath(isoPath)
+
+	if err := checkDiscImage(vmName, isoPath); err != nil {
+		return err
+	}
+
 	cmd := mmcli.NewNamespacedCommand(expName)
 	cmd.Command = fmt.Sprintf("vm cdrom change %s %s", vmName, isoPath)
 
@@ -2202,6 +2359,19 @@ func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) err
 	}
 
 	return nil
+}
+
+// checkDiscImage returns an error wrapping ErrInvalidDisk, and naming the VM vmName, when the absolute path is neither
+// an ISO image, by its name, nor in the minimega files directory. QEMU opens the file as root and gives its content to
+// the guest, so another file of the host, such as /etc/shadow, must not be a disc.
+func checkDiscImage(vmName, path string) error {
+	inFiles := strings.HasPrefix(path, mm.GetMMFullPath("")+"/")
+	if inFiles || strings.EqualFold(filepath.Ext(path), ".iso") {
+		return nil
+	}
+
+	return fmt.Errorf("%w: optical disc %q for VM %s is neither an ISO image (.iso) nor in the minimega files directory",
+		ErrInvalidDisk, path, vmName)
 }
 
 // EjectOpticalDisc ejects the optical disc in the first drive. Once ctx is

@@ -20,7 +20,7 @@ type MM interface { //nolint:interfacebloat // legacy interface
 	RedeployVM(...Option) error
 	KillVM(...Option) error
 	GetVMHost(...Option) (string, error)
-	GetVMHosts(...Option) map[string]string
+	GetVMLaunches(...Option) (map[string]VMLaunch, error)
 	GetVMIPv4(...Option) ([]string, error)
 	GetVMState(...Option) (string, error)
 	GetVMStates(...Option) (map[string]string, error)

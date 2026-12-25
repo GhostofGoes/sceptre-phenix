@@ -3714,9 +3714,11 @@ test('the Icons tab lists the server’s icons, previews and downloads one, uplo
     const image = by('icon-preview-image');
 
     await expect.soft(image).toHaveCSS('image-rendering', 'pixelated');
-    expect
-      .soft(
-        await image.evaluate((element) => [
+    // Polled, because the image loads after the dialog shows.
+    await expect
+      .configure({ soft: true })
+      .poll(() =>
+        image.evaluate((element) => [
           element.naturalWidth,
           element.naturalHeight,
           element.getBoundingClientRect().width,

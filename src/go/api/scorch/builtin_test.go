@@ -184,10 +184,8 @@ func TestSOHContextAndBackground(t *testing.T) {
 		}
 	}
 
-	for stage, names := range backgrounded {
-		if _, ok := names["exp/"+string(stage)+"/soh-bg"]; ok {
-			t.Errorf("backgrounded[%s] keeps soh-bg after its end stage", stage)
-		}
+	if left := backgroundStages(); len(left) != 0 {
+		t.Errorf("background stages after their end stages = %v, want none", left)
 	}
 }
 
@@ -350,17 +348,16 @@ func TestPauseInBackground(t *testing.T) {
 			t.Errorf("background Pause.%s() error = %v, want nil", stages[0], err)
 		}
 
-		name := "exp/" + string(stages[0]) + "/pause-bg"
-		if _, ok := backgrounded[stages[0]][name]; !ok {
-			t.Errorf("after background Pause.%s(), backgrounded[%s] has no %s", stages[0], stages[0], name)
+		if diff := cmp.Diff([]string{string(stages[0]) + " pause-bg"}, backgroundStages()); diff != "" {
+			t.Errorf("after background Pause.%s(), background stages mismatch (-want +got):\n%s", stages[0], diff)
 		}
 
 		if err := end(context.Background()); err != nil {
 			t.Errorf("background Pause.%s() error = %v, want nil", stages[1], err)
 		}
 
-		if _, ok := backgrounded[stages[0]][name]; ok {
-			t.Errorf("after Pause.%s(), backgrounded[%s] keeps %s", stages[1], stages[0], name)
+		if left := backgroundStages(); len(left) != 0 {
+			t.Errorf("after Pause.%s(), background stages = %v, want none", stages[1], left)
 		}
 	}
 }
@@ -422,7 +419,7 @@ func TestBreakWithTap(t *testing.T) {
 			status:    scorchmd.ScorchStatus{Taps: map[string]*tap.Tap{"other": {Name: "x"}}},
 			wantCalls: 2, wantTaps: []string{"brk", "other"},
 		},
-		"no SCORCH status": {wantErr: true, wantCalls: 2},
+		"no SCORCH status": {wantErr: true, wantCalls: 0},
 		"tap not created": {
 			status: scorchmd.ScorchStatus{}, tapErr: errors.New("no bridge"),
 			wantErr: true, wantCalls: 2,

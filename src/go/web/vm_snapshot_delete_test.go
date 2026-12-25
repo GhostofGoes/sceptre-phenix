@@ -33,6 +33,10 @@ func TestDeleteVMSnapshot(t *testing.T) {
 			wantStatus: http.StatusNoContent, wantDeleted: []string{"exp/files/a__before.hdd", "exp/files/a__before.state"},
 		},
 		{
+			name: "a name with a dot, as the list gives it", snapshot: "a__v1.2", role: "exp/a",
+			wantStatus: http.StatusNoContent, wantDeleted: []string{"exp/files/a__v1.2.hdd", "exp/files/a__v1.2.state"},
+		},
+		{
 			name: "a snapshot that a running VM does not use", snapshot: snapFiles, running: true, disk: "/images/a.qc2",
 			role: "exp/a", wantStatus: http.StatusNoContent,
 			wantDeleted: []string{"exp/files/a__before.hdd", "exp/files/a__before.state"},
@@ -56,7 +60,9 @@ func TestDeleteVMSnapshot(t *testing.T) {
 			useTestStore(t, namedExperiment(t, "exp", started, diskVM("a", "a.qc2"), diskVM("b", "a.qc2")))
 			useTestMM(t, &testMM{vms: mm.VMs{{Name: "a", Disk: tc.disk, Running: tc.running}}})
 
-			files := useTestFiles(t, "a__before.hdd", "a__before.state", "b__before.hdd", "b__before.state", "a__after.hdd")
+			files := useTestFiles(t,
+				"a__before.hdd", "a__before.state", "b__before.hdd", "b__before.state", "a__after.hdd", "a__v1.2.hdd", "a__v1.2.state",
+			)
 
 			vmName := "a"
 			if tc.name == "a VM the topology lacks" {

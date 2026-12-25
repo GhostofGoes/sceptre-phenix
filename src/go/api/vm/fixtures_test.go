@@ -14,6 +14,8 @@ const (
 
 	// startTime is the start time of a running experiment.
 	startTime = "2026-08-26T00:00:00Z"
+	// dryRunTime is the start time of a dry run, whose VMs minimega does not have.
+	dryRunTime = startTime + "-DRYRUN"
 )
 
 // errAny is the wanted error of a case that expects an error of any kind.

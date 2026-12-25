@@ -102,14 +102,14 @@ func supported(ctx context.Context) error {
 	return nil
 }
 
-// runningExperiment returns the experiment exp, and whether it runs.
+// runningExperiment returns the experiment exp, and whether minimega runs it.
 func runningExperiment(exp string) (*types.Experiment, bool, error) {
 	stored, err := experiment.Get(exp)
 	if err != nil {
 		return nil, false, fmt.Errorf("getting experiment %s: %w", exp, err)
 	}
 
-	return stored, stored.Running(), nil
+	return stored, stored.Launched(), nil
 }
 
 // live returns the experiment captures that minimega lists for exp, sorted by ID, and the start time of exp's run. A

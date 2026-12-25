@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"maps"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,11 +20,14 @@ import (
 	"phenix/store"
 	"phenix/store/storetest"
 	"phenix/types"
+	"phenix/util/common"
 	dct "phenix/util/diskchain/diskchaintest"
 	"phenix/util/file"
+	"phenix/util/freshness"
 	"phenix/util/mm"
 	"phenix/util/mm/mmtest"
 	"phenix/util/notes"
+	"phenix/util/plog/plogtest"
 )
 
 // launchMM is the minimega client phenix uses, sent to the fake minimega of mmtest, with head node "head".
@@ -113,10 +118,20 @@ func useLaunchMM(t *testing.T, replies launchReplies) func() []mmtest.Command {
 	})
 }
 
-// defaultLaunchReplies are the fake minimega's answers that place VM a on host node1 and VLAN EXP-1 at 101.
-func defaultLaunchReplies() launchReplies {
+// defaultLaunchReplies are the fake minimega's answers that hold the VMs vms, a when there are none given, on host
+// node1 and VLAN EXP-1 at 101.
+func defaultLaunchReplies(vms ...string) launchReplies {
+	if len(vms) == 0 {
+		vms = []string{"a"}
+	}
+
+	rows := make([][]string, len(vms))
+	for i, vm := range vms {
+		rows[i] = []string{"node1", vm, "RUNNING", "{}"}
+	}
+
 	return launchReplies{
-		"vm info": {mmtest.Tabular("node1", []string{"host", "name"}, []string{"node1", "a"})},
+		"vm info": {mmtest.Tabular("node1", []string{"host", "name", "state", "tags"}, rows...)},
 		"vlans":   {mmtest.Tabular("head", []string{"namespace", "alias", "vlan"}, []string{"exp", "EXP-1", "101"})},
 	}
 }
@@ -278,7 +293,7 @@ func TestStartLaunchesTheExperiment(t *testing.T) { //nolint:paralleltest // rep
 		name     string
 		gre      bool
 		nodes    func(image string) []map[string]any
-		launches []mmtest.Command // the commands from vm launch to vm info, not included
+		launches []mmtest.Command // the commands from vm launch to vm info, not included; with gre, the bridge comes after
 		info     []string
 	}{
 		{
@@ -298,7 +313,7 @@ func TestStartLaunchesTheExperiment(t *testing.T) { //nolint:paralleltest // rep
 					{"type": "VirtualMachine", "general": map[string]any{"hostname": "out"}, "external": true},
 				}
 			},
-			launches: []mmtest.Command{ns("vm launch"), ns("vm start a"), ns("ns bridge br-exp gre")},
+			launches: []mmtest.Command{ns("vm launch"), ns("vm start a")},
 			info:     []string{"1 VM delayed - to be started by user: b"},
 		},
 		{
@@ -322,8 +337,20 @@ func TestStartLaunchesTheExperiment(t *testing.T) { //nolint:paralleltest // rep
 			nodes := tc.nodes(launchImage(t))
 			base := storeLaunchExperiment(t, map[string]any{"useGREMesh": tc.gre, "defaultBridge": "br-exp"}, nodes...)
 
+			var vms, snapshots []string
+
+			hosts := make(map[string]string)
+
+			for _, n := range nodes {
+				if n["external"] == nil {
+					vm := n["general"].(map[string]any)["hostname"].(string)
+					vms, snapshots = append(vms, vm), append(snapshots, "head_exp_"+vm+"_snapshot")
+					hosts[vm] = "node1"
+				}
+			}
+
 			files := useDeletedFiles(t)
-			received := useLaunchMM(t, defaultLaunchReplies())
+			received := useLaunchMM(t, defaultLaunchReplies(vms...))
 			started := countHooks(t, "start")
 
 			ctx := notes.Context(t.Context(), false)
@@ -332,21 +359,19 @@ func TestStartLaunchesTheExperiment(t *testing.T) { //nolint:paralleltest // rep
 				t.Fatalf("Start(exp) error = %v", err)
 			}
 
-			var snapshots []string
-			for _, n := range nodes {
-				if n["external"] == nil {
-					snapshots = append(snapshots, "head_exp_"+n["general"].(map[string]any)["hostname"].(string)+"_snapshot")
-				}
+			commands := append([]mmtest.Command{ns("read " + base + "/mm_files/exp.mm")}, tc.launches...)
+			commands = append(commands, ns("vm info"))
+
+			if tc.gre {
+				commands = append(commands, ns("ns bridge br-exp gre"))
 			}
 
-			commands := append([]mmtest.Command{ns("read " + base + "/mm_files/exp.mm")}, tc.launches...)
-
 			want := launched{
-				Commands:  append(commands, ns("vm info"), ns("vlans")),
+				Commands:  append(commands, ns("vlans")),
 				Deleted:   append([]string{"exp/miniccc_responses"}, snapshots...),
 				Info:      tc.info,
 				Running:   true,
-				Schedules: map[string]string{"a": "node1"},
+				Schedules: hosts,
 				VLANs:     map[string]int{"EXP-1": 101},
 				Hooks:     1,
 			}
@@ -389,6 +414,34 @@ func TestStartUndoesAFailedStep(t *testing.T) { //nolint:paralleltest // replace
 			replies:  launchReplies{"vm launch": failed},
 			wantErr:  "launching experiment VMs: launching VMs: 1 error occurred:\n\t* boom\n\n",
 			wantLast: "clear namespace exp",
+		},
+		{
+			name:     "listing the launched VMs",
+			replies:  launchReplies{"vm info": failed},
+			wantErr:  "checking the launched VMs: listing the VMs in namespace exp: boom",
+			wantLast: "clear namespace exp",
+		},
+		{
+			name: "a VM in the ERROR state",
+			replies: launchReplies{"vm info": {mmtest.Tabular("node1", []string{"host", "name", "state", "tags"},
+				[]string{"node1", "a", "ERROR", `{"error":"unable to launch: no such device"}`})}},
+			wantErr: "launching experiment VMs: 1 error occurred:\n\t* VM a is in the ERROR state: " +
+				"unable to launch: no such device\n\n",
+			wantLast: "clear namespace exp",
+		},
+		{
+			name:     "a VM minimega does not hold",
+			replies:  launchReplies{"vm info": {mmtest.Tabular("node1", []string{"host", "name", "state", "tags"})}},
+			wantErr:  "launching experiment VMs: 1 error occurred:\n\t* minimega did not launch VM a\n\n",
+			wantLast: "clear namespace exp",
+		},
+		{
+			name: "a VM in the ERROR state, with minimega errors as warnings",
+			replies: launchReplies{"vm info": {mmtest.Tabular("node1", []string{"host", "name", "state", "tags"},
+				[]string{"node1", "a", "ERROR", "{}"})}},
+			asWarn:   true,
+			wantLast: "vlans",
+			warnings: []string{"VM a is in the ERROR state, without a reason from minimega"},
 		},
 		{
 			name:    "creating the GRE bridge",
@@ -465,6 +518,24 @@ func TestStartUndoesAFailedStep(t *testing.T) { //nolint:paralleltest // replace
 				t.Errorf("Start(exp) sent last %q, want %q", got, tc.wantLast)
 			}
 
+			// a start deletes the snapshots of an earlier one, and its own once it cleared the namespace
+			wantDeletes := map[bool]int{true: 2, false: 1}[tc.wantLast == "clear namespace exp"]
+			if tc.deleteErr != nil {
+				wantDeletes = 0
+			}
+
+			deletes := 0
+
+			for _, name := range files.files() {
+				if name == "head_exp_a_snapshot" {
+					deletes++
+				}
+			}
+
+			if deletes != wantDeletes {
+				t.Errorf("Start(exp) deleted the snapshot of a %d times, want %d", deletes, wantDeletes)
+			}
+
 			got := notes.Warnings(ctx, true)
 			warnings := make([]string, 0, len(got))
 
@@ -502,7 +573,7 @@ func TestStartStartsATimerDelayedVM(t *testing.T) { //nolint:paralleltest // rep
 	)
 
 	files := useDeletedFiles(t)
-	received := useLaunchMM(t, defaultLaunchReplies())
+	received := useLaunchMM(t, defaultLaunchReplies("a", "c"))
 	started := countHooks(t, "start")
 
 	ctx := notes.Context(t.Context(), false)
@@ -522,7 +593,7 @@ func TestStartStartsATimerDelayedVM(t *testing.T) { //nolint:paralleltest // rep
 			"Time delayed VM c started",
 		},
 		Running:   true,
-		Schedules: map[string]string{"a": "node1"},
+		Schedules: map[string]string{"a": "node1", "c": "node1"},
 		VLANs:     map[string]int{"EXP-1": 101},
 		Hooks:     1,
 	}
@@ -535,6 +606,80 @@ func TestStartStartsATimerDelayedVM(t *testing.T) { //nolint:paralleltest // rep
 	vlans := experimentNamed(t, "exp").Spec.VLANs()
 	if gotMin, gotMax := vlans.Min(), vlans.Max(); gotMin != 200 || gotMax != 300 {
 		t.Errorf("stored VLAN range = %d-%d, want 200-300", gotMin, gotMax)
+	}
+}
+
+// A start that waits for its delayed VMs is stored before it waits, so the experiment reads as running and can be
+// stopped. When a delayed VM does not start, or the start is canceled, the experiment is stopped again.
+func TestStartIsStoredWhileItWaitsForADelayedVM(t *testing.T) { //nolint:paralleltest // replaces package globals
+	tests := map[string]struct {
+		start  []*minicli.Response // minimega's answer to the start of the delayed VM
+		cancel bool                // whether the start is canceled as minimega starts the VM
+		want   bool                // whether the experiment runs after the start
+	}{
+		"the VM starts":         {start: nil, want: true},
+		"the VM does not start": {start: []*minicli.Response{mmtest.Error("node1", "boom")}, want: false},
+		"the start is canceled": {start: []*minicli.Response{mmtest.Error("node1", "boom")}, cancel: true, want: false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			storetest.Use(t)
+
+			image := launchImage(t)
+			storeLaunchExperiment(t, nil,
+				launchNode("a", image, nil),
+				launchNode("c", image, map[string]any{"delay": map[string]any{"timer": "1ms"}}),
+			)
+
+			useDeletedFiles(t)
+			useLaunchMM(t, nil)
+
+			ctx, cancel := context.WithCancel(notes.Context(t.Context(), false))
+			defer cancel()
+
+			var (
+				mu      sync.Mutex
+				running bool
+				replies = defaultLaunchReplies("a", "c")
+			)
+
+			received := mmtest.Use(t, func(cmd mmtest.Command) []*minicli.Response {
+				if cmd.Base != "vm start c" {
+					return replies[cmd.Base]
+				}
+
+				mu.Lock()
+				defer mu.Unlock()
+
+				running = Running("exp")
+
+				if tc.cancel {
+					cancel()
+				}
+
+				return tc.start
+			})
+
+			if err := Start(ctx, StartWithName("exp")); (err == nil) != tc.want {
+				t.Errorf("Start(exp) error = %v, want an error: %t", err, !tc.want)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if !running {
+				t.Error("the stored experiment did not run while its delayed VM started")
+			}
+
+			if got := Running("exp"); got != tc.want {
+				t.Errorf("experiment running after Start(exp) = %t, want %t", got, tc.want)
+			}
+
+			if got, want := mmtest.Count(received(), "clear namespace"), map[bool]int{true: 0, false: 1}[tc.want]; got != want {
+				t.Errorf("Start(exp) cleared the namespace %d times, want %d", got, want)
+			}
+		})
 	}
 }
 
@@ -587,7 +732,7 @@ func TestStartRunsPostLaunchAppsBeforeTheDelayedVMs(t *testing.T) { //nolint:par
 	)
 
 	useDeletedFiles(t)
-	received = useLaunchMM(t, defaultLaunchReplies())
+	received = useLaunchMM(t, defaultLaunchReplies("a", "c"))
 
 	if err := Start(notes.Context(t.Context(), false), StartWithName("exp")); err != nil {
 		t.Fatalf("Start(exp) error = %v", err)
@@ -597,7 +742,7 @@ func TestStartRunsPostLaunchAppsBeforeTheDelayedVMs(t *testing.T) { //nolint:par
 		Commands: []mmtest.Command{
 			ns("read " + base + "/mm_files/exp.mm"), ns("vm launch"), ns("vm start a"), ns("vm info"), ns("vlans"),
 		},
-		Schedules: map[string]string{"a": "node1"},
+		Schedules: map[string]string{"a": "node1", "c": "node1"},
 		VLANs:     map[string]int{"EXP-1": 101},
 	}
 
@@ -615,12 +760,12 @@ func TestStartWithAnErrorChannelWaitsInTheBackground(t *testing.T) { //nolint:pa
 	storeLaunchExperiment(t, nil,
 		launchNode("a", image, nil),
 		launchNode("c", image, map[string]any{"delay": map[string]any{
-			"c2": []any{map[string]any{"hostname": ""}, map[string]any{"hostname": "a"}},
+			"c2": []any{map[string]any{"hostname": "a"}},
 		}}),
 	)
 
 	useDeletedFiles(t)
-	useLaunchMM(t, defaultLaunchReplies())
+	useLaunchMM(t, defaultLaunchReplies("a", "c"))
 
 	ctx, cancel := context.WithCancel(notes.Context(t.Context(), false))
 	defer cancel()
@@ -653,7 +798,6 @@ func TestStartWithAnErrorChannelWaitsInTheBackground(t *testing.T) { //nolint:pa
 		t.Errorf("errors sent after the start was canceled = %v, want one wrapping context.Canceled", got)
 	}
 
-	// a C2 delay with no hostname is left out of the note
 	wantInfo := []string{
 		"1 VM delayed - will be started when C2 is active on other VMs: c (after a)",
 		"Waiting for delayed VMs to be started...",
@@ -713,6 +857,122 @@ func TestStopDeletesTheSnapshots(t *testing.T) { //nolint:paralleltest // replac
 
 			if experimentNamed(t, "exp").Running() {
 				t.Error("experiment running after Stop(exp), want it stopped")
+			}
+		})
+	}
+}
+
+// suffixMM is launchMM with the cluster hosts given.
+type suffixMM struct {
+	launchMM
+
+	hosts mm.Hosts
+	err   error
+}
+
+func (m suffixMM) GetClusterHostsObserved(context.Context, bool, bool) (mm.Hosts, freshness.Observation, error) {
+	return m.hosts, freshness.Observed(time.Now()), m.err
+}
+
+// The minimega script schedules a VM on the host by the name minimega has for it, and the stored schedule keeps the
+// name it had.
+func TestStartSchedulesOnMinimegasHostName(t *testing.T) { //nolint:paralleltest // replaces package globals
+	original := common.HostnameSuffixes
+
+	t.Cleanup(func() { common.HostnameSuffixes = original }) //nolint:reassign // restore
+
+	const suffixes = "-minimega,-phenix" // the default setting
+
+	hosts := mm.Hosts{{Name: "node1", OwnName: "node1-minimega"}, {Name: "head", OwnName: "head-minimega"}}
+
+	tests := map[string]struct {
+		host   string
+		hosts  mm.Hosts
+		err    error
+		noTrim bool // whether the hostname-suffixes setting is empty
+		dryRun bool
+		want   []string
+		warned map[string]any // the VMs of each host that a warning names
+	}{
+		"name without the suffix":       {host: "node1", hosts: hosts, want: []string{"node1-minimega"}},
+		"dry run":                       {host: "node1", hosts: hosts, dryRun: true, want: []string{"node1-minimega"}},
+		"minimega's name":               {host: "node1-minimega", hosts: hosts, want: []string{"node1-minimega"}},
+		"minimega's name for this node": {host: "localhost", hosts: hosts, want: []string{"localhost"}},
+		"host that did not answer": {
+			host: "node1", hosts: hosts[1:], want: []string{"node1"},
+			warned: map[string]any{"node1": []any{"a"}},
+		},
+		"two hosts with one trimmed name": {
+			host: "node1", hosts: append(mm.Hosts{{Name: "node1", OwnName: "node1-phenix"}}, hosts...), want: []string{"node1"},
+			warned: map[string]any{"node1": []any{"a"}},
+		},
+		"hosts that cannot be read": {host: "node1", err: errors.New("no mesh"), want: []string{"node1"}},
+		"no host":                   {hosts: hosts},
+		"no suffixes set":           {host: "node9", hosts: hosts, noTrim: true, want: []string{"node9"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			storetest.Use(t)
+
+			common.HostnameSuffixes = suffixes //nolint:reassign // test setting
+			if tc.noTrim {
+				common.HostnameSuffixes = "" //nolint:reassign // test setting
+			}
+
+			schedules := map[string]string{"a": tc.host, "old vm": "node9"}
+			base := storeLaunchExperiment(t, map[string]any{"schedules": schedules}, launchNode("a", launchImage(t), nil))
+
+			useDeletedFiles(t)
+			useLaunchMM(t, defaultLaunchReplies())
+
+			mm.DefaultMM = suffixMM{hosts: tc.hosts, err: tc.err} //nolint:reassign // useLaunchMM restores the default
+
+			logs := plogtest.Capture(t)
+
+			err := Start(notes.Context(t.Context(), false), StartWithName("exp"), StartWithDryRun(tc.dryRun))
+			if err != nil {
+				t.Fatalf("Start(exp) error = %v", err)
+			}
+
+			script, err := os.ReadFile(base + "/mm_files/exp.mm")
+			if err != nil {
+				t.Fatalf("os.ReadFile(minimega script) error = %v", err)
+			}
+
+			var got []string
+
+			for line := range strings.Lines(string(script)) {
+				if host, ok := strings.CutPrefix(strings.TrimSpace(line), "vm config schedule "); ok {
+					got = append(got, host)
+				}
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("hosts in the minimega script mismatch (-want +got):\n%s", diff)
+			}
+
+			warned := make(map[string]any)
+
+			for _, record := range logs.Records(t, plogtest.Message(unknownHostMessage)) {
+				host, _ := record["host"].(string)
+				if _, ok := warned[host]; ok {
+					t.Errorf("Start(exp) warned of host %s more than once", host)
+				}
+
+				warned[host] = record["vms"]
+
+				if got, want := record["level"], slog.LevelWarn.String(); got != want {
+					t.Errorf("level of the message for host %s = %v, want %s", host, got, want)
+				}
+			}
+
+			if diff := cmp.Diff(tc.warned, warned, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("hosts that Start(exp) warned of mismatch (-want +got):\n%s", diff)
+			}
+
+			if diff := cmp.Diff(schedules, experimentNamed(t, "exp").Spec.Schedules()); diff != "" {
+				t.Errorf("stored schedules after Start(exp) mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

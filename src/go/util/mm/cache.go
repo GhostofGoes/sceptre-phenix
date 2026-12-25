@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"phenix/util/flight"
+	"phenix/util/mm/mmcli"
 )
 
 // launchTolerance is how far apart two estimates of a VM's launch time (read
@@ -58,6 +59,8 @@ type recentClusterHosts struct {
 	mu    sync.Mutex
 	hosts Hosts
 	at    time.Time // when the run that read hosts started
+	// when the minimega that answered started, see mmcli.Started
+	started time.Time
 }
 
 // vmLaunch identifies one launch of a VM with a snapshot disk. at is zero when
@@ -84,13 +87,14 @@ type snapshotDiskCache struct {
 	entries map[string]snapshotDiskEntry
 }
 
-// get returns the latest list if it is younger than clusterHostsTTL, and when
-// the run that read it started. Callers must not modify it.
+// get returns the latest list if it is younger than clusterHostsTTL and comes
+// from the minimega that runs now, and when the run that read it started.
+// Callers must not modify it.
 func (c *recentClusterHosts) get() (Hosts, time.Time, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.hosts == nil || time.Since(c.at) >= clusterHostsTTL {
+	if c.hosts == nil || time.Since(c.at) >= clusterHostsTTL || !c.started.Equal(mmcli.Started()) {
 		return nil, time.Time{}, false
 	}
 
@@ -108,9 +112,10 @@ func recentHostsFor(diskUsage bool) *recentClusterHosts {
 	return &recentHosts[0]
 }
 
-// put stores a list read by a run started at `at`, unless a later run's list
-// is already stored. hosts must not be modified afterwards.
-func (c *recentClusterHosts) put(hosts Hosts, at time.Time) {
+// put stores a list that a run started at `at` read from the minimega that
+// started at started, unless a later run's list is already stored. hosts must
+// not be modified afterwards.
+func (c *recentClusterHosts) put(hosts Hosts, at, started time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -118,7 +123,7 @@ func (c *recentClusterHosts) put(hosts Hosts, at time.Time) {
 		return
 	}
 
-	c.hosts, c.at = hosts, at
+	c.hosts, c.at, c.started = hosts, at, started
 }
 
 func (launch vmLaunch) key() string {

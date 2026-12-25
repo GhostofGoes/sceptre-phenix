@@ -70,6 +70,9 @@ done
 EOF
 chmod +x /usr/local/bin/phenix-start.sh
 mkdir -p /etc/phenix/startup
+# Ubuntu's grub waits 30 s after a boot that did not end well, which a VM reset looks like. Do not wait.
+mkdir -p /etc/default/grub.d
+echo 'GRUB_RECORDFAIL_TIMEOUT=0' > /etc/default/grub.d/phenix.cfg
 `
 
 const PostbuildGUI = `

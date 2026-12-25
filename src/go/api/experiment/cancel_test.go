@@ -19,7 +19,7 @@ import (
 	"phenix/util/testenv"
 )
 
-// cancelMM is a minimega of no hosts and no VMs, which a user app run reads.
+// cancelMM is a minimega of no hosts and no namespaces, which a user app run reads.
 // Any other mm.MM method panics.
 type cancelMM struct {
 	mm.MM
@@ -29,8 +29,8 @@ func (cancelMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	return nil, nil
 }
 
-func (cancelMM) GetVMInfo(...mm.Option) mm.VMs {
-	return nil
+func (cancelMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return nil, nil
 }
 
 // useBlockingApp puts the user app phenix-app-<name> first on PATH until the

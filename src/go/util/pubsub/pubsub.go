@@ -44,6 +44,15 @@ func Unsubscribe(topic string, ch chan any) {
 	})
 }
 
+// HasSubscribers reports whether anything in this process subscribed to topic,
+// that is, whether a message published to it is received at all.
+func HasSubscribers(topic string) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+
+	return len(subs[topic]) > 0
+}
+
 // Publish sends msg to each subscriber of topic in turn. It waits for each
 // subscriber to read msg or to unsubscribe.
 func Publish(topic string, msg any) {

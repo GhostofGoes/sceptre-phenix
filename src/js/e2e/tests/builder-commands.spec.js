@@ -102,6 +102,9 @@ async function openDraftByName(page, builder, name) {
   const commands = palette(page);
 
   await builder.open();
+  // Until the drafts are listed, the palette offers only a search of the
+  // templates for the name.
+  await expect(page.getByTestId(`draft-open-${draft.id}`)).toBeVisible();
 
   // The landing's Commands button shows the platform's key, and opens the
   // palette on the landing's commands.
@@ -586,6 +589,11 @@ test.describe('default keys', () => {
         await expect
           .soft(button)
           .toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+S');
+        // The editor moves focus to its heading as it opens. A tooltip shows
+        // for a pointer that moved after that.
+        await expect(
+          page.getByRole('heading', { level: 1, name: /– Builder$/ }),
+        ).toBeFocused();
         await button.hover();
         await expect
           .soft(tooltip)

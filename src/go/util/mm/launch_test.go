@@ -216,16 +216,19 @@ func launchAllBatchable(names []string) bool {
 }
 
 // GetLaunchProgress counts the VMs it is given that minimega lists with a process or in a state other than
-// BUILDING, on every node. It leaves out delayed VMs it is not given, and reports a node that cannot answer.
+// BUILDING, on every node. It leaves out delayed VMs it is not given, and reports a node that cannot answer. It asks
+// about a namespace only when minimega has it, because the question would create it.
 func TestGetLaunchProgress(t *testing.T) { //nolint:paralleltest // shares the fake minimega
 	header := []string{"name", "state", "pid"}
 
 	for name, tc := range map[string]struct {
 		info    []*minicli.Response // the answer to `vm info`, one per node
+		absent  bool                // minimega does not have the namespace
 		vms     []string
 		want    int
 		wantErr bool
 	}{
+		"counts nothing, and asks nothing, without the namespace": {absent: true, vms: []string{"a"}, want: 0},
 		"counts a VM with a process": {
 			info: []*minicli.Response{mmtest.Tabular("head", header, []string{"a", "BUILDING", "41"}, []string{"b", "BUILDING", "0"})},
 			vms:  []string{"a", "b"},
@@ -260,11 +263,16 @@ func TestGetLaunchProgress(t *testing.T) { //nolint:paralleltest // shares the f
 	} {
 		t.Run(name, func(t *testing.T) {
 			received := useFakeMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
-				if cmd.Base == vmInfoCmd {
+				switch {
+				case cmd.Base == vmInfoCmd:
 					return tc.info
+				case cmd.Base == "namespace" && !tc.absent:
+					return []*minicli.Response{namespaceRows("minimega", "exp")}
+				case cmd.Base == "namespace":
+					return []*minicli.Response{namespaceRows("minimega")}
+				default:
+					return nil
 				}
-
-				return nil
 			})
 
 			got, err := (Minimega{}).GetLaunchProgress(t.Context(), "exp", tc.vms)
@@ -276,8 +284,76 @@ func TestGetLaunchProgress(t *testing.T) { //nolint:paralleltest // shares the f
 				t.Errorf("GetLaunchProgress(exp, %q) = %d, want %d", tc.vms, got, tc.want)
 			}
 
-			if diff := cmp.Diff([]string{vmInfoCmd}, mmtest.Bases(received())); diff != "" {
+			want := []string{"namespace", vmInfoCmd}
+			if tc.absent {
+				want = want[:1]
+			}
+
+			if diff := cmp.Diff(want, mmtest.Bases(received())); diff != "" {
 				t.Errorf("GetLaunchProgress(exp, %q) sent commands mismatch (-want +got):\n%s", tc.vms, diff)
+			}
+		})
+	}
+}
+
+// namespaceRows is minimega's answer to `namespace` with these namespaces.
+func namespaceRows(names ...string) *minicli.Response {
+	rows := make([][]string, len(names))
+	for i, name := range names {
+		rows[i] = []string{name, "", "false"}
+	}
+
+	return mmtest.Tabular("head", []string{"namespace", "vlans", "active"}, rows...)
+}
+
+// GetVMLaunches reads how each VM was launched: a VM in the ERROR state failed, with the reason of its error tag, on
+// whatever node it is. A node that cannot answer is an error, not a namespace without its VMs.
+func TestGetVMLaunches(t *testing.T) { //nolint:paralleltest // shares the fake minimega
+	header := []string{"host", "name", "state", "tags"}
+
+	for name, tc := range map[string]struct {
+		info    []*minicli.Response
+		want    map[string]VMLaunch
+		wantErr bool
+	}{
+		"VMs of two nodes": {
+			info: []*minicli.Response{
+				mmtest.Tabular("compute1", header, []string{"compute1", "a", "RUNNING", "{}"}),
+				mmtest.Tabular("compute2", header,
+					[]string{"compute2", "b", "ERROR", `{"error":"unable to launch: no such disk"}`},
+					[]string{"compute2", "c", "ERROR", "not JSON"},
+				),
+			},
+			want: map[string]VMLaunch{
+				"a": {Host: "compute1"},
+				"b": {Host: "compute2", Failed: true, Reason: "unable to launch: no such disk"},
+				"c": {Host: "compute2", Failed: true},
+			},
+		},
+		"no VMs": {info: []*minicli.Response{mmtest.Tabular("head", header)}, want: map[string]VMLaunch{}},
+		"a node that cannot answer": {
+			info: []*minicli.Response{
+				mmtest.Tabular("compute1", header, []string{"compute1", "a", "RUNNING", "{}"}), mmtest.Error("compute2", "boom"),
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useFakeMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
+				if cmd.Base == vmInfoCmd {
+					return tc.info
+				}
+
+				return nil
+			})
+
+			got, err := (Minimega{}).GetVMLaunches(NS("exp"), Context(t.Context()))
+			if (err != nil) != tc.wantErr {
+				t.Errorf("GetVMLaunches(exp) error = %v, want error %t", err, tc.wantErr)
+			}
+
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("GetVMLaunches(exp) mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

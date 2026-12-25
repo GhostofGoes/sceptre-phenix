@@ -238,7 +238,7 @@ func TestExpCmdAllWaitForTheScheduledApps(t *testing.T) { //nolint:paralleltest 
 		{
 			name: "start",
 			run: func(ctx context.Context, experiments []types.Experiment) error {
-				return startExperiments(ctx, experiments, opts)
+				return startExperiments(ctx, experiments, true, opts)
 			},
 		},
 		{

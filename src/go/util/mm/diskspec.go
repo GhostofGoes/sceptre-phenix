@@ -55,6 +55,24 @@ func DiskSpecPath(spec string) (string, error) {
 	return d.path, err
 }
 
+// DiskSpecWithPath returns spec, the disk spec of a VM, for the disk image at
+// path: it keeps the interface and the cache mode, which is writeback when spec
+// does not set it. An empty spec, of a VM without a disk, sets neither.
+func DiskSpecWithPath(spec, path string) (string, error) {
+	var d diskSpec
+
+	if spec != "" {
+		var err error
+		if d, err = parseDiskSpec(spec); err != nil {
+			return "", err
+		}
+	}
+
+	d.path, d.cache = path, cmp.Or(d.cache, "writeback")
+
+	return d.String(), nil
+}
+
 // parseDiskSpecs parses the space-separated disk specs of a VM, as `vm info`
 // shows them in its disks column.
 func parseDiskSpecs(disks string) ([]diskSpec, error) {
@@ -135,9 +153,9 @@ type redeployDisks struct {
 // planRedeployDisks returns how a redeploy changes the disks of a VM, from
 // the VM's disks column and the new disk spec. Only the first disk changes. It
 // keeps the interface and cache mode of the old first disk that the new spec
-// does not set. With injects (also true for deletions), the first disk of a VM
-// deployed with a snapshot keeps its path and gets a new snapshot of the new disk.
-func planRedeployDisks(disks, disk string, injects bool) (redeployDisks, error) {
+// does not set. With rebuild, the first disk of a VM deployed with a snapshot
+// keeps its path and gets a new snapshot of the new disk.
+func planRedeployDisks(disks, disk string, rebuild bool) (redeployDisks, error) {
 	var plan redeployDisks
 
 	newDisk, err := parseDiskSpec(disk)
@@ -157,7 +175,7 @@ func planRedeployDisks(disks, disk string, injects bool) (redeployDisks, error) 
 		first.cache = cmp.Or(newDisk.cache, old[0].cache)
 	}
 
-	if injects && len(old) > 0 && strings.Contains(filepath.Base(old[0].path), "_snapshot") {
+	if rebuild && len(old) > 0 && strings.Contains(filepath.Base(old[0].path), "_snapshot") {
 		plan.snapshot = filepath.Base(old[0].path)
 		plan.source = newDisk.path
 		first.path = old[0].path

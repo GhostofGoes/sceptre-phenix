@@ -50,9 +50,20 @@ func PopulateObservedRuntime(ctx context.Context, exp *types.Experiment) error {
 		return fmt.Errorf("getting cluster hosts: %w", err)
 	}
 
-	vms, observed := mm.GetVMInfoObserved(mm.NS(exp.Spec.ExperimentName()), mm.Context(ctx))
-	if !observed.Known {
-		return errors.Join(ErrRuntimeUnknown, observed.Err)
+	exists, err := mm.HasNamespace(ctx, exp.Spec.ExperimentName())
+	if err != nil {
+		return errors.Join(ErrRuntimeUnknown, err)
+	}
+
+	var vms mm.VMs
+
+	if exists {
+		read, observed := mm.GetVMInfoObserved(mm.NS(exp.Spec.ExperimentName()), mm.Context(ctx))
+		if !observed.Known {
+			return errors.Join(ErrRuntimeUnknown, observed.Err)
+		}
+
+		vms = read
 	}
 
 	exp.Hosts = hosts
@@ -94,11 +105,23 @@ func populateStageRuntime(ctx context.Context, exp *types.Experiment) error {
 }
 
 // readRuntime reads the schedulable hosts, without their disk usage, and the
-// experiment's VMs. The host read gives up once ctx is done.
+// experiment's VMs. The host read gives up once ctx is done. An experiment
+// without a minimega namespace has no VMs: before its launch, after a failed
+// start and in a dry run. Asking minimega for its VMs would create the
+// namespace, with the cluster hosts of that moment.
 func readRuntime(ctx context.Context, exp *types.Experiment) (mm.Hosts, mm.VMs, error) {
 	cluster, _, err := mm.GetClusterHostsObserved(ctx, true, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("getting cluster hosts: %w", err)
+	}
+
+	exists, err := mm.HasNamespace(ctx, exp.Spec.ExperimentName())
+	if err != nil {
+		return nil, nil, fmt.Errorf("checking for the VMs of experiment %s: %w", exp.Spec.ExperimentName(), err)
+	}
+
+	if !exists {
+		return cluster, nil, nil
 	}
 
 	return cluster, mm.GetVMInfo(mm.NS(exp.Spec.ExperimentName())), nil

@@ -107,7 +107,7 @@
               ]
             },
             "max": {
-              "description": "Highest VLAN ID available to the experiment.",
+              "description": "The VLAN range's max, 1-4094 and not below min; minimega assigns VLAN IDs below it, never the max itself.",
               "examples": [
                 1
               ],
@@ -115,7 +115,7 @@
               "type": "integer"
             },
             "min": {
-              "description": "Lowest VLAN ID available to the experiment.",
+              "description": "The VLAN range's min, the first VLAN ID minimega may assign, 1-4094; set it with max, or leave both 0 for minimega's default pool.",
               "examples": [
                 1
               ],
@@ -1813,6 +1813,7 @@
                 "examples": [
                   "foo.xml"
                 ],
+                "minLength": 1,
                 "title": "Source",
                 "type": "string"
               }
@@ -2313,10 +2314,10 @@
           "type": "integer"
         },
         "device": {
-          "default": "/dev/ttyS0",
-          "description": "Serial device the guest uses, such as /dev/ttyS0.",
+          "default": "/dev/ttyphenix0",
+          "description": "Serial device the guest uses, such as /dev/ttyphenix0. The serial app replaces the file at this path, so avoid real devices such as /dev/ttyS0.",
           "examples": [
-            "/dev/ttyS0"
+            "/dev/ttyphenix0"
           ],
           "title": "Device",
           "type": "string"

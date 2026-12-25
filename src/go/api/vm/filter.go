@@ -23,7 +23,7 @@ func FilterVMs(ctx context.Context, expName, filter string) ([]string, error) {
 		return []string{}, nil
 	}
 
-	vms, err := List(ctx, expName)
+	vms, err := listReported(ctx, expName)
 	if err != nil {
 		return nil, fmt.Errorf("listing the VMs of experiment %s: %w", expName, err)
 	}

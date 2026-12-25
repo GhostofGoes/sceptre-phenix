@@ -867,22 +867,6 @@ func TestReadStoreConfigs(t *testing.T) {
 	}
 }
 
-// escapeMount escapes s as /proc/mounts does: space, tab, newline and backslash as octal.
-func escapeMount(s string) string {
-	var b strings.Builder
-
-	for i := range len(s) {
-		switch c := s[i]; c {
-		case ' ', '\t', '\n', '\\':
-			fmt.Fprintf(&b, `\%03o`, c)
-		default:
-			b.WriteByte(c)
-		}
-	}
-
-	return b.String()
-}
-
 // The parsers of host files read back what they are given, and never panic on other input. scriptKeyring gives the
 // first absolute keyring path of a script, or "".
 func TestHostParsersProperty(t *testing.T) {
@@ -890,11 +874,6 @@ func TestHostParsersProperty(t *testing.T) {
 
 	rapid.Check(t, func(t *rapid.T) {
 		s := rapid.String().Draw(t, "s")
-		if got := unescapeMount(escapeMount(s)); got != s {
-			t.Fatalf("unescapeMount(escapeMount(%q)) = %q", s, got)
-		}
-
-		_ = unescapeMount(s)
 
 		name := rapid.StringMatching(`[A-Za-z0-9_.-]{1,15}`)
 		bridges := rapid.SliceOf(name).Draw(t, "bridges")

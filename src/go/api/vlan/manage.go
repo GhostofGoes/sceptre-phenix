@@ -11,6 +11,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/store"
 	"phenix/types"
+	v1 "phenix/types/version/v1"
 	"phenix/util/mm"
 )
 
@@ -203,6 +204,10 @@ func ChangeRange(ctx context.Context, view View, name string, lo, hi int, force 
 		return fmt.Errorf("%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalid, lo, hi, MinID, MaxID)
 	}
 
+	if err := v1.CheckVLANRangeNotEmpty(lo, hi); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
 	exp, err := stoppedExperiment(name)
 	if err != nil {
 		return err
@@ -262,7 +267,7 @@ func PinLive(ctx context.Context, name string) (map[string]int, error) {
 		return nil, err
 	}
 
-	if !exp.Running() {
+	if !exp.Launched() {
 		return nil, fmt.Errorf("%w: start experiment %s first", ErrNotRunning, name)
 	}
 

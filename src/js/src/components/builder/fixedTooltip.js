@@ -81,7 +81,9 @@ function within(rect, x, y) {
 // Where and when the pointer last moved. A mouseenter with no pointermove near
 // it came from scrolling or a closed dialog, so it shows nothing. Chromium
 // sends the pointermove after mouseenter, and Firefox before it, or a frame
-// later when the pointer comes from outside the page.
+// later when the pointer comes from outside the page. On a slow page, Firefox
+// holds a pointermove for the length of a frame and then sends both events
+// together. So their times can be far apart, and when they arrived counts too.
 const MOVE_WINDOW_MS = 100;
 let lastPointer = null;
 let lastFocus = -Infinity;
@@ -102,6 +104,7 @@ function trackPointer() {
         x: event.clientX,
         y: event.clientY,
         time: event.timeStamp,
+        arrived: performance.now(),
       };
       awaitingMove.forEach((waiting) => waiting());
     },
@@ -118,10 +121,11 @@ function trackPointer() {
 
 // Whether the pointer moved when the mouseenter happened, and after focus
 // last moved.
-function pointerMovedAt(time) {
+function pointerMovedAt({ time, arrived }) {
   return (
     lastPointer !== null &&
-    Math.abs(lastPointer.time - time) <= MOVE_WINDOW_MS &&
+    (Math.abs(lastPointer.time - time) <= MOVE_WINDOW_MS ||
+      Math.abs(lastPointer.arrived - arrived) <= MOVE_WINDOW_MS) &&
     lastPointer.time > lastFocus
   );
 }
@@ -129,20 +133,20 @@ function pointerMovedAt(time) {
 // Whether the pointer moved to where the mouseenter happened, when it did,
 // and after focus last moved. Within a pixel: a pointer event's position
 // has fractions, a mouse event's does not.
-function pointerMovedTo({ x, y, time }) {
+function pointerMovedTo(at) {
   return (
-    pointerMovedAt(time) &&
-    Math.abs(lastPointer.x - x) < 1 &&
-    Math.abs(lastPointer.y - y) < 1
+    pointerMovedAt(at) &&
+    Math.abs(lastPointer.x - at.x) < 1 &&
+    Math.abs(lastPointer.y - at.y) < 1
   );
 }
 
 // Runs `then` when a pointermove on the control comes within MOVE_WINDOW_MS
 // of the mouseenter. Firefox can give that move another position.
-function awaitMove(control, time, then) {
+function awaitMove(control, at, then) {
   let timer = null;
   const waiting = () => {
-    if (pointerMovedAt(time) && control?.matches?.(':hover')) {
+    if (pointerMovedAt(at) && control?.matches?.(':hover')) {
       clearTimeout(timer);
       awaitingMove.delete(waiting);
       then();
@@ -166,7 +170,12 @@ export function whenPointed(event, show) {
   }
 
   const control = event.currentTarget;
-  const at = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+  const at = {
+    x: event.clientX,
+    y: event.clientY,
+    time: event.timeStamp,
+    arrived: performance.now(),
+  };
 
   const showUnlessOnTip = () => {
     const onTip = [
@@ -182,7 +191,7 @@ export function whenPointed(event, show) {
     if (pointerMovedTo(at)) {
       showUnlessOnTip();
     } else {
-      awaitMove(control, at.time, showUnlessOnTip);
+      awaitMove(control, at, showUnlessOnTip);
     }
   });
 }

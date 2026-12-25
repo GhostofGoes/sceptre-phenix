@@ -817,7 +817,7 @@ func newExperimentStartCmd() *cobra.Command {
 				experiments = []types.Experiment{*exp}
 			}
 
-			return startExperiments(sigterm.CancelContext(context.Background()), experiments, opts)
+			return startExperiments(sigterm.CancelContext(context.Background()), experiments, name == allExperiments, opts)
 		},
 	}
 
@@ -940,17 +940,6 @@ func eachAtOnce(
 	return errors.Join(errs...)
 }
 
-// skipRunning gives msg for an experiment that runs, for eachAtOnce to skip it.
-func skipRunning(msg string) func(*types.Experiment) string {
-	return func(exp *types.Experiment) string {
-		if exp.Running() {
-			return msg
-		}
-
-		return ""
-	}
-}
-
 // skipStopped gives msg for an experiment that neither runs nor starts in another process, for eachAtOnce to skip
 // it. One that starts is not skipped, so its stop fails and says so.
 func skipStopped(msg string) func(*types.Experiment) string {
@@ -963,10 +952,22 @@ func skipStopped(msg string) func(*types.Experiment) string {
 	}
 }
 
+// skipStarted gives msg for an experiment that runs, for eachAtOnce to skip it. A dry run is skipped only when all
+// is true, that is when the user did not name it: experiment.Start ends the dry run that it is asked to start.
+func skipStarted(msg string, all bool) func(*types.Experiment) string {
+	return func(exp *types.Experiment) string {
+		if exp.Launched() || (all && exp.Running()) {
+			return msg
+		}
+
+		return ""
+	}
+}
+
 // startExperiments starts the stopped experiments of experiments at the same time, each with opts, as eachAtOnce
-// does, and returns its error. With --honor-run-periodically, after every start ends and before it returns, it
+// does, and returns its error. all says that the user asked for every experiment (see skipStarted). With --honor-run-periodically, after every start ends and before it returns, it
 // waits until ctx is done for the apps that run on their schedule.
-func startExperiments(ctx context.Context, experiments []types.Experiment, opts startopts.Options) error {
+func startExperiments(ctx context.Context, experiments []types.Experiment, all bool, opts startopts.Options) error {
 	var (
 		periodic sync.WaitGroup
 		// held while a start logs its notes and its started line, so two starts do not mix them
@@ -974,7 +975,7 @@ func startExperiments(ctx context.Context, experiments []types.Experiment, opts 
 	)
 
 	err := eachAtOnce(
-		experiments, skipRunning("not starting already running experiment"), "experiment not started",
+		experiments, skipStarted("not starting already running experiment", all), "experiment not started",
 		func(exp *types.Experiment) error { return startOne(ctx, exp, opts, &report, &periodic) },
 	)
 
@@ -1782,9 +1783,13 @@ func newExperimentScorchCmd() *cobra.Command {
   progress of the run, and exits with an error when the run fails.
 
   When phenix ui is running, the server executes the run, so the web UI
-  shows it and can cancel it. Ctrl+C cancels the run on the server. When
-  phenix ui is not running, this command executes the run in its own
-  process. The web UI does not show that run.
+  shows it and can cancel it. When phenix ui is not running, this command
+  executes the run in its own process. The web UI does not show that run.
+
+  Ctrl+C cancels the run. The command then waits until the stop and cleanup
+  stages of the run have ended, for a few minutes at most. A second Ctrl+C
+  exits without waiting. The stages then continue on the server, if it
+  executes the run.
 
   The --status, --cancel, --cleanup and --clear flags need phenix ui. Each
   acts on the run that --run selects, and only one can be given:
@@ -1895,7 +1900,8 @@ func newExperimentScorchCmd() *cobra.Command {
 			}
 
 			wait := scorchWait{
-				client: client, exp: name, run: run, cleanupOnly: cleanupOnly, interval: scorchWaitInterval, out: cmd.OutOrStdout(),
+				client: client, exp: name, run: run, cleanupOnly: cleanupOnly,
+				interval: scorchWaitInterval, endTimeout: scorchEndTimeout, out: cmd.OutOrStdout(),
 			}
 
 			err := wait.startAndWait(ctx)
@@ -1973,7 +1979,8 @@ func runScorchInProcess(ctx context.Context, name string, run int) error {
 	ctx = app.SetContextTriggerCLI(ctx)
 
 	if err := scorchexe.Execute(ctx, exp, run); err != nil {
-		if errors.Is(err, context.Canceled) {
+		// a stop or cleanup stage that failed after a cancel is still a failure
+		if scorchexe.Canceled(err) {
 			return nil
 		}
 

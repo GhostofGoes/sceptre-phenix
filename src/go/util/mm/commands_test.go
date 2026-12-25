@@ -424,18 +424,11 @@ func TestOneCommandFunctions(t *testing.T) { //nolint:paralleltest // shares the
 		"GetLaunchProgress counts the launched VMs": {
 			call: func() (any, error) { return GetLaunchProgress(t.Context(), "exp", []string{"a", "b"}) },
 			answers: map[string][]*minicli.Response{
-				vmInfoCmd: {mmtest.Tabular("head", []string{"name", "state", "pid"}, []string{"a", "BUILDING", "42"})},
+				"namespace": {namespaceRows("exp")},
+				vmInfoCmd:   {mmtest.Tabular("head", []string{"name", "state", "pid"}, []string{"a", "BUILDING", "42"})},
 			},
-			sent: []string{inExp(`.columns "name","state","pid" vm info`)},
+			sent: []string{bare("namespace"), inExp(`.columns "name","state","pid" vm info`)},
 			want: 1,
-		},
-		"GetVMHosts": {
-			call: func() (any, error) { return GetVMHosts(NS("exp"), VMName("a")), nil },
-			answers: map[string][]*minicli.Response{
-				vmInfoCmd: {mmtest.Tabular("compute1", []string{"name"}, []string{"a"})},
-			},
-			sent: []string{inExp(`.columns "name" .filter name=a vm info`)},
-			want: map[string]string{"a": "compute1"},
 		},
 		"GetVMIPv4": {
 			call: func() (any, error) { return GetVMIPv4(NS("exp"), VMName("a")) },

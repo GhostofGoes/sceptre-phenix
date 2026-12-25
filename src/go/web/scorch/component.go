@@ -25,6 +25,7 @@ type ComponentUpdate struct {
 	Stage   string // component stage
 	Status  string // component status
 	Output  []byte // component output
+	Error   string // why the run failed; an update of a run's pipeline only
 
 	done chan struct{}
 }

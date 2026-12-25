@@ -1,6 +1,7 @@
-package cmd
+package util
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -29,4 +30,20 @@ func FuzzUnescapeMount(f *testing.F) {
 			t.Fatalf("unescapeMount(%q) = %q, want the field without a backslash as it is", field, got)
 		}
 	})
+}
+
+// escapeMount escapes s as /proc/mounts does: space, tab, newline and backslash as octal.
+func escapeMount(s string) string {
+	var b strings.Builder
+
+	for i := range len(s) {
+		switch c := s[i]; c {
+		case ' ', '\t', '\n', '\\':
+			fmt.Fprintf(&b, `\%03o`, c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+
+	return b.String()
 }

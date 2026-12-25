@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"phenix/util"
 	"phenix/util/common"
 )
 
@@ -44,7 +45,6 @@ const (
 	imageBuildKeyringsRow = "image-build keyrings"
 
 	capSysAdmin       = 21 // the bit of CAP_SYS_ADMIN in CapEff
-	mountFields       = 2  // the device and mount point that start a line of /proc/mounts
 	commandWaitDelay  = time.Second
 	kernelModulesNote = " (see the kernel-modules row)"
 
@@ -305,7 +305,7 @@ func (in *doctorInput) nbdDevices() ([]string, int, []string) {
 
 // leftNBD describes dev when a failed inject or a stopped qemu-nbd left it behind, or is "".
 func (in *doctorInput) leftNBD(
-	dev, lock string, lockErr error, pid int, pidErr error, mounts [][2]string, container bool,
+	dev, lock string, lockErr error, pid int, pidErr error, mounts []util.Mount, container bool,
 ) string {
 	switch {
 	case lockErr == nil && errors.Is(pidErr, fs.ErrNotExist):
@@ -334,8 +334,8 @@ func (in *doctorInput) leftNBD(
 	var mounted []string
 
 	for _, m := range mounts {
-		if m[0] == "/dev/"+dev || strings.HasPrefix(m[0], "/dev/"+dev+"p") {
-			mounted = append(mounted, m[1])
+		if m.Device == "/dev/"+dev || strings.HasPrefix(m.Device, "/dev/"+dev+"p") {
+			mounted = append(mounted, m.Path)
 		}
 	}
 
@@ -346,47 +346,14 @@ func (in *doctorInput) leftNBD(
 	return item
 }
 
-// procMounts returns the device and mount point of each entry in /proc/mounts.
-func procMounts(env doctorEnv) [][2]string {
+// procMounts returns the entries of /proc/mounts.
+func procMounts(env doctorEnv) []util.Mount {
 	data, err := env.readFile("/proc/mounts")
 	if err != nil {
 		return nil
 	}
 
-	var mounts [][2]string
-
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if fields := strings.Fields(line); len(fields) >= mountFields {
-			mounts = append(mounts, [2]string{unescapeMount(fields[0]), unescapeMount(fields[1])})
-		}
-	}
-
-	return mounts
-}
-
-// unescapeMount replaces the octal escapes of /proc/mounts, such as \040 for a space, with their characters.
-func unescapeMount(field string) string {
-	if !strings.Contains(field, `\`) {
-		return field
-	}
-
-	var b strings.Builder
-
-	for i := 0; i < len(field); i++ {
-		if field[i] == '\\' && i+4 <= len(field) {
-			if n, err := strconv.ParseUint(field[i+1:i+4], 8, 8); err == nil {
-				b.WriteByte(byte(n))
-
-				i += 3
-
-				continue
-			}
-		}
-
-		b.WriteByte(field[i])
-	}
-
-	return b.String()
+	return util.ParseMounts(string(data))
 }
 
 // nbdHint is what to do about each problem of an nbd row.

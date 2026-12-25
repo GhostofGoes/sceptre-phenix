@@ -3449,9 +3449,46 @@ function objectAt(value, key) {
 }
 
 // Whether phenix runs its default apps on a node: unless its
-// phenix/default-apps annotation is false.
+// phenix/default-apps annotation reads as false (see defaultAppsValue).
 function defaultAppsOn(spec) {
-  return objectAt(spec, 'annotations')[DEFAULT_APPS] !== false;
+  const annotations = objectAt(spec, 'annotations');
+  if (!Object.hasOwn(annotations, DEFAULT_APPS)) {
+    return true;
+  }
+
+  return defaultAppsValue(annotations[DEFAULT_APPS]) !== false;
+}
+
+// The texts Go's strconv.ParseBool accepts once lowercased.
+const PARSE_BOOL = Object.freeze({
+  1: true,
+  t: true,
+  true: true,
+  0: false,
+  f: false,
+  false: false,
+});
+
+// A phenix/default-apps annotation as phenix's apps read it: a boolean, a
+// text strconv.ParseBool accepts in any case and with white space around it,
+// such as "false" or "0", or a number, where 0 is false. Any other value is
+// undefined, which experiment create and start refuse.
+function defaultAppsValue(value) {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'number') {
+    return value !== 0;
+  }
+
+  if (typeof value === 'string') {
+    const key = goToLower(trimSpace(value));
+
+    return Object.hasOwn(PARSE_BOOL, key) ? PARSE_BOOL[key] : undefined;
+  }
+
+  return undefined;
 }
 
 function doNotBoot(spec) {
@@ -3830,13 +3867,13 @@ function annotationFindings(spec, hostname, at) {
 
   if (
     Object.hasOwn(annotations, DEFAULT_APPS) &&
-    typeof annotations[DEFAULT_APPS] !== 'boolean'
+    defaultAppsValue(annotations[DEFAULT_APPS]) === undefined
   ) {
     add(
       'device.default-apps.invalid',
       DEFAULT_APPS,
-      'phenix/default-apps: not true or false. Thus phenix runs its default apps. To disable them, type false without quotes.',
-      `the phenix/default-apps annotation of ${goQuoted(hostname)} is not true or false. Thus phenix runs its default apps on the device. To disable them, set the annotation to false, not the text "false"`,
+      'phenix/default-apps: not true or false. Thus phenix refuses to create or start the experiment.',
+      `the phenix/default-apps annotation of ${goQuoted(hostname)} is not true or false. Thus phenix refuses to create or start an experiment with the device. Set the annotation to true or false`,
     );
   }
 

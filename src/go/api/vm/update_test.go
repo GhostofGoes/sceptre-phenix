@@ -40,11 +40,13 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 	tests := []struct {
 		name    string
 		running bool
+		dryRun  bool
 		opts    []vm.UpdateOption
 		wantErr error
 
-		// the VM's labels before the update, if not labels
-		labels map[string]string
+		// the VM's labels and annotations before the update, if not labels and annotations
+		labels      map[string]string
+		annotations map[string]any
 
 		// the experiment's schedules before the update
 		schedules map[string]string
@@ -116,6 +118,14 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			wantMem: 2048, wantDNB: true, wantSnapshot: true,
 		},
 		{
+			// the startup app's reason would let its next pre-start boot the VM once its image exists
+			name:        "drops the startup app's do not boot reason as the user sets do not boot",
+			annotations: map[string]any{"vncBanner": "old", "phenix/do-not-boot-reason": "missing disk image"},
+			opts:        []vm.UpdateOption{vm.UpdateWithDNB(true)},
+			wantCPUs:    2, wantLabels: labels, wantAnnotations: map[string]any{"vncBanner": "old"},
+			wantDNB: true,
+		},
+		{
 			name:      "schedules a stopped VM on a host",
 			schedules: map[string]string{"other": "compute2"},
 			opts:      []vm.UpdateOption{vm.UpdateWithHost("compute1")},
@@ -128,6 +138,11 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			opts:      []vm.UpdateOption{vm.UpdateWithHost("")},
 			wantCPUs:  2, wantLabels: labels, wantAnnotations: annotations,
 			wantSchedules: map[string]string{"other": "compute2"},
+		},
+		{
+			name:    "rejects a schedule host that would start a new line of the minimega script",
+			opts:    []vm.UpdateOption{vm.UpdateWithHost("compute1\nshell touch /tmp/x")},
+			wantErr: mm.ErrUnsafeArg,
 		},
 		{
 			name:    "rejects a memory change while the experiment runs",
@@ -149,6 +164,20 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 			wantConnects: 1,
 			wantCPUs:     2, wantLabels: map[string]string{"role": "edge", "zone": "a"}, wantAnnotations: annotations,
 			wantTagUpdates: 1,
+		},
+		{
+			name:     "appends tags to the labels of a dry run's VM, which minimega does not have",
+			running:  true,
+			dryRun:   true,
+			opts:     []vm.UpdateOption{vm.UpdateWithTags(map[string]string{"zone": "a"}, true)},
+			wantCPUs: 2, wantLabels: map[string]string{"role": "edge", "zone": "a"}, wantAnnotations: annotations,
+		},
+		{
+			name:    "rejects reconnecting the interface of a dry run's VM",
+			running: true,
+			dryRun:  true,
+			opts:    []vm.UpdateOption{vm.UpdateWithInterface(0, "EXP_1")},
+			wantErr: vm.ErrStoppedInterfaceUpdate,
 		},
 		{
 			name:    "rejects appending tags to an existing label minimega would fetch, before reconnecting",
@@ -206,9 +235,17 @@ func TestUpdate(t *testing.T) { //nolint:maintidx // one table
 				node["labels"] = test.labels
 			}
 
+			if test.annotations != nil {
+				node["annotations"] = test.annotations
+			}
+
 			started := ""
 			if test.running {
 				started = startTime
+			}
+
+			if test.dryRun {
+				started = dryRunTime
 			}
 
 			stored := useExperiment(t, started, node)

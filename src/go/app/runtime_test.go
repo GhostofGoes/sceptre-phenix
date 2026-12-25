@@ -30,6 +30,17 @@ type countingMM struct {
 
 	hostCalls atomic.Int32
 	vmCalls   atomic.Int32
+	absent    bool  // minimega does not have the experiment's namespace
+	nsErr     error // from listing the namespaces
+}
+
+// GetNamespaces lists the namespace of the experiment of runningStageExperiment.
+func (m *countingMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	if m.absent || m.nsErr != nil {
+		return nil, m.nsErr
+	}
+
+	return []mm.Namespace{{Name: "running-stage-test"}}, nil
 }
 
 func (m *countingMM) GetClusterHosts(schedOnly, diskUsage bool) (mm.Hosts, error) {
@@ -242,40 +253,45 @@ func populateRuntimeCalls() map[string]func(context.Context, *types.Experiment) 
 //
 //nolint:paralleltest // replaces mm.DefaultMM
 func TestPopulateRuntime(t *testing.T) {
-	hostErr := errors.New("minimega is down")
+	down := errors.New("minimega is down")
 
 	tests := map[string]struct {
 		hostErr error
+		nsErr   error
+		absent  bool
 		want    givenRuntime
+		wantErr string // what the error tells of, "" for none
+		wantVMs int32  // the VM queries: any command sent to a namespace creates it, so none without one
 	}{
-		"minimega answers":     {want: wantRuntime},
-		"the host query fails": {hostErr: hostErr},
+		"minimega answers":                      {want: wantRuntime, wantVMs: 1},
+		"minimega does not have the namespace":  {absent: true, want: givenRuntime{Hosts: wantRuntime.Hosts}},
+		"the host query fails":                  {hostErr: down, wantErr: "getting cluster hosts"},
+		"the list of namespaces cannot be read": {nsErr: down, wantErr: "checking for the VMs of experiment running-stage-test"},
 	}
 
 	for fn, call := range populateRuntimeCalls() {
 		for name, tc := range tests {
 			t.Run(fn+"/"+name, func(t *testing.T) {
-				fake := &runtimeMM{hostErr: tc.hostErr}
+				fake := &runtimeMM{countingMM: countingMM{absent: tc.absent, nsErr: tc.nsErr}, hostErr: tc.hostErr}
 				runtimeUseMM(t, fake)
 
 				exp := runningStageExperiment(t)
 
 				err := call(t.Context(), exp)
-				if !errors.Is(err, tc.hostErr) || (tc.hostErr == nil) != (err == nil) {
-					t.Fatalf("%s() error = %v, want %v", fn, err, tc.hostErr)
+				if (tc.wantErr == "") != (err == nil) || (err != nil && !errors.Is(err, down)) {
+					t.Fatalf("%s() error = %v, want an error of minimega %t", fn, err, tc.wantErr != "")
 				}
 
-				if err != nil && !strings.Contains(err.Error(), "getting cluster hosts") {
-					t.Errorf("%s() error = %q, want it to tell of the cluster hosts", fn, err)
+				if err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("%s() error = %q, want it to tell of %q", fn, err, tc.wantErr)
 				}
 
 				if diff := cmp.Diff(tc.want, runtimeOf(exp)); diff != "" {
 					t.Errorf("%s() runtime mismatch (-want +got):\n%s", fn, diff)
 				}
 
-				// the VM query runs only once the hosts are read
-				if got, want := fake.vmCalls.Load(), map[bool]int32{true: 1, false: 0}[tc.hostErr == nil]; got != want {
-					t.Errorf("%s() made %d VM queries, want %d", fn, got, want)
+				if got := fake.vmCalls.Load(); got != tc.wantVMs {
+					t.Errorf("%s() made %d VM queries, want %d", fn, got, tc.wantVMs)
 				}
 			})
 		}
@@ -345,7 +361,17 @@ type observedMM struct {
 	hostErr  error
 	vmErr    error
 	unknown  bool
+	absent   bool      // minimega does not have the experiment's namespace
+	nsErr    error     // from listing the namespaces
 	schedule [][2]bool // schedOnly and diskUsage of each host read
+}
+
+func (m *observedMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	if m.absent || m.nsErr != nil {
+		return nil, m.nsErr
+	}
+
+	return []mm.Namespace{{Name: "exp"}}, nil
 }
 
 func (m *observedMM) GetClusterHosts(schedOnly, diskUsage bool) (mm.Hosts, error) {
@@ -379,6 +405,11 @@ func TestPopulateObservedRuntime(t *testing.T) { //nolint:paralleltest // replac
 			wantHosts: mm.Hosts{{Name: "compute-0", Schedulable: true}},
 			wantVMs:   mm.VMs{{Name: "router", Host: "compute-0"}},
 		},
+		"no namespace, so no VMs": {
+			mm:        &observedMM{absent: true, unknown: true},
+			wantHosts: mm.Hosts{{Name: "compute-0", Schedulable: true}},
+		},
+		"namespaces not listed":       {mm: &observedMM{nsErr: errVMs}, wantErr: []error{app.ErrRuntimeUnknown, errVMs}},
 		"no hosts":                    {mm: &observedMM{hostErr: errHosts}, wantErr: []error{errHosts}},
 		"VMs not reported":            {mm: &observedMM{unknown: true, vmErr: errVMs}, wantErr: []error{app.ErrRuntimeUnknown, errVMs}},
 		"VMs not reported, no reason": {mm: &observedMM{unknown: true}, wantErr: []error{app.ErrRuntimeUnknown}},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,9 +135,9 @@ func hostNames(hosts Hosts) []string {
 	return names
 }
 
-// hostRole is the part of a Host that says what the node is used for.
+// hostRole is the part of a Host that says its names and what the node is used for.
 type hostRole struct {
-	Name                  string
+	Name, OwnName         string
 	Headnode, Schedulable bool
 }
 
@@ -144,10 +145,35 @@ func hostRoles(hosts Hosts) []hostRole {
 	roles := make([]hostRole, 0, len(hosts))
 
 	for _, host := range hosts {
-		roles = append(roles, hostRole{Name: host.Name, Headnode: host.Headnode, Schedulable: host.Schedulable})
+		roles = append(roles, hostRole{Name: host.Name, OwnName: host.OwnName, Headnode: host.Headnode, Schedulable: host.Schedulable})
 	}
 
 	return roles
+}
+
+func TestHostsOwnName(t *testing.T) {
+	t.Parallel()
+
+	hosts := Hosts{
+		{Name: "a", OwnName: "a-minimega"},
+		{Name: "b", OwnName: "b-minimega"},
+		{Name: "b", OwnName: "b-phenix"},
+		{Name: "c", OwnName: "c-minimega"},
+		{Name: "c", OwnName: "c"},
+		{Name: "d"},
+		{Name: "x-minimega", OwnName: "x-minimega-phenix"},
+		{Name: "x", OwnName: "x-minimega"},
+	}
+
+	for name, want := range map[string]string{
+		"a": "a-minimega", "a-minimega": "a-minimega", "b": "b", "b-phenix": "b-phenix", "c": "c", "d": "d",
+		"x": "x-minimega", "x-minimega": "x-minimega",
+		"localhost": "localhost", "": "",
+	} {
+		if got := hosts.OwnName(name); got != want {
+			t.Errorf("OwnName(%q) = %q, want %q", name, got, want)
+		}
+	}
 }
 
 func TestGetClusterHosts(t *testing.T) { //nolint:paralleltest // shares the fake minimega and common.HostnameSuffixes
@@ -168,7 +194,7 @@ func TestGetClusterHosts(t *testing.T) { //nolint:paralleltest // shares the fak
 			// a lone node would answer a mesh send if it were sent, so the test can see one
 			mesh:      fakeMesh{head: "node01", peers: "", compute: []string{"node01"}},
 			wantCmds:  []string{"minimega: host", "mesh list peers"},
-			wantRoles: []hostRole{{Name: "node01", Headnode: true, Schedulable: true}},
+			wantRoles: []hostRole{{Name: "node01", OwnName: "node01", Headnode: true, Schedulable: true}},
 			wantDisk:  map[string]*DiskUsage{"node01": {Phenix: 1, Minimega: 2}},
 		},
 		{
@@ -185,9 +211,9 @@ func TestGetClusterHosts(t *testing.T) { //nolint:paralleltest // shares the fak
 			},
 			wantCmds: []string{"minimega: host", "mesh list peers", meshHostCmd},
 			wantRoles: []hostRole{
-				{Name: "compute1", Headnode: false, Schedulable: true},
-				{Name: "compute2", Headnode: false, Schedulable: true},
-				{Name: "head", Headnode: true, Schedulable: false},
+				{Name: "compute1", OwnName: "compute1-minimega", Headnode: false, Schedulable: true},
+				{Name: "compute2", OwnName: "compute2.example.com", Headnode: false, Schedulable: true},
+				{Name: "head", OwnName: "head-minimega", Headnode: true, Schedulable: false},
 			},
 			wantDisk: map[string]*DiskUsage{
 				"compute1": {Phenix: 11, Minimega: 12},
@@ -413,6 +439,80 @@ func TestGetClusterHostsReusesRecentListForDisplay(t *testing.T) { //nolint:para
 	if got := mmtest.Count(received(), meshHostCmd); got != 3 {
 		t.Errorf("GetClusterHosts(false, true) after %v brought the %q commands to %d, want 3 (three runs)",
 			clusterHostsTTL, meshHostCmd, got)
+	}
+}
+
+// A list, and the headnode's name, come from one run of minimega: once it
+// stops or restarts, they are read again however recent they are.
+func TestClusterHostsAreReadAgainAfterMinimegaRestarts(t *testing.T) { //nolint:paralleltest // shares the fake minimega
+	var (
+		head    atomic.Value
+		started = time.Now().Add(-time.Hour)
+	)
+
+	head.Store("head")
+
+	useFakeMinimega(t, func(cmd mmtest.Command) []*minicli.Response {
+		name, _ := head.Load().(string)
+		if name == "" {
+			return mmtest.Disconnect()
+		}
+
+		return fakeMesh{head: name}.reply(cmd)
+	})
+
+	names := func() []string {
+		t.Helper()
+
+		// first, as listing the hosts also remembers the headnode's name
+		head := Minimega{}.Headnode()
+
+		hosts, err := Minimega{}.GetClusterHosts(false, false)
+		if err != nil {
+			t.Fatalf("GetClusterHosts(false, false) error = %v", err)
+		}
+
+		names := append(make([]string, 0, len(hosts)+1), head)
+		for _, host := range hosts {
+			names = append(names, host.Name)
+		}
+
+		return names
+	}
+
+	steps := []struct {
+		name    string
+		started time.Time
+		head    string // the name the running minimega gives
+		want    []string
+	}{
+		{name: "running", started: started, head: "head", want: []string{"head", "head"}},
+		{name: "still running", started: started, head: "unread", want: []string{"head", "head"}},
+		{name: "restarted under another name", started: started.Add(time.Minute), head: "other", want: []string{"other", "other"}},
+	}
+
+	for _, step := range steps {
+		startMinimega(t, step.started)
+		head.Store(step.head)
+
+		if diff := cmp.Diff(step.want, names()); diff != "" {
+			t.Errorf("%s: headnode and host names mismatch (-want +got):\n%s", step.name, diff)
+		}
+	}
+
+	// Stopped: the recent list is not served, and the error tells why.
+	startMinimega(t, time.Time{})
+	head.Store("")
+
+	hosts, err := Minimega{}.GetClusterHosts(false, false)
+	if cause := "server disconnected"; !errors.Is(err, errNoClusterHosts) || !strings.Contains(err.Error(), cause) {
+		t.Errorf("GetClusterHosts(false, false) with minimega stopped = %v, %v, want an error wrapping %q with %q",
+			hosts, err, errNoClusterHosts, cause)
+	}
+
+	// A lookup that fails keeps the last known name.
+	if got := (Minimega{}).Headnode(); got != "other" {
+		t.Errorf("Headnode() with minimega stopped = %q, want the last known %q", got, "other")
 	}
 }
 

@@ -10,6 +10,14 @@ func MustRunID(ctx context.Context) int {
 	return id
 }
 
+// HasRunID reports whether ctx has a run ID, as the context that Execute runs
+// the scorch app with has. The app framework's running stage gives none.
+func HasRunID(ctx context.Context) bool {
+	_, ok := ctx.Value(runIDKey{}).(int)
+
+	return ok
+}
+
 func SetRunID(ctx context.Context, id int) context.Context {
 	return context.WithValue(ctx, runIDKey{}, id)
 }

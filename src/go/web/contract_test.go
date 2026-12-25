@@ -151,6 +151,8 @@ func useContractMount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	useMountTable(t, base)
+
 	activeMountsMu.Lock()
 	activeMounts[base] = &MountInfo{users: 1, lock: &sync.RWMutex{}}
 	activeMountsMu.Unlock()

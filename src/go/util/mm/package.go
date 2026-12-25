@@ -118,8 +118,9 @@ func GetVMHost(opts ...Option) (string, error) {
 	return DefaultMM.GetVMHost(opts...)
 }
 
-func GetVMHosts(opts ...Option) map[string]string {
-	return DefaultMM.GetVMHosts(opts...)
+// GetVMLaunches returns how each VM in a namespace was launched, keyed by VM name.
+func GetVMLaunches(opts ...Option) (map[string]VMLaunch, error) {
+	return DefaultMM.GetVMLaunches(opts...)
 }
 
 func GetVMIPv4(opts ...Option) ([]string, error) {

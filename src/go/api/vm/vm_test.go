@@ -308,7 +308,7 @@ func TestListOfRunningExperiment(t *testing.T) {
 		},
 		{
 			name:      "lists every VM of a dry run",
-			startTime: startTime + "-DRYRUN",
+			startTime: dryRunTime,
 			want:      []string{"web//compute2", "dnb//", "ext/EXTERNAL/"},
 		},
 	}

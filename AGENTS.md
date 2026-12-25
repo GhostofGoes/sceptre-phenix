@@ -145,12 +145,15 @@ change it.
 - When you change a tool version, a path filter, or a command, change each
   workflow and each local command that has the same value.
 - A draft pull request does not get the `pull_request` runs of `e2e.yml`,
-  `podman.yml`, or `security.yml`. They start when the draft is marked ready
-  for review, or on each push when it has the `ci-full` label. A push that
-  only rebases a pull request does not repeat the `pull_request` runs of
-  `e2e.yml`, `packages.yml`, or `podman.yml` when they passed for the previous
-  commit. On a pull request, the Firefox, axe, and `perf` jobs of `e2e.yml`
-  run only for a UI change. A skipped check is not a passed check.
+  `e2e-minimega.yml`, `podman.yml`, or `security.yml`. They start when the
+  draft is marked ready for review, or on each push when it has the `ci-full`
+  label. The two E2E workflows also start when the label is added. They do not
+  run for a push to a branch other than `main`. A push that only rebases a
+  pull request does not repeat the `pull_request` runs of `e2e.yml`,
+  `e2e-minimega.yml`, `packages.yml`, or `podman.yml` when they passed for the
+  previous commit. On a pull request, the Firefox, axe, `lighthouse`, and
+  `perf` jobs of `e2e.yml` run only for a UI change. A skipped check is not a
+  passed check.
 - Do not publish artifacts, push images, or create releases. One exception:
   a push of a branch to a fork is allowed, and the workflows of the fork then
   publish packages to the registry of that fork.

@@ -33,6 +33,10 @@ func (m *appsInputMM) GetClusterHosts(bool, bool) (mm.Hosts, error) {
 	return mm.Hosts{{Name: "compute1", Schedulable: true}}, m.hostErr
 }
 
+func (*appsInputMM) GetNamespaces(...mm.Option) ([]mm.Namespace, error) {
+	return []mm.Namespace{{Name: contractExp}}, nil
+}
+
 func (m *appsInputMM) GetVMInfoObserved(opts ...mm.Option) (mm.VMs, freshness.Observation) {
 	vms := m.GetVMInfo(opts...)
 	if m.vmErr != nil {

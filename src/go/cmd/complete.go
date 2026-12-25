@@ -116,11 +116,13 @@ func completeVMs(_ *cobra.Command, args []string, toComplete string) ([]string, 
 	ctx, cancel := context.WithTimeout(context.Background(), completionTimeout)
 	defer cancel()
 
-	vms, err := vm.List(ctx, args[0])
+	exp, err := experiment.Get(args[0])
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
+	// also without minimega, as the names are those of the topology
+	vms := vm.ListFor(ctx, exp)
 	names := make([]string, 0, len(vms))
 	for _, v := range vms {
 		names = append(names, v.Name)

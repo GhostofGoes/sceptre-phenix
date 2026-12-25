@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/activeshadow/structs"
@@ -200,6 +201,22 @@ func TestSetupImage(t *testing.T) {
 
 	if got := img.Scripts[script]; got != "echo extra" {
 		t.Errorf("SetupImage(ScriptPaths) Scripts[%q] = %q, want %q", script, got, "echo extra")
+	}
+}
+
+// Ubuntu's grub waits 30 seconds at its menu after a boot that did not end well, which it takes a VM reset for. Every
+// image phenix builds turns that wait off, before vmdb2 generates grub.cfg.
+func TestSetupImageTurnsOffTheGrubRecordfailWait(t *testing.T) {
+	img := v1.Image{Variant: "minbase", Release: "noble"}
+	if err := image.SetupImage(&img); err != nil {
+		t.Fatalf("SetupImage() error = %v", err)
+	}
+
+	script := img.Scripts["POSTBUILD_PHENIX_BASE"]
+
+	const want = "echo 'GRUB_RECORDFAIL_TIMEOUT=0' > /etc/default/grub.d/phenix.cfg"
+	if !strings.Contains(script, want) {
+		t.Errorf("Scripts[%q] = %q, want it to contain %q", "POSTBUILD_PHENIX_BASE", script, want)
 	}
 }
 

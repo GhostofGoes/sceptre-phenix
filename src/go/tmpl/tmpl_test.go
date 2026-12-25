@@ -14,7 +14,14 @@ import (
 	v1 "phenix/types/version/v1"
 )
 
-const hostnameScript = "#!/bin/bash\n\nsed -i -e 's/phenix/host-01/g' /etc/hosts\nhostnamectl set-hostname host-01"
+const hostnameScript = "#!/bin/bash\n\n" +
+	"# This script can run more than once, so rename only the whole name \"phenix\",\n" +
+	"# or its first label in a name such as phenix.localdomain: a hostname that\n" +
+	"# contains it must not be renamed again. A match consumes the blank after it,\n" +
+	"# so the second pass renames a \"phenix\" that directly followed another.\n" +
+	"sed -i -E 's/(^|[[:space:]])phenix([.[:space:]]|$)/\\1host-01\\2/g; " +
+	"s/(^|[[:space:]])phenix([.[:space:]]|$)/\\1host-01\\2/g' /etc/hosts\n" +
+	"hostnamectl set-hostname host-01"
 
 func TestGenerateFromTemplate(t *testing.T) {
 	t.Parallel()

@@ -87,6 +87,8 @@ type pipeline struct {
 	// whether the run (or, in a loop's pipeline, the loop) has cleanup
 	// components; a run's can be run on their own (see CleanupPipeline)
 	HasCleanup bool `json:"hasCleanup"`
+	// why the last execution of the run failed; only a run's own pipeline has it
+	Error string `json:"error,omitempty"`
 
 	exp    string
 	runID  int
@@ -587,6 +589,13 @@ func updatePipeline(update PipelineUpdate) error {
 	pl, err := getPipeline(update.Exp, update.Run, update.Loop)
 	if err != nil {
 		return fmt.Errorf("getting pipeline %d for experiment %s: %w", update.Run, update.Exp, err)
+	}
+
+	if update.Error != "" {
+		pl.Error = update.Error
+		broadcastPipeline(update.Exp, update.Run, update.Loop, pl)
+
+		return nil
 	}
 
 	if update.CmpName == "" {

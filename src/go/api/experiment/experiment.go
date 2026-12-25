@@ -195,6 +195,15 @@ func hookCreate(ctx context.Context, exp *types.Experiment, c *store.Config) err
 		return fmt.Errorf("applying apps to experiment: %w", err)
 	}
 
+	// the configure apps may add the nodes a C2 delay names, and injections
+	if err := exp.Spec.Topology().ValidateC2Delays(false); err != nil {
+		return fmt.Errorf("checking C2 delays: %w", err)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
+	}
+
 	recordVMDefaults(c, exp.Spec)
 
 	c.Spec = structs.MapDefaultCase(exp.Spec, structs.CASESNAKE)
@@ -216,6 +225,10 @@ func hookUpdate(exp *types.Experiment, c *store.Config) error {
 	err := exp.Spec.Init()
 	if err != nil {
 		return fmt.Errorf("re-initializing experiment (after update): %w", err)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
 	}
 
 	// Just in case the updated experiment reset the default bridge.
@@ -735,11 +748,17 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		exp.Spec.VLANs().SetMax(o.vlanMax)
 	}
 
-	if vlans := exp.Spec.VLANs(); (o.vlanMin != 0 || o.vlanMax != 0) && vlans.Min() != 0 && vlans.Max() != 0 &&
-		vlans.Min() > vlans.Max() {
-		return fmt.Errorf(
-			"%w: the start gives the VLAN range %d–%d, which is not lowest first", ErrInvalidVLANRange, vlans.Min(), vlans.Max(),
-		)
+	if vlans := exp.Spec.VLANs(); (o.vlanMin != 0 || o.vlanMax != 0) && vlans.Min() != 0 && vlans.Max() != 0 {
+		if vlans.Min() > vlans.Max() {
+			return fmt.Errorf(
+				"%w: the start gives the VLAN range %d–%d, which is not lowest first",
+				ErrInvalidVLANRange, vlans.Min(), vlans.Max(),
+			)
+		}
+
+		if err := v1.CheckVLANRangeNotEmpty(vlans.Min(), vlans.Max()); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidVLANRange, err)
+		}
 	}
 
 	// the startup app marks a VM do not boot when its first disk image is missing; the disk check still reports it
@@ -756,7 +775,8 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 	launched := false
 
 	defer func() {
-		if err != nil {
+		// a recorded start that fails is stopped instead, see waitForStart
+		if err != nil && !recorded {
 			err = abortStart(exp, o.dryrun, launched, err)
 		}
 	}()
@@ -775,6 +795,11 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 	)
 	if err != nil {
 		return fmt.Errorf("applying apps to experiment: %w", err)
+	}
+
+	// the pre-start apps settle which nodes boot, and the script render sets the injections' permissions
+	if err := checkStartTopology(ctx, exp, o.dryrun); err != nil {
+		return err
 	}
 
 	// pre-start apps may change the drives, so the check comes after them and before minimega is told anything
@@ -806,7 +831,7 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		)
 	)
 
-	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", exp.Spec, mmScript)
+	err = tmpl.CreateFileFromTemplate("minimega_script.tmpl", scriptSpec(ctx, exp.Spec), mmScript)
 	if err != nil {
 		return fmt.Errorf("generating minimega script: %w", err)
 	}
@@ -886,6 +911,20 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 			}
 		}
 
+		var launches map[string]mm.VMLaunch
+
+		launches, err = mm.GetVMLaunches(mm.NS(exp.Spec.ExperimentName()), mm.Context(ctx))
+		if err = mmStepFailed(ctx, o.mmErrAsWarn, "checking the launched VMs", err); err != nil {
+			return err
+		}
+
+		if launchErr == nil && launches != nil {
+			err = checkLaunched(exp.Spec, launches)
+			if err = mmStepFailed(ctx, o.mmErrAsWarn, "launching experiment VMs", err); err != nil {
+				return err
+			}
+		}
+
 		// Creating experiment bridge after launching VMs to ensure the bridge
 		// already exists in minimega (and OVS) before creating GRE tunnels between
 		// them. This cannot be done as part of the minimega script template since
@@ -908,7 +947,7 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		timer.begin("vm-hosts-and-vlans")
 		rep.step(next, "vm-hosts-and-vlans", false)
 
-		exp.Status.SetSchedule(mm.GetVMHosts(mm.NS(exp.Spec.ExperimentName())))
+		exp.Status.SetSchedule(vmHosts(launches))
 
 		var vlans map[string]int
 		vlans, err = mm.GetVLANs(mm.NS(exp.Spec.ExperimentName()))
@@ -944,7 +983,11 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 	exp.Status.SetInterrupted("")
 	exp.Status.SetDelayedStarts(nil, nil, false)
 
-	if !background {
+	// A synchronous start is stored before it waits for its delayed VMs, as a background one is: the experiment then
+	// reads as running while its other VMs run, and another process can stop it.
+	waits := !background && !o.dryrun && steps.delayed()
+
+	if !background && !waits {
 		if _, err := afterLaunch(ctx, exp, o.dryrun, steps, timer, rep, ownedWhileStarting); err != nil {
 			return err
 		}
@@ -954,7 +997,7 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 
 			return nil
 		}
-	} else if !o.dryrun && steps.delayed() {
+	} else if background && !o.dryrun && steps.delayed() {
 		// the experiment is stored as started before its delayed VMs start, so
 		// they are recorded for a restarted phenix to resume (see ResumeStart)
 		steps.persist = true
@@ -994,11 +1037,147 @@ func Start(ctx context.Context, opts ...StartOption) (err error) {
 		hook("start", o.name)
 	}
 
+	if waits {
+		if err := waitForStart(ctx, exp, steps, timer, rep); err != nil {
+			return err
+		}
+	}
+
 	if !background {
 		rep.finish()
 	}
 
 	return nil
+}
+
+// waitForStart runs steps, which wait for delayed VMs, for a synchronous start that the store records. When a step
+// fails it stops the experiment, also after ctx is done, unless the experiment no longer belongs to the start.
+func waitForStart(
+	ctx context.Context, exp *types.Experiment, steps pendingSteps, timer *startTimer, rep *progressReporter,
+) error {
+	owns := ownsStart(exp.Metadata.Name, exp.Status.StartTime())
+
+	_, err := afterLaunch(ctx, exp, false, steps, timer, rep, owns)
+	if err == nil {
+		return nil
+	}
+
+	if !owns() {
+		if errors.Is(err, errStartSuperseded) {
+			return err
+		}
+
+		return fmt.Errorf("%w: %w", errStartSuperseded, err)
+	}
+
+	if stopErr := Stop(context.Background(), exp.Metadata.Name); stopErr != nil {
+		return multierror.Append(err, fmt.Errorf("stopping experiment: %w", stopErr))
+	}
+
+	return err
+}
+
+// vmHosts returns the cluster host of each VM of launches.
+func vmHosts(launches map[string]mm.VMLaunch) map[string]string {
+	hosts := make(map[string]string, len(launches))
+
+	for name, launch := range launches {
+		hosts[name] = launch.Host
+	}
+
+	return hosts
+}
+
+// checkLaunched returns an error for each launchable VM of spec that is not in launches, what minimega holds, or is
+// there in the ERROR state, with minimega's reason. minimega answers `vm launch` and `vm start all` with success when
+// QEMU exits at once, such as for a missing device or disk, and only records the failure on the VM.
+func checkLaunched(spec ifaces.ExperimentSpec, launches map[string]mm.VMLaunch) error {
+	var errs *multierror.Error
+
+	for _, node := range spec.Topology().LaunchableNodes() {
+		if node.External() {
+			continue
+		}
+
+		name := node.General().Hostname()
+
+		switch launch, ok := launches[name]; {
+		case !ok:
+			errs = multierror.Append(errs, fmt.Errorf("minimega did not launch VM %s", name))
+		case launch.Failed && launch.Reason == "":
+			errs = multierror.Append(errs, fmt.Errorf("VM %s is in the ERROR state, without a reason from minimega", name))
+		case launch.Failed:
+			errs = multierror.Append(errs, fmt.Errorf("VM %s is in the ERROR state: %s", name, launch.Reason))
+		}
+	}
+
+	return errs.ErrorOrNil()
+}
+
+// scriptSchedules returns the schedules of spec that the minimega script can hold: those of the topology's nodes, but
+// for the external ones.
+func scriptSchedules(spec ifaces.ExperimentSpec) map[string]string {
+	stored, schedules := spec.Schedules(), make(map[string]string)
+
+	for _, node := range spec.Topology().Nodes() {
+		if node.External() {
+			continue
+		}
+
+		if host, ok := stored[node.General().Hostname()]; ok {
+			schedules[node.General().Hostname()] = host
+		}
+	}
+
+	return schedules
+}
+
+// unknownHostMessage is logged for each scheduled host whose name in minimega scriptSpec cannot tell.
+const unknownHostMessage = "VMs are scheduled on a host that is not one host of the cluster, or that did not answer"
+
+// scriptSpec returns spec as the minimega script needs it. A schedule can hold a host name without the hostname
+// suffixes, as phenix lists the hosts, but minimega takes only its own name for the host. spec stays as it is.
+func scriptSpec(ctx context.Context, spec ifaces.ExperimentSpec) ifaces.ExperimentSpec {
+	stored, ok := spec.(*v1.ExperimentSpec)
+	if !ok || common.HostnameSuffixes == "" {
+		return spec
+	}
+
+	schedules := scriptSchedules(spec)
+	maps.DeleteFunc(schedules, func(_, host string) bool { return host == "" })
+
+	if len(schedules) == 0 {
+		return spec
+	}
+
+	hosts, _, err := mm.GetClusterHostsObserved(ctx, false, false)
+	if err != nil {
+		plog.Warn(plog.TypeSystem, "reading minimega's host names for the VM schedules",
+			"exp", stored.ExperimentName(), "err", err)
+
+		return spec
+	}
+
+	unknown := make(map[string][]string)
+
+	for _, vm := range slices.Sorted(maps.Keys(schedules)) {
+		name := hosts.OwnName(schedules[vm])
+		schedules[vm] = name
+
+		// minimega takes localhost as its own node
+		if name != "localhost" && !slices.ContainsFunc(hosts, func(h mm.Host) bool { return h.OwnName == name }) {
+			unknown[name] = append(unknown[name], vm)
+		}
+	}
+
+	for _, host := range slices.Sorted(maps.Keys(unknown)) {
+		plog.Warn(plog.TypeSystem, unknownHostMessage, "exp", stored.ExperimentName(), "host", host, "vms", unknown[host])
+	}
+
+	script := *stored
+	script.SetSchedule(schedules)
+
+	return &script
 }
 
 // mmStepFailed handles err from a minimega step of Start: it returns err wrapped with step, or with asWarn
@@ -1119,8 +1298,9 @@ func afterLaunch(
 }
 
 // abortStart undoes a Start that failed with err after the pre-start apps began: it runs the apps'
-// cleanup, then clears the namespace when minimega has the experiment. It returns err, with any error
-// of the undo added.
+// cleanup, then, when minimega has the experiment, clears the namespace and deletes the injection snapshots of its
+// script. It keeps the snapshots when the namespace stays, because its VMs use them. It returns err, with any error of
+// the undo added.
 func abortStart(exp *types.Experiment, dryrun, launched bool, err error) error {
 	var errs []error
 
@@ -1131,6 +1311,8 @@ func abortStart(exp *types.Experiment, dryrun, launched bool, err error) error {
 	if launched {
 		if err := mm.ClearNamespace(exp.Spec.ExperimentName()); err != nil {
 			errs = append(errs, fmt.Errorf("killing experiment VMs: %w", err))
+		} else if err := deleteSnapshots(exp); err != nil {
+			errs = append(errs, err)
 		}
 	}
 
@@ -1324,25 +1506,22 @@ func stopVMsAndDeleteSnapshots(exp *types.Experiment, keepSnapshots bool, rep *p
 	return true, nil
 }
 
-// Running reports whether the experiment is running. Check it before asking
-// minimega about an experiment that may be stopped: any command sent to a
-// namespace creates it if it doesn't exist, and a namespace keeps the cluster
-// hosts it was created with, which the experiment's next start would reuse.
+// Running reports whether the experiment is running, for real or as a dry run.
 func Running(name string) bool {
-	var err error
-	c, _ := store.NewConfig("experiment/" + name)
+	exp, err := Get(name)
 
-	err = store.Get(c)
-	if err != nil {
-		return false
-	}
+	return err == nil && exp.Running()
+}
 
-	exp, err2 := types.DecodeExperimentFromConfig(*c)
-	if err2 != nil {
-		return false
-	}
+// Launched reports whether minimega holds the experiment's VMs: it is running,
+// and not as a dry run. Check it before asking minimega about an experiment
+// that may be stopped: any command sent to a namespace creates it if it
+// doesn't exist, and a namespace keeps the cluster hosts it was created with,
+// which the experiment's next start would reuse.
+func Launched(name string) bool {
+	exp, err := Get(name)
 
-	return exp.Running()
+	return err == nil && exp.Launched()
 }
 
 func Save(opts ...SaveOption) error {
@@ -1736,8 +1915,9 @@ func deleteSnapshots(exp *types.Experiment) error {
 }
 
 // handleDelayedVMs starts the delayed VMs of namespace ns as their delays end, checking the C2 clients every
-// c2Check, and calls started, when it is not nil, with each VM it started. It starts a VM, or clears the namespace
-// after an error, only while owns reports that the start owns the experiment, and stops waiting once it does not.
+// c2Check, and calls started, when it is not nil, with each VM it started. It starts a VM only while owns reports that
+// the start owns the experiment, and stops waiting once it does not. After an error the caller stops the experiment,
+// which clears the namespace.
 func handleDelayedVMs(
 	ctx context.Context,
 	ns string,
@@ -1790,27 +1970,7 @@ func handleDelayedVMs(
 		errs = multierror.Append(errs, err)
 	}
 
-	if errs != nil {
-		// If the context was canceled, the experiment is already being (or is
-		// about to be) stopped elsewhere (e.g. a user requested the experiment
-		// be stopped while delayed VMs were still pending). That in-progress
-		// stop already owns tearing down the namespace, so clearing it here too
-		// would race with it and can delete resources (such as taps created by
-		// the tap app) out from under that cleanup. A start that no longer
-		// owns the experiment must not clear the namespace of a later start.
-		if errors.Is(ctx.Err(), context.Canceled) || !owns() {
-			return errs //nolint:wrapcheck // returning multierror
-		}
-
-		err2 := mm.ClearNamespace(ns)
-		if err2 != nil {
-			errs = multierror.Append(errs, fmt.Errorf("killing experiment VMs: %w", err2))
-		}
-
-		return errs //nolint:wrapcheck // returning multierror
-	}
-
-	return nil
+	return errs //nolint:wrapcheck // returning multierror
 }
 
 func waitForTimeDelay(
@@ -1961,9 +2121,9 @@ func waitedOnC2Clients(pending map[string]map[string]bool) []mm.C2ClientRef {
 }
 
 // checkCreateVLANRange returns an error wrapping ErrInvalidVLANRange unless the
-// range minID–maxID of a new experiment is within 1–4094, lowest first, where
-// 0 leaves an end open, as vlan.CheckRange and the start of an experiment
-// check it.
+// range minID–maxID of a new experiment is within 1–4094, lowest first and not
+// empty (see v1.CheckVLANRangeNotEmpty), where 0 leaves an end open, as
+// vlan.CheckRange and the start of an experiment check it.
 func checkCreateVLANRange(minID, maxID int) error {
 	valid := func(id int) bool { return id == 0 || (id >= v1.MinVLANID && id <= v1.MaxVLANID) }
 
@@ -1971,6 +2131,38 @@ func checkCreateVLANRange(minID, maxID int) error {
 		return fmt.Errorf(
 			"%w: the range %d–%d is not within %d–%d, lowest first", ErrInvalidVLANRange, minID, maxID, v1.MinVLANID, v1.MaxVLANID,
 		)
+	}
+
+	if err := v1.CheckVLANRangeNotEmpty(minID, maxID); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidVLANRange, err)
+	}
+
+	return nil
+}
+
+// checkStartTopology refuses what experiment start must not run once the
+// pre-start apps ran: a C2 delay no VM can end (see
+// TopologySpec.ValidateC2Delays), and two injections that give one source in
+// the base directory different permissions (see v1.CheckInjectionModes). A
+// dry run waits on no C2 client, so it reports the C2 delays as warnings.
+func checkStartTopology(ctx context.Context, exp *types.Experiment, dryrun bool) error {
+	if err := exp.Spec.Topology().ValidateC2Delays(true); err != nil {
+		if !dryrun {
+			return fmt.Errorf("checking C2 delays: %w", err)
+		}
+
+		warnings := []error{err}
+
+		var merr *multierror.Error
+		if errors.As(err, &merr) {
+			warnings = merr.Errors
+		}
+
+		reportWarnings(ctx, exp.Metadata.Name, warnings)
+	}
+
+	if err := v1.CheckInjectionModes(exp.Spec.BaseDir(), exp.Spec.Topology().Nodes()); err != nil {
+		return fmt.Errorf("checking injections: %w", err)
 	}
 
 	return nil
