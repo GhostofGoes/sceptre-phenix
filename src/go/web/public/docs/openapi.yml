@@ -24946,6 +24946,21 @@ components:
             why the last try to open the tunnel failed, only while the status
             is `retrying`
           example: "creating tunnel: vm not running"
+        clusterHost:
+          title: Cluster Host
+          type: string
+          description: >-
+            the cluster host of the VM, where the tunnel listens. Left out
+            until phenix opened the tunnel for the first time
+          example: node1
+        clusterPort:
+          title: Cluster Port
+          type: integer
+          description: >-
+            the port of `clusterHost` that the tunnel listens on while the
+            status is `active`. phenix keeps the port when it opens the tunnel
+            again
+          example: 50123
     File:
       title: File
       type: object

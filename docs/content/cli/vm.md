@@ -510,8 +510,10 @@ List the port forwards of a VM
 ```text
 List the port forwards of a VM
 
-  Lists the forwards of every owner. -o json and -o yaml print the forwards
-  with the fields of GET /experiments/{exp}/vms/{name}/forwards.
+  Lists the forwards of every owner. The last column is the cluster host and
+  the port that the tunnel of an active forward listens on, which a program on
+  that network can use without phenix-tunneler. -o json and -o yaml print the
+  forwards with the fields of GET /experiments/{exp}/vms/{name}/forwards.
 ```
 
 ```text

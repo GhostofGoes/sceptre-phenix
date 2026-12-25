@@ -148,7 +148,10 @@ func listForwards(t *testing.T, exp, vm string) []string {
 //nolint:paralleltest // replaces the store, minimega and the forwards
 func TestListingForwardsGivesEachStatus(t *testing.T) {
 	var (
-		active  = ft.Listener{Exp: "exp", VM: "a", DstHost: "127.0.0.1", DstPort: 22, Owner: "u", Status: ft.StatusActive}
+		active = ft.Listener{
+			Exp: "exp", VM: "a", DstHost: "127.0.0.1", DstPort: 22, Owner: "u", Status: ft.StatusActive,
+			ClusterHost: "node1", ClusterPort: 50001,
+		}
 		waiting = ft.Listener{
 			Exp: "exp", VM: "a", DstHost: "127.0.0.1", DstPort: 80, Owner: "bot", Status: ft.StatusWaiting, Auto: true,
 		}
@@ -188,7 +191,7 @@ func TestListingForwardsGivesEachStatus(t *testing.T) {
 		},
 		{
 			"exp": "exp", "vm": "a", "srcPort": 0.0, "dstHost": "127.0.0.1", "dstPort": 22.0, "owner": "u",
-			"status": "active", "auto": false,
+			"status": "active", "auto": false, "clusterHost": "node1", "clusterPort": 50001.0,
 		},
 		{
 			"exp": "exp", "vm": "a", "srcPort": 0.0, "dstHost": "127.0.0.1", "dstPort": 80.0, "owner": "bot",

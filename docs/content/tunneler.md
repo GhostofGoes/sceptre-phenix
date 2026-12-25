@@ -162,6 +162,11 @@ phenix vm forward add my-exp my-vm 80 --host 10.0.0.5 --source-port 8080
 phenix vm forward list my-exp my-vm
 ```
 
+The `list` command, and the API, also show the cluster host and the port that
+the tunnel listens on. A program on the network of the cluster host can connect
+to that port without `phenix-tunneler`. The port has no authentication, and
+phēnix keeps it for as long as the port forward exists.
+
 ## Managing Listeners from the Local Web App
 
 The `serve` command provides an option for also serving up a local web

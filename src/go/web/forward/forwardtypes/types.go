@@ -28,8 +28,10 @@ type Listener struct {
 	// why the last try to open the tunnel failed
 	Error string `json:"error,omitempty"`
 
-	ClusterHost string `json:"-"`
-	ClusterPort int    `json:"-"`
+	// where the tunnel listens while the forward is active: a port of the cluster host that runs the VM. A forward that
+	// is not active keeps them for the next try.
+	ClusterHost string `json:"clusterHost,omitempty"`
+	ClusterPort int    `json:"clusterPort,omitempty"`
 
 	QEMU bool `json:"-"`
 }
