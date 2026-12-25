@@ -1,7 +1,8 @@
 # phenix UI performance checks
 
 Two tools check the web UI's load performance. CI runs both
-in the `perf` job of `.github/workflows/e2e.yml`.
+in `.github/workflows/e2e.yml`: four `lighthouse` jobs audit two pages each, and
+the `perf` job checks their results and the bundle sizes.
 
 | Tool                                                           | Checks                                                                                                                                               | Config             |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
@@ -49,8 +50,12 @@ failed budget and exits 1 if any failed.
 
 ## CI summary
 
-The `perf` job runs size-limit and Lighthouse even when one of them fails, then
-`summary.mjs` writes one summary of both to the job summary page and to the
+Each `lighthouse` job sets `LIGHTHOUSE_SHARD=<n>/4` to audit its part of the
+pages, with the same three runs a page. The `perf` job puts the runs together
+and checks them all against the budgets. It fails if a `lighthouse` job did.
+
+The `perf` job checks the bundle sizes and Lighthouse even when one of them
+fails, then `summary.mjs` writes one summary of both to the job summary page and to the
 `perf-summary` artifact (`perf-summary.md` and `perf-summary.json`, kept 90
 days). The job's last step, Check budgets, fails the job with one short error
 annotation per failed budget, at most 10.

@@ -73,12 +73,20 @@ const projects = authMode
         timeout: 60000,
       },
       {
-        name: 'firefox',
+        name: 'firefox-store',
         use: firefox,
-        testIgnore: authSpecs,
+        testIgnore: [authSpecs, builderSpecs],
         grep: crossBrowser,
         dependencies: ['store', 'builder'],
         workers: 1,
+      },
+      {
+        name: 'firefox-builder',
+        use: firefox,
+        testMatch: builderSpecs,
+        grep: crossBrowser,
+        dependencies: ['store', 'builder'],
+        timeout: 60000,
       },
     ];
 
@@ -96,7 +104,7 @@ module.exports = defineConfig({
       ? 4
       : '50%',
   // On CI a test that passes only on its retry fails the run. The retry
-  // still runs, so the failed try keeps its trace.
+  // still runs, to record a trace.
   retries: CI ? 1 : 0,
   failOnFlakyTests: CI,
   reporter: [['list']],
@@ -104,7 +112,9 @@ module.exports = defineConfig({
     baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:3197',
     viewport,
     screenshot: 'only-on-failure',
-    trace: 'retain-on-failure',
+    // Recording a trace takes 40% of a test's time, so on CI only the retry of
+    // a failed test records one.
+    trace: CI ? 'on-first-retry' : 'retain-on-failure',
   },
   outputDir: './test-results',
 });
