@@ -53,8 +53,14 @@ type imageProfile struct {
 // startup service ran the scripts phenix injected, and miniccc runs as the
 // systemd service inject-miniexe installs.
 func genericImageChecks(hostname, address string) []imageCheck {
+	// The guest is on C2 under its hostname once the first startup script ran.
+	// The checks run one after the other, so this wait gives all of them a
+	// guest whose other startup scripts ran as well.
+	const startupEnd = "timeout 90 sh -c 'until systemctl -q is-active phenix.service || " +
+		"systemctl -q is-failed phenix.service; do sleep 1; done'; "
+
 	return []imageCheck{
-		{name: "hostname from the startup injection", script: "hostname", want: hostname},
+		{name: "hostname from the startup injection", script: startupEnd + "hostname", want: hostname},
 		{
 			name:   "address from the startup injection",
 			script: fmt.Sprintf("ip -4 -o addr show | grep -q ' %s/24 ' && echo ok", address),
