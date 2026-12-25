@@ -19,6 +19,7 @@ func TestCheckProposal(t *testing.T) {
 		{name: "no experiment", p: Proposal{Experiment: " "}, wantErr: true},
 		{name: "a pin past the last ID", p: Proposal{Experiment: "e", Aliases: map[string]int{"A": MaxID + 1}}, wantErr: true},
 		{name: "a negative pin", p: Proposal{Experiment: "e", Aliases: map[string]int{"A": -1}}, wantErr: true},
+		{name: "a range of one ID", p: Proposal{Experiment: "e", Min: 100, Max: 100}, wantErr: true},
 		{name: "a range highest first", p: Proposal{Experiment: "e", Min: 200, Max: 100}, wantErr: true},
 		{name: "a range past the last ID", p: Proposal{Experiment: "e", Min: 1, Max: MaxID + 1}, wantErr: true},
 	}
@@ -40,7 +41,8 @@ func TestCheckProposal(t *testing.T) {
 }
 
 // CheckProposal takes a proposal exactly when each pin is 0 or a VLAN ID and
-// each set end of the range is a VLAN ID, lowest first.
+// each set end of the range is a VLAN ID, lowest first, with an ID to give out:
+// minimega does not use the highest one.
 func TestCheckProposalProperty(t *testing.T) {
 	id := rapid.IntRange(-3, MaxID+3)
 
@@ -53,7 +55,7 @@ func TestCheckProposalProperty(t *testing.T) {
 		}
 
 		valid := (p.Min == 0 || ValidID(p.Min)) && (p.Max == 0 || ValidID(p.Max)) &&
-			(p.Min == 0 || p.Max == 0 || p.Min <= p.Max)
+			(p.Min == 0 || p.Max == 0 || p.Min < p.Max)
 
 		for _, pin := range p.Aliases {
 			valid = valid && (pin == 0 || ValidID(pin))
