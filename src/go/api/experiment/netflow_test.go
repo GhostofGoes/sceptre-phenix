@@ -247,6 +247,159 @@ func TestStopHookDuringStartAbandonsIt(t *testing.T) {
 	}
 }
 
+// storeStart returns a function that stores start as the start time of
+// experiment a, "" for a stopped one, as another process does that starts or
+// stops it.
+func storeStart(start string) func(t *testing.T) {
+	return func(t *testing.T) {
+		t.Helper()
+
+		c, err := store.NewConfig("experiment/a")
+		if err != nil {
+			t.Fatalf("store.NewConfig(experiment/a) error = %v", err)
+		}
+
+		if err := store.Get(c); err != nil {
+			t.Fatalf("getting experiment a from the store: %v", err)
+		}
+
+		c.Status["startTime"] = start
+
+		if err := store.Update(c); err != nil {
+			t.Fatalf("updating experiment a: %v", err)
+		}
+	}
+}
+
+// A capture ends when another process, such as the phenix command, stops its
+// experiment, deletes it or starts it again. Nothing is sent to minimega then:
+// the namespace is gone, and a command would make it again.
+//
+//nolint:paralleltest // replaces the store, minimega and the netflow registry
+func TestNetflowEndsWithItsRun(t *testing.T) {
+	const later = "2026-01-01T01:00:00Z"
+
+	remove := func(t *testing.T) {
+		t.Helper()
+
+		if err := store.Delete(&store.Config{Kind: "Experiment", Metadata: store.ConfigMetadata{Name: "a"}}); err != nil {
+			t.Fatalf("deleting experiment a: %v", err)
+		}
+	}
+
+	tests := []struct {
+		name  string
+		watch bool               // whether the capture's own check may end it
+		end   func(t *testing.T) // ends the run
+		then  func() error
+		want  error
+		runs  bool // whether a capture runs afterwards
+	}{
+		{name: "stopped", watch: true, end: storeStart("")},
+		{name: "deleted", watch: true, end: remove},
+		{name: "started again", watch: true, end: storeStart(later)},
+		{
+			name: "started again, before a new capture", end: storeStart(later),
+			then: func() error { return StartNetflow("a", 0) }, runs: true,
+		},
+		{
+			name: "stopped, before a stop of the capture", end: storeStart(""),
+			then: func() error { return StopNetflow("a") }, want: ErrNetflowNotStarted,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := useNetflows(t, "a")
+			fake.release()
+
+			original := netflowWatchInterval
+			netflowWatchInterval = time.Hour
+
+			if tt.watch {
+				netflowWatchInterval = time.Millisecond
+			}
+
+			t.Cleanup(func() { netflowWatchInterval = original })
+
+			if err := StartNetflow("a", 0); err != nil {
+				t.Fatalf("StartNetflow(a) error = %v", err)
+			}
+
+			flow := GetNetflow("a")
+			if flow == nil {
+				t.Fatal("GetNetflow(a) after StartNetflow(a) = nil, want the started capture")
+			}
+
+			viewer := flow.NewChannel("viewer")
+			sent := len(fake.entered)
+
+			tt.end(t)
+
+			if tt.then != nil {
+				if err := tt.then(); !errors.Is(err, tt.want) {
+					t.Errorf("error after the run ended = %v, want %v", err, tt.want)
+				}
+			}
+
+			polltest.Within(t, "the viewers' channel closing", func() {
+				for range viewer { //nolint:revive // draining
+				}
+			})
+
+			if got := GetNetflow("a"); got == flow || (got != nil) != tt.runs {
+				t.Errorf("GetNetflow(a) after the run ended = %p, want a new capture %t, not the old one %p", got, tt.runs, flow)
+			}
+
+			// a new capture sends its mode and one start for the VM's node
+			want := sent
+			if tt.runs {
+				want *= 2
+			}
+
+			if got := len(fake.entered); got != want {
+				t.Errorf("mesh commands after the run ended = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A capture goes on while its run does, and while the store cannot tell.
+//
+//nolint:paralleltest // replaces the store, minimega and the netflow registry
+func TestNetflowGoesOnWithItsRun(t *testing.T) {
+	useNetflows(t, "a").release()
+
+	if err := StartNetflow("a", 0); err != nil {
+		t.Fatalf("StartNetflow(a) error = %v", err)
+	}
+
+	flow := GetNetflow("a")
+
+	dropEndedNetflow("a")
+
+	if got := GetNetflow("a"); got != flow {
+		t.Errorf("GetNetflow(a) while its run goes on = %p, want the capture %p", got, flow)
+	}
+
+	c, err := store.NewConfig("experiment/a")
+	if err != nil {
+		t.Fatalf("store.NewConfig(experiment/a) error = %v", err)
+	}
+
+	c.Spec = map[string]any{"experimentName": []int{1}} // does not decode
+
+	if err := store.Update(c); err != nil {
+		t.Fatalf("updating experiment a: %v", err)
+	}
+
+	dropEndedNetflow("a")
+
+	if got := GetNetflow("a"); got != flow {
+		t.Errorf("GetNetflow(a) while the store cannot tell = %p, want the capture %p", got, flow)
+	}
+}
+
 // genNetflowNumber draws a number either side of 0 and hi, or between.
 func genNetflowNumber(hi int) *rapid.Generator[int] {
 	return rapid.OneOf(rapid.IntRange(-2, hi+2), rapid.SampledFrom([]int{-1, 0, hi, hi + 1}))

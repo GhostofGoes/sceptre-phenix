@@ -1,6 +1,7 @@
 package experiment
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"phenix/store"
 	"phenix/util/file"
 	"phenix/util/mm"
 	"phenix/util/plog"
@@ -22,6 +24,10 @@ const (
 	netflowMaxDatagramSize   = 65535
 	netflowReadBuffer        = 4 << 20
 )
+
+// netflowWatchInterval is how often a capture checks whether the experiment
+// run it belongs to has ended. Tests shorten it.
+var netflowWatchInterval = 5 * time.Second //nolint:gochecknoglobals // see above
 
 type Netflow struct {
 	mu sync.RWMutex
@@ -151,6 +157,8 @@ const (
 type netflowEntry struct {
 	flow  *Netflow
 	state netflowState
+	// the start time of the experiment run the capture belongs to
+	run string
 }
 
 // netflowMu guards netflows, and only it: the mesh commands that start and
@@ -205,9 +213,68 @@ func forgetNetflow(exp string, entry *netflowEntry) {
 	}
 }
 
+// dropEndedNetflow closes the experiment's running capture and removes it from
+// the registry when its experiment run has ended. The stop hook does that only
+// for a stop in this process, not for one with the phenix command. It sends
+// minimega nothing: the stop cleared the experiment's namespace, the capture
+// with it, and a command would make the namespace again.
+func dropEndedNetflow(exp string) {
+	netflowMu.RLock()
+	entry, ok := netflows[exp]
+	running := ok && entry.state == netflowRunning
+	netflowMu.RUnlock()
+
+	if !running || !runEnded(exp, entry.run) {
+		return
+	}
+
+	plog.Info(plog.TypeSystem, "ending the netflow capture of an experiment run that ended", "exp", exp)
+
+	forgetNetflow(exp, entry)
+
+	// closing twice is safe
+	entry.flow.Close()
+}
+
+// runEnded reports whether the experiment run that started at start is over:
+// the experiment was stopped, started again or deleted since. It is not while
+// the store cannot tell.
+func runEnded(exp, start string) bool {
+	spec, err := Get(exp)
+
+	switch {
+	case errors.Is(err, store.ErrNotExist):
+		return true
+	case err != nil:
+		plog.Warn(plog.TypeSystem, "getting the experiment of a netflow capture", "exp", exp, "err", err)
+
+		return false
+	}
+
+	return !spec.Launched() || spec.Status.StartTime() != start
+}
+
+// watchNetflow drops the experiment's capture once its run has ended, which it
+// checks every interval until ctx is done.
+func watchNetflow(ctx context.Context, exp string, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			dropEndedNetflow(exp)
+		}
+	}
+}
+
 // StartNetflow starts the experiment's netflow capture, recording up to
 // maxSize bytes of it; 0 does not record it.
 func StartNetflow(exp string, maxSize int64) error {
+	dropEndedNetflow(exp)
+
 	// reserve the experiment's capture before any I/O
 	netflowMu.Lock()
 
@@ -217,12 +284,12 @@ func StartNetflow(exp string, maxSize int64) error {
 		return ErrNetflowAlreadyStarted
 	}
 
-	entry := &netflowEntry{flow: nil, state: netflowStarting}
+	entry := &netflowEntry{flow: nil, state: netflowStarting, run: ""}
 	netflows[exp] = entry
 
 	netflowMu.Unlock()
 
-	flow, err := startNetflow(exp, maxSize)
+	flow, run, err := startNetflow(exp, maxSize)
 	if err != nil {
 		forgetNetflow(exp, entry)
 
@@ -245,36 +312,46 @@ func StartNetflow(exp string, maxSize int64) error {
 	}
 
 	entry.flow = flow
+	entry.run = run
 	entry.state = netflowRunning
 
 	netflowMu.Unlock()
 
-	go readNetflow(exp, flow)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	go watchNetflow(ctx, exp, netflowWatchInterval)
+
+	go func() {
+		defer cancel()
+
+		readNetflow(exp, flow)
+	}()
 
 	return nil
 }
 
 // startNetflow asks every cluster node to send the experiment's netflow to a
-// new UDP listener, recording it first when maxSize is positive.
-func startNetflow(exp string, maxSize int64) (*Netflow, error) {
+// new UDP listener, recording it first when maxSize is positive. It also
+// returns the start time of the experiment run it captures.
+func startNetflow(exp string, maxSize int64) (*Netflow, string, error) {
 	spec, err := Get(exp)
 	if err != nil {
-		return nil, notFound(err)
+		return nil, "", notFound(err)
 	}
 
 	if !spec.Launched() {
-		return nil, ErrExperimentNotRunning
+		return nil, "", ErrExperimentNotRunning
 	}
 
 	if spec.Spec.DefaultBridge() == "phenix" {
-		return nil, ErrNetflowPhenixBridge
+		return nil, "", ErrNetflowPhenixBridge
 	}
 
 	cluster, _ := ClusterNodes(exp)
 
 	conn, err := net.ListenUDP("udp4", nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating UDP listener: %w", err)
+		return nil, "", fmt.Errorf("creating UDP listener: %w", err)
 	}
 
 	if err := conn.SetReadBuffer(netflowReadBuffer); err != nil {
@@ -303,7 +380,7 @@ func startNetflow(exp string, maxSize int64) (*Netflow, error) {
 
 	if err := mm.ValidateArg(spec.Spec.DefaultBridge()); err != nil {
 		failed()
-		return nil, fmt.Errorf("netflow capture bridge: %w", err)
+		return nil, "", fmt.Errorf("netflow capture bridge: %w", err)
 	}
 
 	addr := strings.Split(conn.LocalAddr().String(), ":")
@@ -312,7 +389,7 @@ func startNetflow(exp string, maxSize int64) (*Netflow, error) {
 	// capture is being configured.
 	if err := mm.MeshSend(exp, mm.Headnode(), "capture netflow mode ascii"); err != nil {
 		failed()
-		return nil, fmt.Errorf("setting netflow capture mode: %w", err)
+		return nil, "", fmt.Errorf("setting netflow capture mode: %w", err)
 	}
 
 	cmd := fmt.Sprintf(
@@ -325,11 +402,11 @@ func startNetflow(exp string, maxSize int64) (*Netflow, error) {
 		err = mm.MeshSend(exp, node, cmd)
 		if err != nil {
 			failed()
-			return nil, fmt.Errorf("starting netflow capture on node %s: %w", node, err)
+			return nil, "", fmt.Errorf("starting netflow capture on node %s: %w", node, err)
 		}
 	}
 
-	return newNetflow(spec.Spec.DefaultBridge(), conn, rec), nil
+	return newNetflow(spec.Spec.DefaultBridge(), conn, rec), spec.Status.StartTime(), nil
 }
 
 // readNetflow publishes the capture's records until its connection closes.
@@ -483,6 +560,8 @@ func splitAddr(addr string) (string, string, bool) {
 }
 
 func StopNetflow(exp string) error {
+	dropEndedNetflow(exp)
+
 	netflowMu.Lock()
 
 	entry, ok := netflows[exp]
