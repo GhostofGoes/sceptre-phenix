@@ -2289,8 +2289,8 @@ func minimegaLacksVM(err error) error {
 
 // ChangeOpticalDisc changes the optical disc in the first drive. A relative isoPath is in the minimega files
 // directory, and minimega gets the absolute path. It rejects an empty path with ErrNoDiscPath, and, with an error
-// wrapping ErrInvalidDisk, a path minimega would not take as one literal argument. Once ctx is done, the change gives
-// up if minimega has not been sent it (see mm.Context).
+// wrapping ErrInvalidDisk, a path minimega would not take as one literal argument and a host file that is not a disc
+// image (see checkDiscImage). Once ctx is done, the change gives up if minimega has not been sent it (see mm.Context).
 func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) error {
 	if expName == "" {
 		return errors.New("no experiment name provided")
@@ -2309,8 +2309,10 @@ func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) err
 	}
 
 	// minimega reads a relative path against its working directory, not its files directory
-	if !filepath.IsAbs(isoPath) {
-		isoPath = mm.GetMMFullPath(isoPath)
+	isoPath = mm.GetMMFullPath(isoPath)
+
+	if err := checkDiscImage(vmName, isoPath); err != nil {
+		return err
 	}
 
 	cmd := mmcli.NewNamespacedCommand(expName)
@@ -2322,6 +2324,19 @@ func ChangeOpticalDisc(ctx context.Context, expName, vmName, isoPath string) err
 	}
 
 	return nil
+}
+
+// checkDiscImage returns an error wrapping ErrInvalidDisk, and naming the VM vmName, when the absolute path is neither
+// an ISO image, by its name, nor in the minimega files directory. QEMU opens the file as root and gives its content to
+// the guest, so another file of the host, such as /etc/shadow, must not be a disc.
+func checkDiscImage(vmName, path string) error {
+	inFiles := strings.HasPrefix(path, mm.GetMMFullPath("")+"/")
+	if inFiles || strings.EqualFold(filepath.Ext(path), ".iso") {
+		return nil
+	}
+
+	return fmt.Errorf("%w: optical disc %q for VM %s is neither an ISO image (.iso) nor in the minimega files directory",
+		ErrInvalidDisk, path, vmName)
 }
 
 // EjectOpticalDisc ejects the optical disc in the first drive. Once ctx is
