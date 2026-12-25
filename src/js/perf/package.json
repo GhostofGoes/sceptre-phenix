@@ -5,7 +5,10 @@
   "scripts": {
     "size": "size-limit",
     "size:json": "size-limit --json",
-    "lighthouse": "lhci autorun"
+    "lighthouse": "lhci autorun",
+    "lighthouse:collect": "lhci healthcheck --fatal && lhci collect",
+    "lighthouse:assert": "lhci assert",
+    "lighthouse:report": "lhci upload"
   },
   "devDependencies": {
     "@lhci/cli": "0.15.1",
