@@ -243,10 +243,18 @@ jobs:
       - name: Keep Go from trimming the restored cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true'
         run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
-      - name: Install protoc
-        uses: ./.github/actions/apt-packages  # zizmor: ignore[self-repository]
+      # The steps of .github/actions/apt-packages. The lockfile cannot cover a
+      # local action that uses other actions.
+      - name: Name the cache entry of protoc
+        id: protoc
+        run: echo "key=$(.github/actions/apt-packages/install.sh --key protobuf-compiler libprotobuf-dev)" | tee -a "$GITHUB_OUTPUT"
+      - name: Cache protoc
+        uses: actions/cache@v6.1.0
         with:
-          packages: protobuf-compiler libprotobuf-dev
+          path: ~/.cache/apt-packages
+          key: ${{ steps.protoc.outputs.key }}
+      - name: Install protoc
+        run: .github/actions/apt-packages/install.sh ~/.cache/apt-packages protobuf-compiler libprotobuf-dev
       # The disabled UI is built last and stays in src/js/dist, for the phenix
       # build below and for perf, which measures it.
       - name: Install dependencies and build the UI for each auth mode

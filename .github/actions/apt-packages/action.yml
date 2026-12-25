@@ -12,18 +12,15 @@ inputs:
 runs:
   using: composite
   steps:
-    # The packages to download depend on what the runner image has installed, so
-    # a new runner image, which comes out about weekly, gets a new cache entry.
     - name: Name the cache entry
       id: cache
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
       run: |
-        set -euo pipefail
-        list=$(tr -s '[:space:]' '\n' <<<"$PACKAGES" | sort -u | sha256sum)
+        read -r -d '' -a packages <<<"$PACKAGES" || true
         {
-          echo "key=apt-packages-${ImageOS:-$(uname -m)}-${ImageVersion:-$(date -u +%G-%V)}-${list:0:16}"
+          echo "key=$("$GITHUB_ACTION_PATH/install.sh" --key "${packages[@]}")"
           echo "dir=$HOME/.cache/apt-packages"
         } | tee -a "$GITHUB_OUTPUT"
 
