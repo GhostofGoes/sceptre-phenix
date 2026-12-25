@@ -68,12 +68,15 @@ type ccPoll struct {
 	rows    []map[string]string // `cc commands` rows
 	partial bool                // a host did not answer `cc commands`
 	clients map[string]bool     // lowercase UUIDs in `cc clients`; nil if not known
+	kept    map[ccCommand]bool  // commands not in rows whose response minimega has
 }
 
 // waitForResponse waits until the command has a response from at least one
 // client, the context is done, or the timeout passes. It fails at once with
 // ErrC2CommandMismatch when the command's ID on the VM's host names a command
-// that does not target the VM. It fails early when a grace of cmd passes.
+// that does not target the VM. It fails early when a grace of cmd passes. The
+// response of a command that was deleted, as each wait does once it is done,
+// counts too.
 func waitForResponse(ctx context.Context, cmd ccCommand, timeout time.Duration) error {
 	after := time.After(timeout)
 
@@ -147,8 +150,12 @@ func (s *responsePollerSet) run(p *responsePoller) {
 			return
 		}
 
-		poll := ccPoll{at: time.Now(), rows: nil, partial: false, clients: nil}
+		poll := ccPoll{at: time.Now(), rows: nil, partial: false, clients: nil, kept: nil}
 		poll.rows, poll.partial = commandRows(p.ns, ids)
+
+		if !poll.partial {
+			poll.kept = keptResponses(s.unlisted(p, poll.rows))
+		}
 
 		if s.clientsDue(p, poll.at) {
 			poll.clients = clientUUIDs(p.ns)
@@ -183,6 +190,22 @@ func (s *responsePollerSet) pending(p *responsePoller) ([]string, bool) {
 	slices.Sort(ids)
 
 	return slices.Compact(ids), true
+}
+
+// unlisted returns the commands that p's waiters wait on and rows do not hold.
+func (s *responsePollerSet) unlisted(p *responsePoller, rows []map[string]string) []ccCommand {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var cmds []ccCommand
+
+	for w := range p.waiters {
+		if !w.cmd.listed(rows) && !slices.Contains(cmds, w.cmd) {
+			cmds = append(cmds, w.cmd)
+		}
+	}
+
+	return cmds
 }
 
 // clientsDue reports whether p must poll `cc clients` at now: a waiter has a
@@ -257,6 +280,46 @@ func commandRows(ns string, ids []string) ([]map[string]string, bool) {
 	return rows, err != nil
 }
 
+// keptResponses returns those of cmds, which are not in `cc commands`, whose
+// response minimega has.
+func keptResponses(cmds []ccCommand) map[ccCommand]bool {
+	kept := make(map[ccCommand]bool, len(cmds))
+
+	for _, c := range cmds {
+		kept[c] = keptResponse(c)
+	}
+
+	return kept
+}
+
+// keptResponse reports whether minimega has a response to c, which it keeps
+// when c is deleted. A response that names other clients only is one to
+// another command of the same ID.
+func keptResponse(c ccCommand) bool {
+	cmd := mmcli.NewNamespacedCommand(c.ns)
+	cmd.Command = "cc response " + c.id
+
+	resp, err := mmcli.HostResponse(mmcli.RunReadOnly(context.Background(), nsLine(c.ns), cmd), c.host)
+	if err != nil {
+		return false
+	}
+
+	others := false
+
+	for line := range strings.Lines(resp) {
+		if client, ok := strings.CutPrefix(line, c.id+"/"); ok {
+			uuid, _, _ := strings.Cut(client, "/")
+			if c.uuid == "" || strings.EqualFold(uuid, c.uuid) {
+				return true
+			}
+
+			others = true
+		}
+	}
+
+	return !others
+}
+
 // clientUUIDs returns the lowercase UUIDs of the C2 clients in ns, or nil if
 // a host did not answer.
 func clientUUIDs(ns string) map[string]bool {
@@ -293,6 +356,8 @@ func (w *responseWaiter) check(poll ccPoll) (bool, error) {
 
 	if c.listed(poll.rows) {
 		w.listed = true
+	} else if poll.kept[c] {
+		return true, nil
 	}
 
 	if !w.listed && !poll.partial && c.host != "" && c.appearGrace > 0 && poll.at.Sub(w.start) >= c.appearGrace {
@@ -317,10 +382,11 @@ func (w *responseWaiter) check(poll ccPoll) (bool, error) {
 	return false, nil
 }
 
-// listed reports whether the rows hold c's ID on c's host.
+// listed reports whether the rows hold c's ID on c's host, or on any host when
+// c's host is not known.
 func (c ccCommand) listed(rows []map[string]string) bool {
 	for _, row := range rows {
-		if row["id"] == c.id && row[hostColumn] == c.host {
+		if row["id"] == c.id && (c.host == "" || row[hostColumn] == c.host) {
 			return true
 		}
 	}

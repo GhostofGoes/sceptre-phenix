@@ -144,11 +144,21 @@ func (m *meshC2) reply(cmd mmtest.Command) []*minicli.Response {
 		return out
 	case strings.HasPrefix(cmd.Base, "cc response "):
 		id := strings.Fields(cmd.Base)[2]
+		n, _ := strconv.Atoi(id)
 
-		return []*minicli.Response{
-			mmtest.Text("head", "head's command "+id),
-			mmtest.Text("compute1", "compute1's command "+id),
+		var out []*minicli.Response
+
+		for _, host := range hosts {
+			if n > m.last[host] {
+				out = append(out, mmtest.Error(host, "no responses for "+id))
+
+				continue
+			}
+
+			out = append(out, mmtest.Text(host, host+"'s command "+id))
 		}
+
+		return out
 	}
 
 	return nil
@@ -255,6 +265,35 @@ func TestC2CommandDeletedOnTheVMHost(t *testing.T) { //nolint:paralleltest // sh
 				t.Errorf("%s(vm1) left cc commands mismatch (-want +got):\n%s", name, diff)
 			}
 		})
+	}
+}
+
+// The wait for a command deletes the command and keeps the response, so another
+// wait for it returns the response at once, instead of at its timeout.
+func TestWaitForC2ResponseAgain(t *testing.T) { //nolint:paralleltest // shares the fake minimega
+	mesh := newMeshC2()
+	mesh.answer()
+
+	received := useFakeMinimega(t, mesh.reply)
+	useFastPolling(t, time.Millisecond)
+
+	id, err := (Minimega{}).ExecC2Command(C2NS("exp"), C2VM("vm1"), C2Command("hostname"), C2Wait())
+	if err != nil {
+		t.Fatalf("ExecC2Command(vm1, wait) error = %v", err)
+	}
+
+	for name, opts := range map[string][]C2Option{"with the VM": {C2VM("vm1")}, "without the VM": nil} {
+		before := len(received())
+
+		opts = append(opts, C2NS("exp"), C2CommandID(id), C2Timeout(20*time.Second))
+
+		if _, err := (Minimega{}).WaitForC2Response(opts...); err != nil {
+			t.Errorf("WaitForC2Response(%s) %s, after the command was waited for, error = %v", id, name, err)
+		}
+
+		if polls := mmtest.Count(received()[before:], ccCommandsCmd); polls > 2 {
+			t.Errorf("WaitForC2Response(%s) %s polled %d times, want the kept response at once", id, name, polls)
+		}
 	}
 }
 

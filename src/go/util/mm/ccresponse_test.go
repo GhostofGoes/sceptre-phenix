@@ -491,6 +491,45 @@ func TestCommandRows(t *testing.T) { //nolint:paralleltest // shares the fake mi
 	}
 }
 
+// keptResponse finds the response that minimega keeps of a deleted command,
+// unless it names other clients only.
+func TestKeptResponse(t *testing.T) { //nolint:paralleltest // shares the fake minimega
+	cmd := ccCommand{ns: "exp", id: "7", host: "compute1", uuid: "UUID-A"}
+
+	for name, tc := range map[string]struct {
+		cmd    ccCommand
+		answer []*minicli.Response
+		want   bool
+	}{
+		"of the VM": {
+			cmd, []*minicli.Response{mmtest.Text("compute1", c2Listing([2]string{"7/uuid-b/stdout", "b"}, [2]string{"7/uuid-a/stderr", "a"}))}, true,
+		},
+		"of another VM": {
+			cmd, []*minicli.Response{mmtest.Text("compute1", c2Listing([2]string{"7/uuid-b/stdout", "7/uuid-a"}))}, false,
+		},
+		"without output":       {cmd, []*minicli.Response{mmtest.Text("compute1", "")}, true},
+		"of another host only": {cmd, []*minicli.Response{mmtest.Text("head", ""), mmtest.Error("compute1", "no responses for 7")}, false},
+		"of a VM that is not known": {
+			ccCommand{ns: "exp", id: "7"},
+			[]*minicli.Response{mmtest.Error("head", "no responses for 7"), mmtest.Text("compute1", c2Listing([2]string{"7/uuid-b/stdout", "b"}))},
+			true,
+		},
+		"none": {cmd, []*minicli.Response{mmtest.Error("compute1", "no responses for 7")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			received := useFakeMinimega(t, func(mmtest.Command) []*minicli.Response { return tc.answer })
+
+			if got := keptResponse(tc.cmd); got != tc.want {
+				t.Errorf("keptResponse(%+v) = %t, want %t", tc.cmd, got, tc.want)
+			}
+
+			if diff := cmp.Diff([]string{"cc response 7"}, mmtest.Bases(received())); diff != "" {
+				t.Errorf("keptResponse(%+v) sent commands mismatch (-want +got):\n%s", tc.cmd, diff)
+			}
+		})
+	}
+}
+
 // useFastClientPolling shortens the `cc clients` poll interval until the test
 // ends.
 func useFastClientPolling(t *testing.T, interval time.Duration) {
@@ -527,6 +566,9 @@ func TestResponseWaiterCheck(t *testing.T) {
 				{hostColumn: "compute1", "id": "4", "responses": "1", "filter": "uuid=uuid-a"},
 			}},
 			wantEnded: true, wantSeen: start,
+		},
+		"not listed, with a kept response": {
+			cmd: cmd, poll: ccPoll{at: later, rows: other, kept: map[ccCommand]bool{cmd: true}}, wantEnded: true, wantSeen: start,
 		},
 		"listed within the appear grace": {
 			cmd: cmd, poll: ccPoll{at: start.Add(time.Second), rows: listed}, wantListed: true, wantSeen: start,
