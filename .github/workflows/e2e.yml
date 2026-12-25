@@ -24,6 +24,7 @@ on:
       - 'scripts/api-docs.sh'
       - 'scripts/ci-start-phenix-ui.sh'
       - 'scripts/ci-rebase-only.sh'
+      - '.github/actions/apt-packages/**'
       - '.github/workflows/e2e.yml'
   pull_request:
     # labeled: only ci-full starts jobs. closed: only to cancel this PR's runs
@@ -178,7 +179,8 @@ jobs:
             src/js ':(exclude)src/js/test'
             ':(glob)src/go/web/*assets*.go' ':(glob)src/go/web/compress*.go'
             src/go/web/server.go ':(exclude,glob)src/go/web/*_test.go'
-            .github/workflows/e2e.yml scripts/ci-start-phenix-ui.sh
+            .github/actions/apt-packages .github/workflows/e2e.yml
+            scripts/ci-start-phenix-ui.sh
           )
           ui=true
           if [ "$FULL" != true ] && git rev-parse --quiet --verify HEAD^2 &&
@@ -241,23 +243,14 @@ jobs:
       - name: Keep Go from trimming the restored cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true'
         run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
-      # apt-get takes as long as npm ci and the UI builds, so it runs beside
-      # them. The disabled UI is built last and stays in src/js/dist, for the
-      # phenix build below and for perf, which measures it.
+      - name: Install protoc
+        uses: ./.github/actions/apt-packages  # zizmor: ignore[self-repository]
+        with:
+          packages: protobuf-compiler libprotobuf-dev
+      # The disabled UI is built last and stays in src/js/dist, for the phenix
+      # build below and for perf, which measures it.
       - name: Install dependencies and build the UI for each auth mode
         run: |
-          install_protoc() {
-            # A mirror that drops a connection must not fail the job. The manual
-            # page index and the restart check take seconds and serve nobody here.
-            local apt=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-              apt-get -q -o Acquire::Retries=5 -o DPkg::Lock::Timeout=300)
-            sudo rm -f /var/lib/man-db/auto-update &&
-              "${apt[@]}" update &&
-              "${apt[@]}" install -y --no-install-recommends \
-                protobuf-compiler libprotobuf-dev
-          }
-          install_protoc > protoc.log 2>&1 &
-          protoc=$!
           mkdir ui
           (cd src/js && npm ci)
           for auth in enabled proxy disabled; do
@@ -266,10 +259,6 @@ jobs:
             [ "$auth" = disabled ] || mv src/js/dist "ui/$auth"
             echo "::endgroup::"
           done
-          status=0
-          wait "$protoc" || status=$?
-          cat protoc.log
-          exit "$status"
       # The binary embeds the disabled UI. The auth tests serve theirs from
       # disk with the same binary (E2E_UI_DIR in ci-start-phenix-ui.sh).
       - name: Build phenix
