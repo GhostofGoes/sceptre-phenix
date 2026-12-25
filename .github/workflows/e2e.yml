@@ -145,9 +145,15 @@ jobs:
                 "ui": true
               },
               {
-                "name": "Axe scans",
-                "id": "axe",
-                "tests": "--grep @axe --project=read-only --project=store --project=builder --no-deps",
+                "name": "Axe scans 1/2",
+                "id": "axe-1",
+                "tests": "--grep @axe --project=read-only --project=store --project=builder --no-deps --shard=1/2",
+                "ui": true
+              },
+              {
+                "name": "Axe scans 2/2",
+                "id": "axe-2",
+                "tests": "--grep @axe --project=read-only --project=store --project=builder --no-deps --shard=2/2",
                 "ui": true
               }
             ]
@@ -220,29 +226,45 @@ jobs:
       - name: Keep Go from trimming the restored cache
         if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.go-build-cache.outputs.cache-hit == 'true'
         run: mkdir -p ~/.cache/go-build && date +%s > ~/.cache/go-build/trim.txt
-      - name: Install system dependencies
+      # apt-get takes as long as npm ci and the UI builds, so it runs beside
+      # them. The disabled UI is the one that perf measures.
+      - name: Install dependencies and build the UI for each auth mode
         run: |
-          # A mirror that drops a connection must not fail the job. The manual
-          # page index and the restart check take seconds and serve nobody here.
-          sudo rm -f /var/lib/man-db/auto-update
-          apt=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-            apt-get -q -o Acquire::Retries=5 -o DPkg::Lock::Timeout=300)
-          "${apt[@]}" update
-          "${apt[@]}" install -y --no-install-recommends \
-            protobuf-compiler libprotobuf-dev
-      - name: Install UI dependencies
-        working-directory: src/js
-        run: npm ci
+          install_protoc() {
+            # A mirror that drops a connection must not fail the job. The manual
+            # page index and the restart check take seconds and serve nobody here.
+            local apt=(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+              apt-get -q -o Acquire::Retries=5 -o DPkg::Lock::Timeout=300)
+            sudo rm -f /var/lib/man-db/auto-update &&
+              "${apt[@]}" update &&
+              "${apt[@]}" install -y --no-install-recommends \
+                protobuf-compiler libprotobuf-dev
+          }
+          install_protoc > protoc.log 2>&1 &
+          protoc=$!
+          mkdir ui
+          (cd src/js && npm ci)
+          for auth in enabled proxy disabled; do
+            echo "::group::VITE_AUTH=$auth"
+            (cd src/js && VITE_AUTH=$auth npm run build)
+            mv src/js/dist "ui/$auth"
+            echo "::endgroup::"
+          done
+          status=0
+          wait "$protoc" || status=$?
+          cat protoc.log
+          exit "$status"
       # One phenix binary (which embeds the UI) for each auth mode. SKIP_UI
-      # keeps make from rebuilding the UI built just before it. Only the
-      # disabled build renders the API reference: the auth specs do not open it.
-      # It builds last, so src/js/dist holds the UI that perf measures.
+      # keeps make from building the UI again. Only the disabled build renders
+      # the API reference: the auth specs do not open it. It builds last, so
+      # src/js/dist holds the UI that perf measures.
       - name: Build phenix for each auth mode
         run: |
           mkdir -p e2e-bin
           for auth in enabled proxy disabled; do
             echo "::group::VITE_AUTH=$auth"
-            (cd src/js && VITE_AUTH=$auth npm run build)
+            rm -rf src/js/dist
+            cp -a "ui/$auth" src/js/dist
             if [ "$auth" = disabled ]; then
               make bin/phenix SKIP_UI=1
             else
