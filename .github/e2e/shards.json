@@ -1,5 +1,8 @@
 {
-  "comment": "E2E test shards. 'run' selects test functions by name prefix; 'images' are recipes from sceptre-phenix-images the shard boots; 'apps' installs sceptre-phenix-apps. Shards with the same 'runner' share a GitHub runner and run one after the other in this order, each with a new minimega and an empty phenix store; keep the groups about equally long. The 'smoke' shard boots every image of the tier. The pr tier runs on pull requests and on main; the nightly tier adds the slow shards.",
+  "comment": "E2E test shards. 'run' selects test functions by name prefix; 'images' are recipes from sceptre-phenix-images the shard boots, or images in 'published', which come from the registry of their own project; 'apps' installs sceptre-phenix-apps. Shards with the same 'runner' share a GitHub runner and run one after the other in this order, each with a new minimega and an empty phenix store; keep the groups about equally long. The 'smoke' shard boots every image of the tier. The pr tier runs on pull requests and on main; the nightly tier adds the slow shards.",
+  "published": {
+    "ot-sim": "ghcr.io/patsec/ot-sim.qc2:main"
+  },
   "pr": [
     {
       "name": "c2",
