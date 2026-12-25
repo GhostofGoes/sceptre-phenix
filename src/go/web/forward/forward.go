@@ -44,7 +44,7 @@ var changeTimeout = 5 * time.Minute //nolint:gochecknoglobals // tests shorten i
 // errUnknownForward is why a port forward's websocket cannot attach to it.
 var errUnknownForward = errors.New("unknown forward")
 
-// forwardsMu guards forwards, pending, restores and works, and only them:
+// forwardsMu guards forwards, pending, restores, works and passes, and only them:
 // nothing that asks minimega or the store, or broadcasts, runs while it is held.
 var (
 	// every forward phenix keeps open, active or not, by key.
@@ -59,6 +59,10 @@ var (
 )
 
 func init() { //nolint:gochecknoinits // hooks of other packages
+	experiment.RegisterHook("pre-stop", func(_, name string) {
+		holdForStop(name)
+	})
+
 	experiment.RegisterHook("stop", func(_, name string) {
 		dropExperimentForwards(name)
 	})
