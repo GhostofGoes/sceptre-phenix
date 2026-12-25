@@ -33,6 +33,9 @@ type options struct {
 
 	tags map[string]string
 
+	// newSnapshot makes a redeploy snapshot the disk again without injects too
+	newSnapshot bool
+
 	injectPart int
 	injects    []string
 	deletions  []string
@@ -134,6 +137,21 @@ func Tags(t map[string]string) Option {
 func InjectPartition(p int) Option {
 	return func(o *options) {
 		o.injectPart = p
+	}
+}
+
+// rebuildsSnapshot reports whether a redeploy makes the VM's disk snapshot
+// again. Injects and deletions each need a new one.
+func (o options) rebuildsSnapshot() bool {
+	return o.newSnapshot || len(o.injects) > 0 || len(o.deletions) > 0
+}
+
+// NewSnapshot makes a redeploy of a VM that runs on a phenix disk snapshot
+// make that snapshot again from the redeploy's disk, whether or not there are
+// injects and deletions for it.
+func NewSnapshot(b bool) Option {
+	return func(o *options) {
+		o.newSnapshot = b
 	}
 }
 

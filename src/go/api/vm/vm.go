@@ -1032,6 +1032,7 @@ func Redeploy(ctx context.Context, expName, vmName string, opts ...RedeployOptio
 		mm.CPU(o.cpu),
 		mm.Mem(o.mem),
 		mm.Disk(o.disk),
+		mm.NewSnapshot(o.inject),
 		mm.Injects(injects...),
 		mm.Deletions(deletions...),
 		mm.InjectPartition(o.part),
