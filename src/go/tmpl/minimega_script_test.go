@@ -463,7 +463,7 @@ func TestPacketCaptureScriptRefusesValuesMinimegaWouldSplit(t *testing.T) {
 				"disk snapshot base.qc2 ",
 				"vm config schedule compute-0",
 				"vm config cpu Broadwell",
-				"vm config disk " + newSpec(label).SnapshotName("mon") + ",writeback data.qc2,writeback",
+				"vm config disk " + newSpec(label).SnapshotName("mon") + ",writeback " + newSpec(label).DriveSnapshotName("mon", 1) + ",writeback",
 				"vm config net phenix,MGMT",
 				"vm launch kvm mon",
 			} {
