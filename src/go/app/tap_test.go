@@ -501,7 +501,7 @@ type tapStore struct {
 }
 
 func (s tapStore) List(...string) (store.Configs, error) {
-	var configs store.Configs
+	configs := make(store.Configs, 0, len(s.subnets))
 
 	for name, subnet := range s.subnets {
 		configs = append(configs, store.Config{

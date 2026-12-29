@@ -1368,7 +1368,7 @@ func copyFileWithMode(src, dst string, mode os.FileMode) error {
 		return err //nolint:wrapcheck // wrapped by the caller
 	}
 
-	defer func() { _ = os.Remove(out.Name()) }() //nolint:gosec // CreateTemp named it beside dst
+	defer func() { _ = os.Remove(out.Name()) }()
 
 	_, err = io.Copy(out, in)
 	if err == nil {
@@ -1380,7 +1380,7 @@ func copyFileWithMode(src, dst string, mode os.FileMode) error {
 	}
 
 	if err == nil {
-		err = os.Rename(out.Name(), dst) //nolint:gosec // CreateTemp named it beside dst
+		err = os.Rename(out.Name(), dst)
 	}
 
 	return err //nolint:wrapcheck // wrapped by the caller

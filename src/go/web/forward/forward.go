@@ -89,7 +89,7 @@ func runForwards(ctx context.Context, createTunnel chan any) {
 
 			// creating asks minimega, so the publisher and the ticker do
 			// not wait on it
-			go createAppForward(tunnel)
+			go createAppForward(tunnel) //nolint:gosec // G118 the forward outlives the publish
 		}
 	}
 }
