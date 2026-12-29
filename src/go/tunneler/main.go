@@ -122,27 +122,16 @@ var serveCmd = &cobra.Command{ //nolint:gochecknoglobals // cobra command
 		} else if username != "" {
 			fmt.Printf("Password for %s: ", username) //nolint:forbidigo // CLI output
 
-			prev, err := term.MakeRaw(0)
-			if err != nil {
-				return fmt.Errorf(
-					"unable to put terminal into raw mode for hiding password: %w",
-					err,
-				)
-			}
-
-			terminal := term.NewTerminal(os.Stdin, "")
-
-			passwd, err := terminal.ReadPassword("")
+			// not 0, which is standard input everywhere but on Windows
+			passwd, err := term.ReadPassword(int(os.Stdin.Fd()))
 			if err != nil {
 				return fmt.Errorf("unable to read password entered by user: %w", err)
 			}
 
-			if err := term.Restore(0, prev); err != nil {
-				return fmt.Errorf("unable to restore terminal mode to previous state: %w", err)
-			}
+			fmt.Println() //nolint:forbidigo // CLI output
 
 			var (
-				auth  = base64.StdEncoding.EncodeToString([]byte(username + ":" + passwd))
+				auth  = base64.StdEncoding.EncodeToString([]byte(username + ":" + string(passwd)))
 				login = origin + "/api/v1/login"
 			)
 
