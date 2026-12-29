@@ -13570,9 +13570,9 @@ paths:
         Names the phenix-tunneler builds in the server's `downloads/tunneler`
         directory, sorted, so the Tunneler page offers only downloads that
         exist. A build may be a link to a file elsewhere. The list leaves out
-        subdirectories, hidden files (names starting with a dot), broken links
-        and anything else that is not a file. It is empty once the directory is
-        gone. Both download paths are served from the server root, not under
+        the install scripts, subdirectories, hidden files (names starting with
+        a dot), broken links and anything else that is not a file. It is empty
+        once the directory is gone. Both download paths are served from the server root, not under
         `/api/v1`, and need neither credentials nor a permission. They exist
         only while the `tunneler-download` feature is on. The feature is on when
         that directory exists at startup, relative to the directory the server
@@ -13599,9 +13599,10 @@ paths:
         - Tunneler
       summary: Download a tunneler build
       description: >-
-        Serves one of the builds `GET /downloads/tunneler` lists, as an
-        attachment under its own name. Only a file, or a link to one,
-        directly in the downloads directory is served. A name that is a path,
+        Serves one of the builds `GET /downloads/tunneler` lists, or an install
+        script (`install-tunneler.sh` for Linux and macOS,
+        `install-tunneler.ps1` for Windows), as an attachment under its own
+        name. Only a file, or a link to one, directly in the downloads directory is served. A name that is a path,
         or that starts with a dot, is refused. Downloads resume with `Range`
         and `If-Range`, as other downloads do. Needs neither credentials nor a
         permission.
@@ -13609,7 +13610,7 @@ paths:
       parameters:
         - name: name
           in: path
-          description: file name of the build, as the list reports it
+          description: file name of the build, as the list reports it, or of an install script
           required: true
           schema:
             type: string
@@ -13620,7 +13621,7 @@ paths:
         - $ref: "#/components/parameters/IfMatchHeader"
       responses:
         "200":
-          description: the build
+          description: the build or the install script
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -13646,7 +13647,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: no such build is installed on this server
+          description: no such build or install script is on this server
           content:
             application/json:
               schema:
@@ -13672,7 +13673,7 @@ paths:
       parameters:
         - name: name
           in: path
-          description: file name of the build, as the list reports it
+          description: file name of the build, as the list reports it, or of an install script
           required: true
           schema:
             type: string
@@ -13683,7 +13684,7 @@ paths:
         - $ref: "#/components/parameters/IfMatchHeader"
       responses:
         "200":
-          description: the build's headers
+          description: the headers of the build or the install script
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -13704,7 +13705,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: no such build is installed on this server
+          description: no such build or install script is on this server
           content:
             application/json:
               schema:
