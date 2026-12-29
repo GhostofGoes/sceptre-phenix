@@ -1,48 +1,19 @@
-name: Spike Windows login
+name: Spike macOS runners
 
-# Throwaway: runs the login test on Windows with the program before and after the fix.
+# Throwaway: shows which macOS runner labels get a machine.
 on:
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  login:
-    name: Windows login (${{ matrix.runner }})
+  probe:
+    name: Probe ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
-    defaults:
-      run:
-        shell: bash
-        working-directory: src/go
+        runner: [macos-15, macos-15-intel, macos-26, macos-26-intel, macos-latest]
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
-        with:
-          go-version: '1.24'
-          cache: false
-      - name: Build the program before and after the fix
-        run: |
-          git worktree add ../../before fe3d82492cee2df8705ecf48ad2ace22326a9b02
-          (cd ../../before/src/go && go build -o ../../before.exe ./tunneler)
-          go build -o ../../after.exe ./tunneler
-      - name: Before the fix, the login fails
-        run: |
-          if PHENIX_TUNNELER="$PWD/../../before/before.exe" go test ./tunneler -run '^TestProgramLogsIn' -count=1 -v > before.log 2>&1; then
-            cat before.log
-            echo "::error::the test passed: the bug is not confirmed"
-            exit 1
-          fi
-          cat before.log
-          grep "unable to put terminal into raw mode" before.log
-      - name: After the fix, the login works
-        if: ${{ !cancelled() }}
-        run: PHENIX_TUNNELER="$PWD/../../after.exe" go test ./tunneler -run '^TestProgramLogsIn' -count=3 -v
+      - run: sw_vers && uname -m

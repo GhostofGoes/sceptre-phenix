@@ -90,9 +90,7 @@ workflows:
         - 'anchore/scan-action@v7.4.3'
         - 'docker/login-action@v4.8.0'
         - 'step-security/harden-runner@v2.24.0'
-    '.github/workflows/spike-windows-login.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.1.0'
+    '.github/workflows/spike-windows-login.yml': []
     '.github/workflows/stress.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
