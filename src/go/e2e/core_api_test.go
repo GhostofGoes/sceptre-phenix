@@ -1587,13 +1587,21 @@ func TestCoreMixedTopology(t *testing.T) {
 			t.Errorf("ns1 snapshot %q disks %q, want false and %s", info["ns1"]["snapshot"], info["ns1"]["disks"], ns1Image)
 		}
 
+		// Each drive of a snapshot VM gets its own snapshot, so the second
+		// drive's base image is left alone.
+		md1Snap := coreSnapshot(head, name, "md1")
+
 		disks := strings.Fields(info["md1"]["disks"])
-		if len(disks) != 2 || !strings.HasPrefix(disks[0], coreSnapshot(head, name, "md1")+",virtio") ||
-			strings.Split(disks[1], ",")[0] != filepath.Join(cfg.imagesDir, blankImage) {
-			t.Errorf("md1 disks %q, want its snapshot on virtio then %s", info["md1"]["disks"], blankImage)
+		if len(disks) != 2 || !strings.HasPrefix(disks[0], md1Snap+",virtio") ||
+			strings.Split(disks[1], ",")[0] != md1Snap+"_1" {
+			t.Errorf("md1 disks %q, want its snapshot on virtio then a snapshot of %s", info["md1"]["disks"], blankImage)
 		}
 
 		script := (&experiment{t: t, name: name}).mmScript()
+
+		if want := "disk snapshot " + blankImage + " " + filepath.Base(md1Snap) + "_1"; !strings.Contains(script, want) {
+			t.Errorf("rendered script has no %q", want)
+		}
 
 		for _, absent := range []string{"vm launch kvm dnb1", "vm launch kvm ext1", "disk snapshot " + ns1Image} {
 			if strings.Contains(script, absent) {
