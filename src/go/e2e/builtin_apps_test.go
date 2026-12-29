@@ -1602,7 +1602,7 @@ func builtinCheckSerial(t *testing.T, name string, link bool) {
 	wantContains(t, "g1-serial.bash", readFile(t, filepath.Join(dir, "g1-serial.bash")),
 		"until ping -c1 10.30.0.1",
 		"pty,raw,echo=0,link=/dev/ttyE2E0,b9600 UDP4-DATAGRAM:224.1.0.1:8989,bind=:8989,range=10.30.0.0/24,"+
-			"ip-add-membership=224.1.0.1:10.30.0.1,ip-multicast-loop=0",
+			"ip-add-membership=224.1.0.1:10.30.0.1,ip-multicast-if=10.30.0.1,ip-multicast-loop=0",
 	)
 
 	checks := []builtinCheck{

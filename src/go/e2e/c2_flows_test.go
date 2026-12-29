@@ -1146,10 +1146,15 @@ func c2fCheckSendFile(t *testing.T, env *c2fEnv) {
 		t.Errorf("the guest read %q from the sent file, want %q", got, payload)
 	}
 
-	// phenix deletes a command once it has its answer. The payload that the
-	// command read shows that minimega answered the send first.
-	if send := c2fCommandRow(t, ns, func(r map[string]string) bool { return r["sent"] == "["+rel+"]" }); send != nil {
-		t.Errorf("cc commands has the answered send of %s, want it deleted: %v", rel, send)
+	// phenix keeps each command, with its response, after the wait. The payload
+	// that the command read shows that minimega answered the send first.
+	send := c2fCommandRow(t, ns, func(r map[string]string) bool { return r["sent"] == "["+rel+"]" })
+
+	switch {
+	case send == nil:
+		t.Errorf("cc commands has no send of %s, want it kept after the wait", rel)
+	case send["responses"] == "0":
+		t.Errorf("cc commands has the send of %s without a response: %v", rel, send)
 	}
 }
 
