@@ -3903,6 +3903,14 @@ first network adapter's DNS server.</p>
 <p>A host with no <code>domain_controller</code> metadata does not join a domain. If
 <code>domain_controller</code> is set and one of its fields is missing, pre-start fails
 with an error that names the host and the field.</p>
+<p>On Windows, the startup script reads the passwords from a separate file,
+<code>C:\phenix\startup\20-startup.txt</code>, so that PowerShell logging does not record
+them. The script deletes the file after the domain join, or after it configures
+automatic logon on a host that joins no domain. C2 delivery sends the file again
+each time the guest restarts, and the script then deletes it again.</p>
+<p>Automatic logon needs its password after that. Windows keeps it as plain text in
+the registry (<code>DefaultPassword</code> in the <code>Winlogon</code> key), where the users of the
+guest can read it.</p>
 <h5 id="linux-domain-join">Linux Domain Join<a class="headerlink" href="#linux-domain-join" title="Permanent link">¶</a></h5>
 <p>The Linux guest must provide the <code>realm</code> command and any packages required to
 join its domain.</p>
@@ -4230,8 +4238,10 @@ the <a href="../configuration/#topology">topology</a> (see the
 app generates a script that starts a <code>socat</code> process for each serial interface.
 The process creates a pseudo-terminal at the <code>device</code> path of the interface, at
 its <code>baud_rate</code>, and carries the serial traffic over UDP multicast on its
-<code>udp_port</code>. The script also adds a route for multicast traffic through the
-address of the interface.</p>
+<code>udp_port</code>. Each <code>socat</code> process sends on its own interface, so a VM can have
+serial interfaces on more than one VLAN. Give each serial interface on a VM its
+own <code>udp_port</code>. The script also adds a route for other multicast traffic through
+the address of each serial interface.</p>
 <p>The app adds the script to the VM as a disk injection at
 <code>/etc/phenix/serial-startup.bash</code>, along with the <code>serial-startup.service</code>
 systemd unit that runs the script each time the VM boots. The injections are
