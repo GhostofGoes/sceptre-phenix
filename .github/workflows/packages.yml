@@ -454,11 +454,14 @@ jobs:
           retention-days: 14
 
   # Installs each tunneler build with its install script and runs it on its own platform.
+  # Not for a push, unless it makes a release: the merge job would wait for a macOS runner each time.
   tunneler:
     name: Test the tunneler (${{ matrix.build }})
     needs: build
     # plan is often skipped, which makes the implicit success() false.
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.event_name != 'push' || inputs.tag != '')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
@@ -515,7 +518,8 @@ jobs:
           curl -fsS --retry 10 --retry-connrefused -o /dev/null "$PHENIX_URL/downloads/tunneler/"
 
       # Each install must be the build of this platform: an arm64 computer can also run the amd64 build.
-      # A short PATH, so that the script has to add its directory. Then a new login shell finds the program.
+      # A short PATH, so that the script has to add its directory. Then a new shell finds the program:
+      # a login shell on macOS and an interactive shell on Linux, as their terminals start.
       - name: Install on Linux or macOS
         if: runner.os != 'Windows'
         env:
@@ -524,7 +528,7 @@ jobs:
           curl -fsSL "$PHENIX_URL/downloads/tunneler/install-tunneler.sh" \
             | PATH=/usr/bin:/bin bash -s -- --url "$PHENIX_URL"
           cmp "$HOME/.local/bin/phenix-tunneler" "$BUILD"
-          env -i HOME="$HOME" PATH=/usr/bin:/bin bash -lic 'phenix-tunneler --version'
+          env -i HOME="$HOME" PATH=/usr/bin:/bin bash ${{ runner.os == 'macOS' && '-l' || '' }} -ic 'phenix-tunneler --version'
           echo "PHENIX_TUNNELER=$HOME/.local/bin/phenix-tunneler" >> "$GITHUB_ENV"
 
       # In Windows PowerShell 5.1, then over that install in PowerShell 7.
@@ -555,7 +559,8 @@ jobs:
     needs: [build, tunneler]
     # plan is often skipped, which makes the implicit success() false.
     if: >-
-      !cancelled() && needs.build.result == 'success' && needs.tunneler.result == 'success' &&
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.tunneler.result == 'success' || needs.tunneler.result == 'skipped') &&
       github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
