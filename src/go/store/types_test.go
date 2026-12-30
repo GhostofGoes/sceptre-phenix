@@ -1015,6 +1015,12 @@ func TestDecodeConfigFile(t *testing.T) {
 		"bad yaml":     {file: "a.yaml", body: "kind: [", wantErr: ErrInvalidFormat},
 		"no extension": {file: "a", body: jsonBody, wantMsg: "invalid config extension"},
 		"other":        {file: "a.txt", body: jsonBody, wantMsg: "invalid config extension"},
+		"json with a key two times": {
+			file: "a.json", body: `{"kind":"Topology","spec":{"a":1},"spec":{"b":2}}`, wantErr: ErrInvalidFormat,
+		},
+		"yaml with a key two times": {
+			file: "a.yaml", body: "kind: Topology\nspec: {a: 1}\nspec: {b: 2}\n", wantErr: ErrInvalidFormat,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

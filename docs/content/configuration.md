@@ -52,8 +52,10 @@ begin with a capital letter.
 
     `phenix config create`, `phenix config apply` and `phenix config diff`
     take files only: each argument is a `.json`, `.yaml` or `.yml` file, and
-    a directory is an error. To read every file of a directory, give `dir/*`
-    in a shell, such as `phenix config create configs/*`. The shell replaces
+    a directory is an error. A file that gives the same key twice in one
+    object is also an error, in JSON as in YAML. To read every file of a
+    directory, give `dir/*` in a shell, such as
+    `phenix config create configs/*`. The shell replaces
     `dir/*` with the files of the directory before phēnix starts. A
     subdirectory in the match is an error, so use `dir/*.yml` when the
     directory has one. Use `dir/*.yml` when the directory also holds files

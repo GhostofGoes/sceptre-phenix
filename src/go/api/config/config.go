@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -222,7 +221,7 @@ func Init() error {
 				return fmt.Errorf("reading %s: %w", path, err)
 			}
 
-			if err := json.Unmarshal(body, &c); err != nil {
+			if err := util.UnmarshalJSON(body, &c); err != nil {
 				return fmt.Errorf("parsing %s: %w", path, err)
 			}
 		default:

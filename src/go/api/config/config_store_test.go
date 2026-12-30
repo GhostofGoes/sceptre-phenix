@@ -189,8 +189,9 @@ func TestInitSeedsConfigs(t *testing.T) {
 // cannot parse.
 func TestInitParseErrors(t *testing.T) {
 	for name, body := range map[string]string{
-		"bad/topology.yaml": "kind: [unclosed\n",
-		"bad/topology.json": `{"kind": `,
+		"bad/topology.yaml":   "kind: [unclosed\n",
+		"bad/topology.json":   `{"kind": `,
+		"twice/topology.json": `{"kind": "Topology", "metadata": {"name": "a"}, "spec": {"nodes": []}, "spec": {"nodes": []}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			storetest.UseBolt(t)

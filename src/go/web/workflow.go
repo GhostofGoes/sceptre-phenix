@@ -21,6 +21,7 @@ import (
 	ifaces "phenix/types/interfaces"
 	"phenix/types/version"
 	v1 "phenix/types/version/v1"
+	"phenix/util"
 	"phenix/util/common"
 	"phenix/util/envsubst"
 	"phenix/util/plog"
@@ -367,7 +368,7 @@ func parseWorkflowConfig(src []byte, typ, branch string) (map[string]any, error)
 	lookup := envsubst.Fixed(branch)
 
 	if typ == mimeJSON {
-		err = json.Unmarshal(store.ExpandBranchName(src, lookup), &doc)
+		err = util.UnmarshalJSON(store.ExpandBranchName(src, lookup), &doc)
 	} else {
 		err = yaml.Unmarshal(store.ExpandBranchName(src, lookup), &doc)
 	}
