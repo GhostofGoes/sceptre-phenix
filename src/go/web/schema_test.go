@@ -72,30 +72,50 @@ func TestGetSchemaSpecServesEachVersion(t *testing.T) {
 }
 
 // TestGetSchemaServesKindAtItsVersion proves GET /schemas/{kind}/{version}
-// serves a kind's schema from the file of the version it is stored at, and
-// answers 404 for a version whose file does not hold that kind.
+// serves a kind's schema from the file of the version it is stored at, with a
+// property of that kind in the JSON, and answers 404 for a version whose file
+// does not hold that kind.
 func TestGetSchemaServesKindAtItsVersion(t *testing.T) {
 	tests := []struct {
 		kind, version string
 		wantStatus    int
+		wantProperty  string
 	}{
-		{"topology", "v1", http.StatusOK},
-		{"experiment", "v1", http.StatusOK},
-		{"image", "v1", http.StatusOK},
-		{"user", "v1", http.StatusOK},
-		{"role", "v1", http.StatusOK},
-		{"scenario", "v2", http.StatusOK},
-		{"workflow", "v0", http.StatusOK},
-		{"topology", "v2", http.StatusNotFound},
-		{"experiment", "v2", http.StatusNotFound},
-		{"scenario", "v1", http.StatusNotFound},
+		{"topology", "v1", http.StatusOK, "nodes"},
+		{"experiment", "v1", http.StatusOK, "topology"},
+		{"image", "v1", http.StatusOK, "release"},
+		{"user", "v1", http.StatusOK, "username"},
+		{"role", "v1", http.StatusOK, "policies"},
+		{"scenario", "v2", http.StatusOK, "apps"},
+		{"workflow", "v0", http.StatusOK, "spec"},
+		{"topology", "v2", http.StatusNotFound, ""},
+		{"experiment", "v2", http.StatusNotFound, ""},
+		{"scenario", "v1", http.StatusNotFound, ""},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.kind+" "+tc.version, func(t *testing.T) {
 			rec := schemaTestRequest(t, GetSchema, map[string]string{"kind": tc.kind, "version": tc.version})
 			if rec.Code != tc.wantStatus {
-				t.Errorf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body)
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body)
+			}
+
+			if tc.wantProperty == "" {
+				return
+			}
+
+			var schema struct {
+				Type       string         `json:"type"`
+				Properties map[string]any `json:"properties"`
+			}
+
+			if err := json.Unmarshal(rec.Body.Bytes(), &schema); err != nil {
+				t.Fatalf("decoding schema: %v", err)
+			}
+
+			if _, ok := schema.Properties[tc.wantProperty]; !ok || schema.Type != "object" {
+				t.Errorf("%s schema has type %q and properties %v, want an object with %s",
+					tc.kind, schema.Type, schema.Properties, tc.wantProperty)
 			}
 		})
 	}
