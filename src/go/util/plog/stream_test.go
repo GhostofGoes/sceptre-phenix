@@ -2,7 +2,7 @@ package plog_test
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"strings"
 	"sync"
 	"testing"
@@ -257,47 +257,6 @@ func TestProcessStderrLogsConcurrentTextLines(t *testing.T) {
 	}
 }
 
-// duplicateKeys returns the top-level keys that occur more than once in the
-// JSON object line.
-func duplicateKeys(tb testing.TB, line []byte) []string {
-	tb.Helper()
-
-	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(line, &keys); err != nil {
-		tb.Fatalf("decoding log record %q: %v", line, err)
-	}
-
-	dec := json.NewDecoder(bytes.NewReader(line))
-	seen := make(map[string]bool, len(keys))
-
-	var dups []string
-
-	if _, err := dec.Token(); err != nil {
-		tb.Fatalf("decoding log record %q: %v", line, err)
-	}
-
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			tb.Fatalf("decoding log record %q: %v", line, err)
-		}
-
-		key, _ := tok.(string)
-		if seen[key] {
-			dups = append(dups, key)
-		}
-
-		seen[key] = true
-
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			tb.Fatalf("decoding log record %q: %v", line, err)
-		}
-	}
-
-	return dups
-}
-
 // An app key that has the name of a phenix attribute does not replace it and
 // does not make a duplicate key: it gets the "proc_" prefix. A "type" key with
 // a log type that is not AUDIT or SECURITY sets the type of the record.
@@ -363,8 +322,9 @@ func TestProcessStderrLogsAppKeyCollisions(t *testing.T) {
 			<-done
 
 			for line := range bytes.Lines([]byte(logs.String())) {
-				if dups := duplicateKeys(t, line); len(dups) != 0 {
-					t.Errorf("log record %s has duplicate keys %q, want none", line, dups)
+				// jsontext refuses an object that has the same key two times.
+				if err := jsontext.NewDecoder(bytes.NewReader(line)).SkipValue(); err != nil {
+					t.Errorf("log record %s: %v, want JSON with no duplicate keys", line, err)
 				}
 			}
 
