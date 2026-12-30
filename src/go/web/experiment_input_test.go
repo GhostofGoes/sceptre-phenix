@@ -401,6 +401,7 @@ func TestGetExperimentScorchComponentInputErrors(t *testing.T) {
 		noScorch   bool
 		want       int
 		wantHosts  int
+		wantText   string // part of the message
 	}{
 		"no experiments get": {cmp: "probe", role: scorchInputRole()[1:], want: http.StatusForbidden},
 		"no configs get": {
@@ -425,6 +426,10 @@ func TestGetExperimentScorchComponentInputErrors(t *testing.T) {
 		"runtime that is not a boolean": {cmp: "probe", query: "runtime=maybe", role: scorchInputRole(), want: http.StatusBadRequest},
 		"unknown replacement": {
 			cmp: "probe", query: "replace=" + url.QueryEscape("{{Y}}=1"), role: scorchInputRole(), want: http.StatusBadRequest,
+		},
+		"replacement that repeats a name": {
+			cmp: "probe", query: "replace=" + url.QueryEscape(`{{X}}={"a":1,"a":2}`), role: scorchInputRole(),
+			want: http.StatusBadRequest, wantText: `duplicate object member name "a"`,
 		},
 		"loop without the component": {cmp: "probe", query: "loop=2", role: scorchInputRole(), want: http.StatusBadRequest},
 		"count past the loop":        {cmp: "probe", query: "count=1", role: scorchInputRole(), want: http.StatusBadRequest},
@@ -464,7 +469,9 @@ func TestGetExperimentScorchComponentInputErrors(t *testing.T) {
 			}
 
 			if got.Status != http.StatusOK {
-				_ = errorMessage(t, got.Status, rec.Body.String())
+				if msg := errorMessage(t, got.Status, rec.Body.String()); !strings.Contains(msg, tc.wantText) {
+					t.Errorf("GET %s/input?%s message = %q, want one with %q", tc.cmp, tc.query, msg, tc.wantText)
+				}
 			}
 
 			if strings.Contains(rec.Body.String(), errMinimega.Error()) {

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -306,7 +307,7 @@ func newExperimentCreateCmd() *cobra.Command {
 			}
 
 			nodeAnnotations, err := parseNodeAnnotationFlags(
-				mustGet(cmd.Flags().GetStringArray, "node-annotation"),
+				"node-annotation", mustGet(cmd.Flags().GetStringArray, "node-annotation"),
 			)
 			if err != nil {
 				return util.HumanizeError(err, "").Humanized()
@@ -474,9 +475,10 @@ func parseAnnotationFlags(values []string) (map[string]string, error) {
 	return annotations, nil
 }
 
-// parseNodeAnnotationFlags turns key=value flag values into node annotations,
-// keeping the type of values the default apps read as booleans or lists.
-func parseNodeAnnotationFlags(values []string) (map[string]any, error) {
+// parseNodeAnnotationFlags turns the key=value values of flag into node
+// annotations, keeping the type of values the default apps read as booleans or
+// lists. A JSON value that repeats a name in one object is an error.
+func parseNodeAnnotationFlags(flag string, values []string) (map[string]any, error) {
 	flat, err := parseAnnotationFlags(values)
 	if err != nil {
 		return nil, err
@@ -485,28 +487,38 @@ func parseNodeAnnotationFlags(values []string) (map[string]any, error) {
 	annotations := make(map[string]any, len(flat))
 
 	for key, value := range flat {
-		annotations[key] = nodeAnnotationValue(value)
+		if annotations[key], err = nodeAnnotationValue(value); err != nil {
+			return nil, fmt.Errorf("--%s %q: %w", flag, key, err)
+		}
 	}
 
 	return annotations, nil
 }
 
 // nodeAnnotationValue reads true and false as booleans and a JSON list or
-// object as that value; anything else, numbers included, stays a string.
-func nodeAnnotationValue(value string) any {
+// object as that value; anything else, numbers included, stays a string. JSON
+// that repeats a name in one object wraps [jsontext.ErrDuplicateName].
+func nodeAnnotationValue(value string) (any, error) {
 	switch trimmed := strings.TrimSpace(value); {
 	case trimmed == "true":
-		return true
+		return true, nil
 	case trimmed == "false":
-		return false
+		return false, nil
 	case strings.HasPrefix(trimmed, "["), strings.HasPrefix(trimmed, "{"):
 		var parsed any
-		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
-			return parsed
+
+		err := util.UnmarshalJSON([]byte(trimmed), &parsed)
+		if err == nil {
+			return parsed, nil
+		}
+
+		// Text that is not JSON can also repeat a name before the place where it stops being JSON.
+		if errors.Is(err, jsontext.ErrDuplicateName) && json.Valid([]byte(trimmed)) {
+			return nil, err //nolint:wrapcheck // the caller names the flag
 		}
 	}
 
-	return value
+	return value, nil
 }
 
 func newExperimentEditCmd() *cobra.Command {

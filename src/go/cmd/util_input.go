@@ -115,7 +115,8 @@ func newUtilScorchJSONCmd() *cobra.Command {
   A SCORCH run picks a random value for each replacement (replace) at each
   pass of a loop. The command picks the values in the same way. --replace
   KEY=VALUE sets a value. The command reads VALUE as JSON when it is valid
-  JSON, and as text when it is not.
+  JSON, and as text when it is not. JSON that gives a name two times in one
+  object is an error.
 
   --runtime adds the cluster hosts and the VMs of the experiment (hosts and
   vms). A component gets them when an external app ran before the scorch

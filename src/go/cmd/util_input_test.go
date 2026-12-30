@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -459,7 +460,8 @@ func utilInputComponents(exp map[string]any) any {
 // phenix util scorch-json returns an error, and prints nothing, for a
 // component that the scenario does not have, which lists the components of
 // the scenario, a built-in component, a place where the run does not run the
-// component, an unknown replacement and a bad flag value.
+// component, an unknown replacement, a replacement that repeats a name and a
+// bad flag value.
 func TestUtilCmdScorchJSONErrors(t *testing.T) { //nolint:paralleltest // replaces the phenix store
 	expCmdUseStore(t, utilInputScorchExperiment(t))
 
@@ -474,6 +476,7 @@ func TestUtilCmdScorchJSONErrors(t *testing.T) { //nolint:paralleltest // replac
 		{args: []string{"probe", "--count", "1"}, wantErr: scorch.ErrComponentNotRun},
 		{args: []string{"probe", "--replace", "{{Y}}=1"}, wantErr: scorch.ErrUnknownReplacement},
 		{args: []string{"probe", "--replace", "{{Y}}"}, wantErr: scorch.ErrBadReplacement},
+		{args: []string{"probe", "--replace", `{{X}}={"a":1,"a":2}`}, wantErr: jsontext.ErrDuplicateName},
 		{args: []string{"probe", "--stage", "done"}, wantErr: scorch.ErrUnknownStage},
 	}
 

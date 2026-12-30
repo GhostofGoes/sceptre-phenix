@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"strconv"
@@ -98,6 +99,7 @@ func TestExperimentCreateAnnotationFlags(t *testing.T) {
 				"--node-annotation", "vrouter/vyos-password=123456",
 				"--node-annotation", "vrouter/enable-ssh=IF0",
 				"--node-annotation", "broken=[not json",
+				"--node-annotation", `cut={"http": 80, "http": 81`,
 			},
 			wantAnnotations: map[string]string{"topology": "vm-topo"},
 			wantNode: map[string]any{
@@ -107,6 +109,7 @@ func TestExperimentCreateAnnotationFlags(t *testing.T) {
 				"vrouter/vyos-password":     "123456",
 				"vrouter/enable-ssh":        "IF0",
 				"broken":                    "[not json",
+				"cut":                       `{"http": 80, "http": 81`,
 			},
 		},
 		{
@@ -143,6 +146,11 @@ func TestExperimentCreateAnnotationFlags(t *testing.T) {
 			name:    "rejects a node annotation without a key",
 			args:    []string{"--node-annotation", "=false"},
 			wantErr: `"=false" is not of the form key=value`,
+		},
+		{
+			name:    "rejects a node annotation that repeats a name",
+			args:    []string{"--node-annotation", `ports={"http": 80, "http": 81}`},
+			wantErr: `duplicate object member name "http"`,
 		},
 		{
 			name:    "rejects a node annotation value the default apps would ignore",
@@ -191,6 +199,25 @@ func TestExperimentCreateAnnotationFlags(t *testing.T) {
 				t.Errorf("experiment create exp -t vm-topo %q VM annotations mismatch (-want +got):\n%s", tt.args, diff)
 			}
 		})
+	}
+}
+
+// A JSON value that repeats a name is an error that has the flag, the key and
+// the name, but no value.
+func TestParseNodeAnnotationFlagsRepeatedName(t *testing.T) {
+	t.Parallel()
+
+	const value = `ports=[{"http": "secret", "http": "secret"}]`
+
+	got, err := parseNodeAnnotationFlags("node-annotation", []string{"a=b", value})
+	if !errors.Is(err, jsontext.ErrDuplicateName) {
+		t.Fatalf("parseNodeAnnotationFlags(%s) = %v, error %v, want %v", value, got, err, jsontext.ErrDuplicateName)
+	}
+
+	for _, part := range []string{`--node-annotation "ports"`, `"http"`} {
+		if !strings.Contains(err.Error(), part) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("parseNodeAnnotationFlags(%s) error = %q, want one with %q and no value", value, err, part)
+		}
 	}
 }
 
@@ -249,7 +276,7 @@ func TestExperimentAnnotationParseProperty(t *testing.T) {
 		}
 
 		got, err := parseAnnotationFlags(values)
-		gotNode, nodeErr := parseNodeAnnotationFlags(values)
+		gotNode, nodeErr := parseNodeAnnotationFlags("node-annotation", values)
 
 		if refused {
 			for _, e := range []error{err, nodeErr} {

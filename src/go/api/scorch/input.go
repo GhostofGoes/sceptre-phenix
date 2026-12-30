@@ -3,6 +3,7 @@ package scorch
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"phenix/api/scorch/scorchmd"
 	"phenix/app"
 	"phenix/types"
+	"phenix/util"
 )
 
 var (
@@ -61,7 +63,8 @@ func ParseInputStage(name string) (Action, error) {
 // ParseReplacements returns the replacement values of items, each KEY=VALUE,
 // for InputOptions.Replace. It reads VALUE as JSON when it is valid JSON, and
 // as text when it is not. An item that is not KEY=VALUE wraps
-// ErrBadReplacement. It returns nil when items is empty.
+// ErrBadReplacement, and JSON that repeats a name in one object wraps
+// [jsontext.ErrDuplicateName]. It returns nil when items is empty.
 func ParseReplacements(items []string) (scorchmd.ResolvedReplacements, error) {
 	var replace scorchmd.ResolvedReplacements
 
@@ -72,7 +75,14 @@ func ParseReplacements(items []string) (scorchmd.ResolvedReplacements, error) {
 		}
 
 		var value any
-		if err := json.Unmarshal([]byte(text), &value); err != nil {
+
+		err := util.UnmarshalJSON([]byte(text), &value)
+		// Text that is not JSON can also repeat a name before the place where it stops being JSON.
+		if errors.Is(err, jsontext.ErrDuplicateName) && json.Valid([]byte(text)) {
+			return nil, fmt.Errorf("replace %q: %w", key, err)
+		}
+
+		if err != nil {
 			value = text
 		}
 

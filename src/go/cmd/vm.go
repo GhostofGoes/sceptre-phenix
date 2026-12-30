@@ -1080,7 +1080,7 @@ func parseVMSetFlags(cmd *cobra.Command) (vmSetFlags, error) {
 	}
 
 	if cmd.Flags().Changed("annotation") {
-		if f.annotations, err = parseNodeAnnotationFlags(exactStringArray(cmd, "annotation")); err != nil {
+		if f.annotations, err = parseNodeAnnotationFlags("annotation", exactStringArray(cmd, "annotation")); err != nil {
 			return f, err
 		}
 	}

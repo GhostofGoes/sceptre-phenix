@@ -97,7 +97,7 @@ func TestVMSetFlagsProperties(t *testing.T) {
 
 		got, err := parseVMSetFlags(cmd)
 
-		wantAnnotations, annotationErr := parseNodeAnnotationFlags(annotations)
+		wantAnnotations, annotationErr := parseNodeAnnotationFlags("annotation", annotations)
 		wantIface, ifaceOK := vmSetInterfaceModel(iface)
 
 		switch {
