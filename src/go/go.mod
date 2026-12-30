@@ -80,3 +80,8 @@ require (
 	gopkg.in/ini.v1 v1.51.0 // indirect
 	gopkg.in/tomb.v1 v1.0.0-20141024135613-dd632973f1e7 // indirect
 )
+
+tool (
+	github.com/golang/mock/mockgen
+	google.golang.org/protobuf/cmd/protoc-gen-go
+)
