@@ -104,6 +104,29 @@ func TestGetAppInAppsDir(t *testing.T) { //nolint:paralleltest // sets common.Ap
 	}
 }
 
+// GetApp returns the built-in mirror app, and the user app when the user program directory has phenix-app-mirror,
+// such as the program of an older phenix.
+func TestGetAppMirror(t *testing.T) { //nolint:paralleltest // sets common.AppsBase and PATH
+	bin := useAppsDir(t)
+
+	t.Setenv("PATH", t.TempDir())
+
+	got := app.GetApp("mirror")
+	if _, ok := got.(*app.Mirror); !ok {
+		t.Errorf("GetApp(mirror) = %T, want *app.Mirror, the built-in app", got)
+	}
+
+	if listed := app.List(); !slices.Contains(listed, "mirror") {
+		t.Errorf("List() = %v, want it to hold mirror", listed)
+	}
+
+	writeMarkerApp(t, bin, "mirror", "apps")
+
+	if got := app.GetApp("mirror"); !isUserApp(got) {
+		t.Errorf("GetApp(mirror) = %T, want *app.UserApp, since %s has phenix-app-mirror", got, bin)
+	}
+}
+
 // isUserApp tells if a is the app that runs a user app program.
 func isUserApp(a app.App) bool {
 	_, ok := a.(*app.UserApp)

@@ -103,21 +103,24 @@ func readInput(logger *slog.Logger) []byte {
 
 func parseConfig(input []byte, logger *slog.Logger) *types.Experiment {
 	// 5. Parse Input
-	// We unmarshal the JSON input into a struct to access configuration details.
-	var cfg store.Config
-	if err := json.Unmarshal(input, &cfg); err != nil {
+	// Phenix sends the experiment as a JSON object with the keys metadata, spec, and status,
+	// and with the keys hosts and vms when it knows them.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(input, &keys); err != nil {
 		logger.Error("failed to parse input JSON", "error", err)
 		os.Exit(1)
 	}
 
-	exp, err := types.DecodeExperimentFromConfig(cfg)
-	if err != nil {
-		logger.Error("failed to decode experiment", "error", err)
+	if spec, ok := keys["spec"]; !ok || string(spec) == "null" {
+		logger.Error("input JSON has no experiment spec")
 		os.Exit(1)
 	}
 
-	if exp == nil || exp.Spec == nil {
-		logger.Error("decoded experiment is nil or has no spec")
+	// NewExperiment gives the spec and the status their current versions, so we can unmarshal
+	// the JSON input into the struct to access configuration details.
+	exp := types.NewExperiment(store.ConfigMetadata{}) //nolint:exhaustruct // the input has the metadata
+	if err := json.Unmarshal(input, exp); err != nil {
+		logger.Error("failed to parse input JSON", "error", err)
 		os.Exit(1)
 	}
 	return exp
