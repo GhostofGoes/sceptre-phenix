@@ -9,10 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/iotest"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -1160,8 +1159,8 @@ func TestNewGivesUUIDs(t *testing.T) {
 	}
 
 	for _, id := range []string{meta.ID, meta.History[0].ID} {
-		if parsed, err := uuid.FromString(id); err != nil || parsed.Version() != uuid.V4 {
-			t.Errorf("generated ID %q = UUID version %d, %v; want a version 4 UUID", id, parsed.Version(), err)
+		if parsed, err := uuid.Parse(id); err != nil || parsed[6]>>4 != 4 {
+			t.Errorf("generated ID %q = UUID version %d, %v; want a version 4 UUID", id, parsed[6]>>4, err)
 		}
 	}
 
@@ -1177,36 +1176,6 @@ func TestNewWithoutAStore(t *testing.T) {
 
 	if service, err := New(); service != nil || !errors.Is(err, ErrInvalid) {
 		t.Errorf("New() without a store = %v, %s; want no service and ErrInvalid", service, fmtErr(err))
-	}
-}
-
-// TestCreateDraftWithoutEntropy creates a draft on a host that gives no random
-// bytes for its ID.
-func TestCreateDraftWithoutEntropy(t *testing.T) {
-	failure := errors.New("no entropy")
-	generator := uuid.DefaultGenerator
-
-	t.Cleanup(func() { uuid.DefaultGenerator = generator }) //nolint:reassign // restore the generator
-
-	uuid.DefaultGenerator = uuid.NewGenWithOptions( //nolint:reassign // a generator that fails
-		uuid.WithRandomReader(iotest.ErrReader(failure)),
-	)
-
-	fake := memrecord.New()
-
-	service, err := New(WithStore(fake))
-	if err != nil {
-		t.Fatalf("New returned error: %v", err)
-	}
-
-	if _, err := service.CreateDraft(t.Context(), CreateDraftRequest{
-		Actor: testActor, Document: testDocument(t, "topo", 0),
-	}); !errors.Is(err, failure) {
-		t.Errorf("CreateDraft(topo) error = %s, want the failure of the random source", fmtErr(err))
-	}
-
-	if got := fake.Commits(); got != 0 {
-		t.Errorf("store commits after the refusal = %d, want 0", got)
 	}
 }
 

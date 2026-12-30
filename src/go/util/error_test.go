@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/google/go-cmp/cmp"
 
 	"phenix/util"
@@ -19,8 +19,8 @@ func TestLogErrorGetID(t *testing.T) {
 
 	id := util.LogErrorGetID(errors.New("disk full"))
 
-	parsed, err := uuid.FromString(id)
-	if err != nil || parsed.Version() != uuid.V4 {
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed[6]>>4 != 4 {
 		t.Errorf("LogErrorGetID() = %q, want a version 4 UUID (parse error %v)", id, err)
 	}
 

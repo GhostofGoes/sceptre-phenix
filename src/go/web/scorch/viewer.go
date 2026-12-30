@@ -5,8 +5,7 @@ import (
 	"io"
 	"sync"
 	"time"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 )
 
 const (
@@ -43,7 +42,7 @@ type viewer struct {
 
 func newViewer(conn frameConn) *viewer {
 	return &viewer{
-		id:       uuid.Must(uuid.NewV4()).String(),
+		id:       uuid.NewV4().String(),
 		conn:     conn,
 		out:      make(chan []byte, viewerQueue),
 		gone:     make(chan struct{}),

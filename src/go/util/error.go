@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 
 	"phenix/util/plog"
 )
 
 func LogErrorGetID(err error) string {
-	uuid := uuid.Must(uuid.NewV4()).String()
+	uuid := uuid.NewV4().String()
 	plog.Error(plog.TypeSystem, err.Error(), "uuid", uuid)
 
 	return uuid

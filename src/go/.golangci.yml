@@ -172,9 +172,9 @@ linters:
             - pkg: github.com/golang/protobuf
               desc: Use google.golang.org/protobuf instead, see https://protobuf.dev/reference/go/faq#modules
             - pkg: github.com/satori/go.uuid
-              desc: Use github.com/google/uuid instead, satori's package is not maintained
-            - pkg: github.com/gofrs/uuid$
-              desc: Use github.com/gofrs/uuid/v5 or later, it was not a go module before v5
+              desc: Use the uuid package of the standard library instead, satori's package is not maintained
+            - pkg: github.com/gofrs/uuid
+              desc: Use the uuid package of the standard library instead
         "non-test files":
           files:
             - "!$test"
