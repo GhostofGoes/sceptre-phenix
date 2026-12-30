@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -197,55 +198,58 @@ func TestEvaluateRunsOnceForConcurrentRequests(t *testing.T) {
 func TestEvaluateTimesOut(t *testing.T) {
 	t.Parallel()
 
-	var (
-		runs    atomic.Int32
-		release = make(chan struct{})
-		check   = counted(&runs, Pass, release)
-	)
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			runs    atomic.Int32
+			release = make(chan struct{})
+			check   = counted(&runs, Pass, release)
+		)
 
-	check.Timeout = 20 * time.Millisecond
-	check.Keys = append(check.Keys, Key{Name: "test:other", ComponentID: "test", ComponentType: TypeComponent})
+		check.Timeout = 20 * time.Millisecond
+		check.Keys = append(check.Keys, Key{Name: "test:other", ComponentID: "test", ComponentType: TypeComponent})
 
-	r := NewRegistry(check)
-	withClock(r)
+		r := NewRegistry(check)
+		withClock(r)
 
-	start := time.Now()
-	got := r.Evaluate(t.Context())
+		start := time.Now()
+		got := r.Evaluate(t.Context())
 
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("Evaluate() answered after %s, want about the timeout", took)
-	}
+		if took := time.Since(start); took != check.Timeout {
+			t.Errorf("Evaluate() answered after %s, want the timeout %s", took, check.Timeout)
+		}
 
-	failure := []Result{{
-		ComponentID:   "test",
-		ComponentType: TypeComponent,
-		Status:        Fail,
-		Time:          "2026-01-01T00:00:00Z",
-		Output:        "timed out after 20ms",
-	}}
-	want := Response{Status: Fail, Checks: map[string][]Result{"test:value": failure, "test:other": failure}}
+		failure := []Result{{
+			ComponentID:   "test",
+			ComponentType: TypeComponent,
+			Status:        Fail,
+			Time:          "2026-01-01T00:00:00Z",
+			Output:        "timed out after 20ms",
+		}}
+		want := Response{Status: Fail, Checks: map[string][]Result{"test:value": failure, "test:other": failure}}
 
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("Evaluate() of a hung check mismatch (-want +got):\n%s", diff)
-	}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Evaluate() of a hung check mismatch (-want +got):\n%s", diff)
+		}
 
-	if got := r.Evaluate(t.Context()).Status; got != Fail {
-		t.Errorf("Evaluate() while the run hangs: status = %s, want %s", got, Fail)
-	}
+		if got := r.Evaluate(t.Context()).Status; got != Fail {
+			t.Errorf("Evaluate() while the run hangs: status = %s, want %s", got, Fail)
+		}
 
-	if got := runs.Load(); got != 1 {
-		t.Errorf("Evaluate() while the run hangs: %d runs, want 1", got)
-	}
+		if got := runs.Load(); got != 1 {
+			t.Errorf("Evaluate() while the run hangs: %d runs, want 1", got)
+		}
 
-	close(release)
+		close(release)
+		synctest.Wait()
 
-	polltest.Until(t, "the late run's results are cached", func() bool {
-		return r.Evaluate(t.Context()).Status == Pass
+		if got := r.Evaluate(t.Context()).Status; got != Pass {
+			t.Errorf("Evaluate() after the late run: status = %s, want %s", got, Pass)
+		}
+
+		if got := runs.Load(); got != 1 {
+			t.Errorf("Evaluate() after the late run: %d runs, want 1", got)
+		}
 	})
-
-	if got := runs.Load(); got != 1 {
-		t.Errorf("Evaluate() after the late run: %d runs, want 1", got)
-	}
 }
 
 // A request that ends while it waits does not make the check fail for the

@@ -11,6 +11,7 @@ import (
 	"phenix/api/config"
 	"phenix/api/settings"
 	"phenix/store"
+	putil "phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/broker"
@@ -109,7 +110,7 @@ func CreateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var req CreateUserRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := putil.UnmarshalJSON(body, &req); err != nil {
 		return weberror.New(http.StatusBadRequest, err.Error())
 	}
 
@@ -271,7 +272,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var req UpdateUserRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := putil.UnmarshalJSON(body, &req); err != nil {
 		return weberror.New(http.StatusBadRequest, err.Error())
 	}
 

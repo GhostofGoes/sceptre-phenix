@@ -1,7 +1,8 @@
 package workflow
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -176,14 +177,14 @@ func ResolvedPath(path string) string {
 		}
 
 		// filepath.Dir cleans, so the last part is cut off by hand.
-		cut := strings.LastIndex(dir, sep)
-		if cut < 0 {
+		parent, last, found := strings.CutLast(dir, sep)
+		if !found {
 			return filepath.Clean(path)
 		}
 
-		rest = filepath.Join(dir[cut+1:], rest)
+		rest = filepath.Join(last, rest)
 
-		if dir = strings.TrimRight(dir[:cut], sep); dir == "" {
+		if dir = strings.TrimRight(parent, sep); dir == "" {
 			dir = sep
 		}
 	}
@@ -212,25 +213,11 @@ type DeleteResult struct {
 	Warnings            []string     `json:"warnings"`
 }
 
-// MarshalJSON encodes r with each nil list as an empty array.
+// MarshalJSON encodes r with each nil list as an empty array, also in a kept
+// config.
 func (r DeleteResult) MarshalJSON() ([]byte, error) {
 	type plain DeleteResult
 
-	if r.Configs == nil {
-		r.Configs = []string{}
-	}
-
-	if r.ConfigsKept == nil {
-		r.ConfigsKept = []KeptConfig{}
-	}
-
-	if r.InjectsUsedBy == nil {
-		r.InjectsUsedBy = []string{}
-	}
-
-	if r.Warnings == nil {
-		r.Warnings = []string{}
-	}
-
-	return json.Marshal(plain(r)) //nolint:wrapcheck // the encoding of a plain struct
+	// The injects path can have bytes that are not UTF-8, which v2 refuses by default.
+	return jsonv2.Marshal(plain(r), jsontext.AllowInvalidUTF8(true)) //nolint:wrapcheck // the encoding of a plain struct
 }

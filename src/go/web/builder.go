@@ -267,9 +267,8 @@ func builderCodedError(err error) error {
 		return nil
 	}
 
-	web := &weberror.WebError{} //nolint:exhaustruct // filled by errors.As
-
-	if !errors.As(err, &web) {
+	web, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		return err
 	}
 
@@ -337,12 +336,12 @@ func builderErrorCode(err error, status int, issues []bdoc.Issue) bdoc.Code {
 func builderWebError(err error, format string, args ...any) *weberror.WebError {
 	webErr := weberror.NewWebError(err, format, args...)
 
-	var conflict *bapi.ConflictError
+	conflict, isConflict := errors.AsType[*bapi.ConflictError](err)
 
 	switch {
 	case errors.Is(err, bapi.ErrNotFound):
 		return webErr.SetStatus(http.StatusNotFound)
-	case errors.As(err, &conflict) && conflict.Kind == bapi.KindDraft:
+	case isConflict && conflict.Kind == bapi.KindDraft:
 		// The draft changed between the handler's read and the write.
 		return webErr.SetStatus(http.StatusConflict).WithCode(weberror.Code(bdoc.CodeDraftConflict))
 	case errors.Is(err, bapi.ErrConflict):
@@ -444,10 +443,10 @@ func builderDecodeLimit(w http.ResponseWriter, r *http.Request, target any, limi
 // builderBodyRefusal returns the refusal of a body that did not decode with
 // err, for bodies of at most limit bytes.
 func builderBodyRefusal(err error, limit int64) *weberror.WebError {
-	var tooLarge *http.MaxBytesError
+	_, tooLarge := errors.AsType[*http.MaxBytesError](err)
 
 	switch {
-	case errors.As(err, &tooLarge):
+	case tooLarge:
 		return weberror.NewWebError(nil, "request body is larger than %d bytes", limit).
 			SetStatus(http.StatusRequestEntityTooLarge)
 	case errors.Is(err, putil.ErrTrailingJSON):

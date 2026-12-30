@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -667,19 +668,23 @@ func TestPercentile(t *testing.T) {
 func TestStoreSlow(t *testing.T) {
 	t.Parallel()
 
-	got := only(t, one(t, Store("bolt", func() error {
-		time.Sleep(slowResponse + 10*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const slow = slowResponse + 10*time.Millisecond
 
-		return nil
-	})), KeyStore)
+		got := only(t, one(t, Store("bolt", func() error {
+			time.Sleep(slow)
 
-	if took, ok := got.ObservedValue.(Float); !ok || took < Float(slowResponse.Milliseconds()) {
-		t.Errorf("Store() of a slow store: ObservedValue = %#v, want at least %d ms", got.ObservedValue, slowResponse.Milliseconds())
-	}
+			return nil
+		})), KeyStore)
 
-	if got.Status != Warn || !strings.HasPrefix(got.Output, "listing configs took ") {
-		t.Errorf("Store() of a slow store = %s, %q; want %s, the time it took", got.Status, got.Output, Warn)
-	}
+		if want := Float(slow.Milliseconds()); got.ObservedValue != want {
+			t.Errorf("Store() of a slow store: ObservedValue = %#v, want %v ms", got.ObservedValue, want)
+		}
+
+		if want := "listing configs took " + slow.String(); got.Status != Warn || got.Output != want {
+			t.Errorf("Store() of a slow store = %s, %q; want %s, %q", got.Status, got.Output, Warn, want)
+		}
+	})
 }
 
 // checksVersion is the minimega command that gives its version.
@@ -833,25 +838,28 @@ func TestMinimegaVersion(t *testing.T) {
 func TestMinimegaSlow(t *testing.T) {
 	t.Parallel()
 
-	runner := checksRunner{
-		answers: map[string][]*minicli.Response{
-			checksVersion: {{Response: "minimega 2.9"}},
-			"namespace":   nil,
-			"mesh status": {{Header: []string{"size"}, Tabular: [][]string{{"1"}}}},
-		},
-		slow: slowResponse + 10*time.Millisecond,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const slow = slowResponse + 10*time.Millisecond
 
-	got := only(t, one(t, Minimega(runner.run)), KeyMinimegaTime)
+		runner := checksRunner{
+			answers: map[string][]*minicli.Response{
+				checksVersion: {{Response: "minimega 2.9"}},
+				"namespace":   nil,
+				"mesh status": {{Header: []string{"size"}, Tabular: [][]string{{"1"}}}},
+			},
+			slow: slow,
+		}
 
-	if took, ok := got.ObservedValue.(Float); !ok || took < Float(slowResponse.Milliseconds()) {
-		t.Errorf("Minimega() of a slow minimega %s value = %#v, want at least %d ms",
-			KeyMinimegaTime, got.ObservedValue, slowResponse.Milliseconds())
-	}
+		got := only(t, one(t, Minimega(runner.run)), KeyMinimegaTime)
 
-	if got.Status != Warn || !strings.HasPrefix(got.Output, "minimega took ") {
-		t.Errorf("Minimega() of a slow minimega %s = %+v, want a warning of the time it took", KeyMinimegaTime, got)
-	}
+		if want := Float(slow.Milliseconds()); got.ObservedValue != want {
+			t.Errorf("Minimega() of a slow minimega %s value = %#v, want %v ms", KeyMinimegaTime, got.ObservedValue, want)
+		}
+
+		if want := "minimega took " + slow.String() + " to give its version"; got.Status != Warn || got.Output != want {
+			t.Errorf("Minimega() of a slow minimega %s = %s, %q; want %s, %q", KeyMinimegaTime, got.Status, got.Output, Warn, want)
+		}
+	})
 }
 
 func TestCountColumn(t *testing.T) {

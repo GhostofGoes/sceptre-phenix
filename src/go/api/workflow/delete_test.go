@@ -514,13 +514,30 @@ func TestDeleteResultJSON(t *testing.T) {
 		t.Errorf("DeleteResult JSON mismatch (-want +got):\n%s", diff)
 	}
 
-	kept, err := json.Marshal(workflow.KeptConfig{Config: "Topology/lab", UsedBy: nil, UsedByHidden: true})
-	if err != nil {
-		t.Fatalf("json.Marshal(KeptConfig) error = %v", err)
+	result = workflow.DeleteResult{
+		InjectsDir:  "/injects/a\xff",
+		ConfigsKept: []workflow.KeptConfig{{Config: "Topology/lab", UsedBy: nil, UsedByHidden: true}},
 	}
 
-	if want := `{"config":"Topology/lab","usedBy":[],"usedByHidden":true}`; string(kept) != want {
-		t.Errorf("KeptConfig JSON = %s, want %s", kept, want)
+	raw, err = json.Marshal(result)
+	if err != nil {
+		t.Fatalf("json.Marshal(result with a path that is not UTF-8) error = %v", err)
+	}
+
+	var parts struct {
+		InjectsDir  string          `json:"injectsDir"`
+		ConfigsKept json.RawMessage `json:"configsKept"`
+	}
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		t.Fatalf("json.Unmarshal(%s) error = %v", raw, err)
+	}
+
+	if want := "/injects/a\ufffd"; parts.InjectsDir != want {
+		t.Errorf("DeleteResult JSON injectsDir = %q, want %q", parts.InjectsDir, want)
+	}
+
+	if want := `[{"config":"Topology/lab","usedBy":[],"usedByHidden":true}]`; string(parts.ConfigsKept) != want {
+		t.Errorf("DeleteResult JSON configsKept = %s, want %s", parts.ConfigsKept, want)
 	}
 }
 

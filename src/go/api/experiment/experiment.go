@@ -1115,8 +1115,7 @@ func mmStepFailed(ctx context.Context, asWarn bool, step string, err error) erro
 		return fmt.Errorf("%s: %w", step, err)
 	}
 
-	merr := &multierror.Error{} //nolint:exhaustruct // library struct
-	if errors.As(err, &merr) {
+	if merr, ok := errors.AsType[*multierror.Error](err); ok {
 		notes.AddWarnings(ctx, false, merr.Errors...)
 	} else {
 		notes.AddWarnings(ctx, false, err)
@@ -1947,14 +1946,11 @@ func handleDelayedVMs(
 	)
 
 	for host, delay := range delays {
-		wg.Add(1)
-
-		go func(host string, delay time.Duration) {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := waitForTimeDelay(ctx, ns, host, delay, started, owns); err != nil {
 				errChan <- err
 			}
-		}(host, delay)
+		})
 	}
 
 	if len(c2s) > 0 {

@@ -1130,8 +1130,7 @@ func TestAnswerExperimentCaptureError(t *testing.T) {
 				return
 			}
 
-			var werr *weberror.WebError
-			if !errors.As(err, &werr) || werr.Status != tc.want {
+			if werr, ok := errors.AsType[*weberror.WebError](err); !ok || werr.Status != tc.want {
 				t.Errorf("answerExperimentCaptureError(%v) = %v, want a %d WebError", tc.err, err, tc.want)
 			}
 		})

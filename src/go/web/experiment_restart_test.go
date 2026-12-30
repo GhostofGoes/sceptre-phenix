@@ -43,9 +43,9 @@ func waitGone(t *testing.T, function string) {
 	}
 }
 
-// restartMessage checks that the error body raw has a message that starts with want and holds each of its
-// details.warnings.
-func restartMessage(raw, want string) error {
+// restartMessage checks that the error body raw has a message that starts with want, holds words, and holds
+// each of its details.warnings.
+func restartMessage(raw, want, words string) error {
 	var body struct {
 		Message string `json:"message"`
 		Details struct {
@@ -57,8 +57,8 @@ func restartMessage(raw, want string) error {
 		return fmt.Errorf("the error body %s is not JSON: %w", raw, err)
 	}
 
-	if !strings.HasPrefix(body.Message, want) {
-		return fmt.Errorf("message = %q, want it to start with %q", body.Message, want)
+	if !strings.HasPrefix(body.Message, want) || !strings.Contains(body.Message, words) {
+		return fmt.Errorf("message = %q, want it to start with %q and to hold %q", body.Message, want, words)
 	}
 
 	for _, w := range body.Details.Warnings {
@@ -148,6 +148,7 @@ func TestRestartExperiment(t *testing.T) {
 		wantCleared bool // the stop sent minimega a namespace clear
 		wantAudit   string
 		wantMessage string
+		wantWords   string // text that the message has after its start
 	}{
 		{
 			name: "stop permission only", role: testRole("experiments/stop", "update", "up"),
@@ -166,6 +167,12 @@ func TestRestartExperiment(t *testing.T) {
 		{
 			name: "an unknown option", body: `{"force": true, "dry": true}`,
 			wantStatus: http.StatusBadRequest, want: restartAnswer{Shape: "error", Code: "invalid_request"}, wantRunning: true,
+		},
+		{
+			name: "an option two times", body: `{"force":true,"force":true}`,
+			wantStatus: http.StatusBadRequest, want: restartAnswer{Shape: "error", Code: "invalid_request"}, wantRunning: true,
+			wantMessage: "the body must be a JSON object of restart options: ",
+			wantWords:   `duplicate object member name "force"`,
 		},
 		{
 			name: "a stopped experiment", started: "-",
@@ -276,7 +283,7 @@ func TestRestartExperiment(t *testing.T) {
 			}
 
 			if tt.wantMessage != "" {
-				if err := restartMessage(raw, tt.wantMessage); err != nil {
+				if err := restartMessage(raw, tt.wantMessage, tt.wantWords); err != nil {
 					t.Errorf("POST %s %s: %v", path, tt.body, err)
 				}
 			}
@@ -403,8 +410,10 @@ func TestRestartStartError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var werr *weberror.WebError
-			if err := restartStartError(tt.err, "up", tt.warnings); !errors.As(err, &werr) {
+			err := restartStartError(tt.err, "up", tt.warnings)
+
+			werr, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("restartStartError(%v) = %v, want a *weberror.WebError", tt.err, err)
 			}
 

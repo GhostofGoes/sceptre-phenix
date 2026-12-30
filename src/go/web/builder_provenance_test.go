@@ -167,8 +167,7 @@ func TestBuilderEditAsDraftKeepsThePublishedDocument(t *testing.T) {
 		t.Errorf("opening lab as a draft: digest = %s, want the published %s", opened.Digest, reference.Digest)
 	}
 
-	stamp := builderStamp(t, published.Document)
-	if diff := cmp.Diff(&stamp, opened.Stamp); diff != "" {
+	if diff := cmp.Diff(new(builderStamp(t, published.Document)), opened.Stamp); diff != "" {
 		t.Errorf("opening lab as a draft: stamp mismatch (-want +got):\n%s", diff)
 	}
 

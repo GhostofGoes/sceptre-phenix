@@ -202,8 +202,8 @@ func FuzzValidateRecordNames(f *testing.F) {
 			t.Errorf("ValidateRecordKey(%q) = nil, want a refusal", name)
 		}
 
-		var invalid *InvalidRecordError
-		if keyErr != nil && (!errors.As(keyErr, &invalid) || invalid.Key != name || !errors.Is(keyErr, ErrInvalidRecordKey)) {
+		invalid, ok := errors.AsType[*InvalidRecordError](keyErr)
+		if keyErr != nil && (!ok || invalid.Key != name || !errors.Is(keyErr, ErrInvalidRecordKey)) {
 			t.Errorf("ValidateRecordKey(%q) error = %v, want an InvalidRecordError of the key", name, keyErr)
 		}
 

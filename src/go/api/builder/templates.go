@@ -357,9 +357,7 @@ func (l *TemplateLibrary) checkCollection(content CollectionContent) error {
 // textProblem says why value is not text of at most limit bytes, or returns
 // "". The result follows the name of what the text is.
 func textProblem(value string, limit int) string {
-	var invalid *ValidationError
-
-	if err := validateText("text", value, limit, false); errors.As(err, &invalid) {
+	if invalid, ok := errors.AsType[*ValidationError](validateText("text", value, limit, false)); ok {
 		return invalid.Reason
 	}
 

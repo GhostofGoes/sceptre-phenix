@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/activeshadow/structs"
@@ -304,14 +305,16 @@ func TestPauseShortDuration(t *testing.T) {
 		RunID(2), CurrentLoop(1), LoopCount(3),
 	)
 
-	start := time.Now()
-	if err := p.Start(context.Background()); err != nil {
-		t.Fatalf("Pause.Start() error = %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if err := p.Start(context.Background()); err != nil {
+			t.Fatalf("Pause.Start() error = %v", err)
+		}
 
-	if got := time.Since(start); got < 50*time.Millisecond || got >= 500*time.Millisecond {
-		t.Errorf("Pause.Start() with duration 50ms took %v, want 50ms to 500ms", got)
-	}
+		if got := time.Since(start); got != 50*time.Millisecond {
+			t.Errorf("Pause.Start() with duration 50ms took %v, want 50ms", got)
+		}
+	})
 
 	records := logs.Records(t, plogtest.Message("pausing"))
 	if len(records) != 1 {

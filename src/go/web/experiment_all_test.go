@@ -636,8 +636,7 @@ func TestStopAndRestartAllSkipAnExperimentThatStopped(t *testing.T) {
 			want := map[string]job.ItemStatus{}
 
 			for _, exp := range itemNames(j) {
-				stopped := namedExperiment(t, exp, "")
-				if err := store.Update(&stopped); err != nil {
+				if err := store.Update(new(namedExperiment(t, exp, ""))); err != nil {
 					t.Fatalf("store.Update(experiment %s, stopped) error = %v", exp, err)
 				}
 

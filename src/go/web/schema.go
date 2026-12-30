@@ -1,12 +1,12 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
 
 	"github.com/gorilla/mux"
-	jsoniter "github.com/json-iterator/go"
 	"gopkg.in/yaml.v2"
 
 	"phenix/types/version"
@@ -19,8 +19,6 @@ import (
 const mimeAny = "*/*"
 const mimeYAML = "application/x-yaml"
 const mimeJSON = "application/json"
-
-var jsoner = jsoniter.ConfigCompatibleWithStandardLibrary //nolint:gochecknoglobals // global jsoner
 
 // GetSchemaSpec - GET /schemas/{version}.
 func GetSchemaSpec(w http.ResponseWriter, r *http.Request) error {
@@ -74,7 +72,7 @@ func GetSchemaSpec(w http.ResponseWriter, r *http.Request) error {
 	case "", mimeAny, mimeJSON: // default to JSON if not set
 		var err error
 
-		body, err = jsoner.Marshal(spec)
+		body, err = json.Marshal(spec)
 		if err != nil {
 			err := weberror.NewWebError(err, "unable to process %s spec", ver)
 
@@ -157,7 +155,7 @@ func GetSchema(w http.ResponseWriter, r *http.Request) error {
 	case "", mimeAny, mimeJSON: // default to JSON if not set
 		var err error
 
-		body, err = jsoner.Marshal(schema)
+		body, err = json.Marshal(schema)
 		if err != nil {
 			err := weberror.NewWebError(err, "unable to process schema %s", kind)
 

@@ -75,8 +75,8 @@ func webErrorStatus(t *testing.T, err error) (int, *weberror.WebError) {
 		return 0, nil
 	}
 
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) {
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		t.Fatalf("handler error = %v, want a *weberror.WebError", err)
 	}
 

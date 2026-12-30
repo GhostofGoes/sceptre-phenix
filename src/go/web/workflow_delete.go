@@ -308,8 +308,7 @@ func deletePlanned(ctx context.Context, plan workflow.DeletePlan, result *workfl
 
 	err := deleteMappedExperiment(ctx, result.Branch, plan.Experiment)
 
-	var werr *weberror.WebError
-	if result.Stopped && errors.As(err, &werr) {
+	if werr, ok := errors.AsType[*weberror.WebError](err); result.Stopped && ok {
 		werr.Message = fmt.Sprintf("experiment %s was stopped; %s", plan.Experiment, werr.Message)
 	}
 

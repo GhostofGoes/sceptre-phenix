@@ -226,9 +226,7 @@ func markerProgress(m ifaces.StartMarker) *ifaces.OperationProgress {
 		return nil
 	}
 
-	p := m.Progress
-
-	return &p
+	return new(m.Progress)
 }
 
 // progressProto is p as the experiment lists give it, or nil for none.

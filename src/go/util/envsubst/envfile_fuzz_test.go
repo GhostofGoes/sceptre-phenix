@@ -28,8 +28,8 @@ func FuzzParseEnvFile(f *testing.F) {
 		lines := strings.Count(text, "\n") + 1
 
 		if err != nil {
-			var parseErr *envsubst.ParseError
-			if !errors.As(err, &parseErr) || parseErr.Line < 1 || parseErr.Line > lines || parseErr.Reason == "" {
+			parseErr, ok := errors.AsType[*envsubst.ParseError](err)
+			if !ok || parseErr.Line < 1 || parseErr.Line > lines || parseErr.Reason == "" {
 				t.Fatalf("ParseEnvFile(%q) error = %v, want a *ParseError for a line from 1 to %d", text, err, lines)
 			}
 

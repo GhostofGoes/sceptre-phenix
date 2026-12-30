@@ -178,9 +178,8 @@ func builderLegacyRefusal(format string, args ...any) *weberror.WebError {
 // fixed words for any other error. The status is 413 for a diagram that is
 // too large, and 422 otherwise.
 func builderLegacyUnreadable(err error) *weberror.WebError {
-	var refused *bdoc.LegacyError
-
-	if !errors.As(err, &refused) {
+	refused, ok := errors.AsType[*bdoc.LegacyError](err)
+	if !ok {
 		return builderLegacyRefusal("unable to read the legacy diagram")
 	}
 

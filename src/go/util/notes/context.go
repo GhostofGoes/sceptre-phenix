@@ -3,8 +3,7 @@ package notes
 import (
 	"context"
 	"sync"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 
 	"phenix/util/plog"
 )
@@ -40,7 +39,7 @@ func Context(ctx context.Context, flush bool) context.Context {
 		ctx = context.Background()
 	}
 
-	uuid := uuid.Must(uuid.NewV4()).String()
+	uuid := uuid.NewV4().String()
 	ctx = context.WithValue(ctx, noteUUID{}, uuid)
 
 	return context.WithValue(ctx, noteFlush{}, flush)

@@ -335,8 +335,7 @@ func TestVMUses(t *testing.T) {
 
 	first := testExperiment(t, "exp1", "2026-10-30T00:00:00Z", "kali.qc2", dir+"/data.qc2")
 	second := testExperiment(t, "exp2", "", "other.qc2", "kali.qc2")
-	none := 0
-	second.Spec.Topology().Nodes()[0].Hardware().Drives()[0].SetInjectPartition(&none)
+	second.Spec.Topology().Nodes()[0].Hardware().Drives()[0].SetInjectPartition(new(0))
 	// a drive with no image, and a node without hardware, name no image
 	third := testExperiment(t, "exp3", "", "", "kali.qc2.bak")
 	third.Spec.Topology().AddNode("VirtualMachine", "bare")

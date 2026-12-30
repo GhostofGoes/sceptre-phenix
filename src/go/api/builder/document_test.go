@@ -349,10 +349,8 @@ func TestEncodeDocumentOfAnUnencodableSpec(t *testing.T) {
 		t.Errorf("EncodeDocument(spec with NaN) = %q, %v; want nil and an unsupported value error", data, err)
 	}
 
-	var unsupported *json.UnsupportedValueError
-
 	load, err := encodePayload(doc)
-	if load != nil || !errors.Is(err, ErrInvalid) || !errors.As(err, &unsupported) {
+	if _, ok := errors.AsType[*json.UnsupportedValueError](err); load != nil || !errors.Is(err, ErrInvalid) || !ok {
 		t.Errorf("encodePayload(spec with NaN) = %+v, %s; want nil and ErrInvalid with the unsupported value", load, fmtErr(err))
 	}
 }
@@ -386,8 +384,7 @@ func TestStoredContentIsParsedAfterIntegrityChecks(t *testing.T) {
 		t.Errorf("GetCurrentDocument(draft of a non-builder payload) error = %s, want ErrCorrupt", fmtErr(err))
 	}
 
-	var corrupt *CorruptError
-	if !errors.As(err, &corrupt) {
+	if corrupt, ok := errors.AsType[*CorruptError](err); !ok {
 		t.Errorf("GetCurrentDocument(draft of a non-builder payload) error = %s, want a *CorruptError", fmtErr(err))
 	} else if !strings.Contains(corrupt.Reason, "not a valid builder document") {
 		t.Errorf("GetCurrentDocument(draft of a non-builder payload) error reason = %q, want it to report an unparsable stored document",
@@ -414,7 +411,8 @@ func TestStoredContentIsParsedAfterIntegrityChecks(t *testing.T) {
 		t.Fatalf("GetPublishedDocument(%s) returned error: %s", id, fmtErr(err))
 	}
 
-	if _, _, err := h.service.GetPublishedDocumentData(ctx, id); !errors.As(err, &corrupt) {
+	_, _, err = h.service.GetPublishedDocumentData(ctx, id)
+	if corrupt, ok := errors.AsType[*CorruptError](err); !ok {
 		t.Errorf("GetPublishedDocumentData(document of a non-builder payload) error = %s, want a *CorruptError", fmtErr(err))
 	} else if !strings.Contains(corrupt.Reason, "not a valid builder document") {
 		t.Errorf("GetPublishedDocumentData(document of a non-builder payload) error reason = %q, want %q in it",

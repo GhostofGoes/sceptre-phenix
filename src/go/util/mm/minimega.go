@@ -1,7 +1,6 @@
 package mm
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -68,8 +67,8 @@ func (e *VMNotFoundError) Unwrap() []error { return []error{e.Err, ErrVMNotFound
 // vmNotFound returns err as a *VMNotFoundError when each error that minimega answered says that it does not have the
 // VM, else err as it is.
 func vmNotFound(err error) error {
-	var answered *multierror.Error
-	if !errors.As(err, &answered) || len(answered.Errors) == 0 {
+	answered, ok := errors.AsType[*multierror.Error](err)
+	if !ok || len(answered.Errors) == 0 {
 		return err
 	}
 
@@ -2427,14 +2426,10 @@ func c2CommandTarget(o c2Options) (c2Target, error) {
 // typedC2Response returns, from a `cc response` listing, the first non-empty
 // file of type typ that the client with uuid wrote, or "" if there is none.
 func typedC2Response(resp, uuid string, typ C2ResponseType) string {
-	scanner := bufio.NewScanner(strings.NewReader(resp))
-	// A line can be as long as the whole response; the default limit is 64 KiB.
-	scanner.Buffer(nil, len(resp)+1)
-
 	var output []string
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for line := range strings.Lines(resp) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 
 		if match := responseRegex.FindStringSubmatch(line); match != nil {
 			if len(output) > 0 {

@@ -18,25 +18,23 @@ func hostnames(nodes []ifaces.NodeSpec) []string {
 }
 
 func findTopology() *TopologySpec {
-	dnb, boot, external := true, false, true
-
 	return &TopologySpec{
 		IncludeTopologiesF: []string{"base"},
 		NodesF: []*Node{
 			{
-				GeneralF: &General{HostnameF: "web", DoNotBootF: &boot},
+				GeneralF: &General{HostnameF: "web", DoNotBootF: new(false)},
 				LabelsF:  map[string]string{"role": "web"},
 				NetworkF: &Network{InterfacesF: []*Interface{{VLANF: "EXP"}}},
 			},
 			{
-				GeneralF:  &General{HostnameF: "db", DoNotBootF: &dnb},
+				GeneralF:  &General{HostnameF: "db", DoNotBootF: new(true)},
 				LabelsF:   map[string]string{"role": "db", "tier": "back"},
 				NetworkF:  &Network{InterfacesF: []*Interface{{VLANF: "MGMT"}, {VLANF: "EXP"}}},
 				CommandsF: []string{"echo"},
 			},
 			{
 				GeneralF:  &General{HostnameF: "ext"},
-				ExternalF: &external,
+				ExternalF: new(true),
 				DelayF:    &Delay{UserF: true},
 				NetworkF:  &Network{},
 			},

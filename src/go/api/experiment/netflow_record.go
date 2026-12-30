@@ -136,8 +136,7 @@ func (r *netflowRecorder) writeSidecar() error {
 	}
 
 	if r.closed {
-		stopped := r.stopped
-		meta.Stopped = &stopped
+		meta.Stopped = new(r.stopped)
 	}
 
 	body, err := json.Marshal(meta)
@@ -286,15 +285,13 @@ func (r *netflowRecorder) capture() NetflowCapture {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	flows := r.flows
 	c := NetflowCapture{
 		ID: r.id, Started: r.started, Stopped: nil, State: NetflowStateRecording, Size: r.size,
-		Flows: &flows, Truncated: r.truncated, Path: netflowDirName + "/" + r.id + ".txt",
+		Flows: new(r.flows), Truncated: r.truncated, Path: netflowDirName + "/" + r.id + ".txt",
 	}
 
 	if r.closed {
-		stopped := r.stopped
-		c.Stopped = &stopped
+		c.Stopped = new(r.stopped)
 		c.State = NetflowStateStopped
 	}
 
@@ -387,9 +384,7 @@ func describeNetflowCapture(dir, id string, size int64, live *netflowRecorder) N
 	c.Truncated = meta.Truncated
 
 	if meta.Stopped != nil {
-		stopped := meta.Stopped.UTC()
-		flows := meta.Flows
-		c.Stopped, c.Flows, c.State = &stopped, &flows, NetflowStateStopped
+		c.Stopped, c.Flows, c.State = new(meta.Stopped.UTC()), new(meta.Flows), NetflowStateStopped
 	}
 
 	return c

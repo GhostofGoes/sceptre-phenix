@@ -34,8 +34,7 @@ func summaryNode(name string, dnb bool, delay string, external bool) *v1.Node {
 	}
 
 	if external {
-		ext := true
-		node.ExternalF = &ext
+		node.ExternalF = new(true)
 	}
 
 	return node

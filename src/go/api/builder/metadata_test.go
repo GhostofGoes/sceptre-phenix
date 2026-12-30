@@ -367,8 +367,10 @@ func TestMetadataUnderAnInvalidIDIsDamaged(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var corrupt *CorruptError
-			if err := tt.decode(tt.record); !errors.As(err, &corrupt) {
+			err := tt.decode(tt.record)
+
+			corrupt, ok := errors.AsType[*CorruptError](err)
+			if !ok {
 				t.Fatalf("decoding the copy = %s, want a *CorruptError", fmtErr(err))
 			}
 

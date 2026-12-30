@@ -503,8 +503,8 @@ func TestPublishTopologyRefusesInterfaceWithoutVLAN(t *testing.T) {
 				t.Fatalf("PublishTopology(no-vlan) = %s, want an error", asJSON(t, config.Spec))
 			}
 
-			var vlanErr *builder.InterfaceVLANError
-			if !errors.As(err, &vlanErr) {
+			vlanErr, ok := errors.AsType[*builder.InterfaceVLANError](err)
+			if !ok {
 				t.Fatalf("PublishTopology(no-vlan) = %q, want an InterfaceVLANError", err.Error())
 			}
 
@@ -558,18 +558,17 @@ func TestExportTopologyConfigRefusesForTheSchemaReason(t *testing.T) {
 			tt.set(eth0)
 			eth0["mac"] = "not-a-mac"
 
-			var (
-				vlanErr    *builder.InterfaceVLANError
-				addressErr *builder.InterfaceAddressError
-			)
-
 			// named reports whether err is the refusal publishing names first.
 			named := func(err error) bool {
+				_, isVLANErr := errors.AsType[*builder.InterfaceVLANError](err)
+
 				if tt.address {
-					return errors.As(err, &addressErr) && !errors.As(err, &vlanErr)
+					_, isAddressErr := errors.AsType[*builder.InterfaceAddressError](err)
+
+					return isAddressErr && !isVLANErr
 				}
 
-				return errors.As(err, &vlanErr)
+				return isVLANErr
 			}
 
 			config, _, _, publishRefusal := doc.PublishTopology("mixed")
@@ -591,7 +590,10 @@ func TestExportTopologyConfigRefusesForTheSchemaReason(t *testing.T) {
 				t.Fatal("ExportTopologyConfig(mixed) error = nil, want a refusal")
 			}
 
-			if errors.As(err, &vlanErr) || errors.As(err, &addressErr) {
+			_, isVLANErr := errors.AsType[*builder.InterfaceVLANError](err)
+			_, isAddressErr := errors.AsType[*builder.InterfaceAddressError](err)
+
+			if isVLANErr || isAddressErr {
 				t.Errorf("ExportTopologyConfig(mixed) error = %v, want neither an InterfaceVLANError nor an InterfaceAddressError", err)
 			}
 
@@ -623,8 +625,8 @@ func TestPublishTopologyNamesInterfacesByPosition(t *testing.T) {
 
 	err := publishTopologyError(doc, "positions")
 
-	var vlanErr *builder.InterfaceVLANError
-	if !errors.As(err, &vlanErr) {
+	vlanErr, ok := errors.AsType[*builder.InterfaceVLANError](err)
+	if !ok {
 		t.Fatalf("PublishTopology(positions) = %v, want an InterfaceVLANError", err)
 	}
 
@@ -733,8 +735,8 @@ func sharedAddresses(t *testing.T, doc *builder.Document) ([]string, error) {
 
 	err := publishTopologyError(doc, "shared")
 
-	var addressErr *builder.InterfaceAddressError
-	if !errors.As(err, &addressErr) {
+	addressErr, ok := errors.AsType[*builder.InterfaceAddressError](err)
+	if !ok {
 		return nil, nil
 	}
 
@@ -1390,8 +1392,8 @@ func renamedHost(t *testing.T, hostname, osType string) *builder.Document {
 // checkHostnameRefusal returns an error unless the refusal's issue has the code of phenix's reason, at
 // the device's hostname, and says what the refusal says.
 func checkHostnameRefusal(err error, code builder.Code) error {
-	var refusal *builder.NodeHostnameError
-	if !errors.As(err, &refusal) {
+	refusal, ok := errors.AsType[*builder.NodeHostnameError](err)
+	if !ok {
 		return nil
 	}
 
@@ -1480,13 +1482,12 @@ func TestPublishTopologyChecksHostnames(t *testing.T) {
 			}
 
 			config, _, warnings, err := doc.PublishTopology("hostnames")
-
-			var hostnameErr *builder.NodeHostnameError
+			hostnameErr, ok := errors.AsType[*builder.NodeHostnameError](err)
 
 			switch {
 			case tt.refused == "" && err != nil:
 				t.Errorf("PublishTopology(hostnames) = %v, want nil", err)
-			case tt.refused != "" && !errors.As(err, &hostnameErr):
+			case tt.refused != "" && !ok:
 				t.Fatalf("PublishTopology(hostnames) = %v, want a NodeHostnameError starting %q", err, tt.refused)
 			case tt.refused != "":
 				if config != nil {
@@ -1559,8 +1560,6 @@ func TestPublishTopologyChecksHostnamesAfterInterfaces(t *testing.T) {
 		t.Fatalf("ExportTopologyConfig returned error: %v", err)
 	}
 
-	var hostnameErr *builder.NodeHostnameError
-
 	switch blockers := export.PublishBlockers; {
 	case len(blockers) != 2:
 		t.Errorf("ExportTopologyConfig(ordered) PublishBlockers = %v, want the VLAN, then the hostname", blockers)
@@ -1569,7 +1568,7 @@ func TestPublishTopologyChecksHostnamesAfterInterfaces(t *testing.T) {
 			t.Errorf("ExportTopologyConfig(ordered) first blocker = %v, want the publish error %v", blockers[0], refusal)
 		}
 
-		if !errors.As(blockers[1], &hostnameErr) {
+		if _, ok := errors.AsType[*builder.NodeHostnameError](blockers[1]); !ok {
 			t.Errorf("ExportTopologyConfig(ordered) second blocker = %v, want a NodeHostnameError", blockers[1])
 		}
 	}
@@ -1577,7 +1576,8 @@ func TestPublishTopologyChecksHostnamesAfterInterfaces(t *testing.T) {
 	external := renamedHost(t, "42", "linux")
 	nodeByHostname(t, external, "42").Device.Spec["external"] = true
 
-	if _, _, _, err := external.PublishTopology("external"); errors.As(err, &hostnameErr) {
+	err = publishTopologyError(external, "external")
+	if _, ok := errors.AsType[*builder.NodeHostnameError](err); ok {
 		t.Errorf("PublishTopology(external) = %v, want an external device's hostname not checked", err)
 	}
 }
@@ -1592,8 +1592,8 @@ func TestExportTopologyConfigNamesEveryRefusedHostname(t *testing.T) {
 
 	_, err := doc.ExportTopologyConfig("hostnames")
 
-	var hostnameErr *builder.NodeHostnameError
-	if !errors.As(err, &hostnameErr) || len(hostnameErr.Problems) != 2 ||
+	hostnameErr, ok := errors.AsType[*builder.NodeHostnameError](err)
+	if !ok || len(hostnameErr.Problems) != 2 ||
 		!strings.HasPrefix(hostnameErr.Problems[0], "hostname 'r' is 1 character long") ||
 		!strings.HasPrefix(hostnameErr.Problems[1], "hostname '42' is all digits") {
 		t.Errorf("ExportTopologyConfig(hostnames) error = %v, want a NodeHostnameError about r, then 42", err)
@@ -1733,8 +1733,10 @@ func TestPublishBlockerIssuesWithoutLocation(t *testing.T) {
 	doc, eth0 := unconnectedHost(t)
 	eth0["vlan"] = ""
 
-	var vlanErr *builder.InterfaceVLANError
-	if err := publishTopologyError(doc, "copy"); !errors.As(err, &vlanErr) {
+	err := publishTopologyError(doc, "copy")
+
+	vlanErr, ok := errors.AsType[*builder.InterfaceVLANError](err)
+	if !ok {
 		t.Fatalf("PublishTopology(copy) = %v, want an InterfaceVLANError", err)
 	}
 

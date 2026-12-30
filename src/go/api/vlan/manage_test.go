@@ -170,11 +170,9 @@ func TestPinAlias(t *testing.T) { //nolint:paralleltest // replaces the store an
 
 			err := PinAlias(context.Background(), seeAll, tc.exp, tc.alias, tc.id, tc.force)
 
-			var conflict *ConflictError
-
 			switch {
 			case tc.conflict:
-				if !errors.As(err, &conflict) || len(conflict.Issues) == 0 {
+				if conflict, ok := errors.AsType[*ConflictError](err); !ok || len(conflict.Issues) == 0 {
 					t.Fatalf("PinAlias(%s, %s, %d) error = %v, want a conflict with issues", tc.exp, tc.alias, tc.id, err)
 				}
 			case !errors.Is(err, tc.wantErr):

@@ -49,10 +49,9 @@ func TestRunRouterCommand(t *testing.T) { //nolint:paralleltest // shares the fa
 func TestVrouterPostStartChecksEveryCommandFirst(t *testing.T) { //nolint:paralleltest // shares the fake minimega
 	received := mmtest.Use(t, nil)
 
-	doNotBoot := false
 	router := &v1.Node{
 		TypeF:     "Router",
-		GeneralF:  &v1.General{HostnameF: "rtr", DoNotBootF: &doNotBoot},
+		GeneralF:  &v1.General{HostnameF: "rtr", DoNotBootF: new(false)},
 		HardwareF: &v1.Hardware{OSTypeF: "minirouter"},
 		NetworkF: &v1.Network{
 			InterfacesF: []*v1.Interface{
@@ -84,10 +83,9 @@ func TestVrouterPostStartDryRun(t *testing.T) { //nolint:paralleltest // shares 
 		routers := make([]*v1.Node, 0, len(nexts))
 
 		for i, next := range nexts {
-			doNotBoot := false
 			routers = append(routers, &v1.Node{
 				TypeF:     "Router",
-				GeneralF:  &v1.General{HostnameF: fmt.Sprintf("rtr%d", i), DoNotBootF: &doNotBoot},
+				GeneralF:  &v1.General{HostnameF: fmt.Sprintf("rtr%d", i), DoNotBootF: new(false)},
 				HardwareF: &v1.Hardware{OSTypeF: "minirouter"},
 				NetworkF: &v1.Network{
 					InterfacesF: []*v1.Interface{
@@ -236,10 +234,9 @@ func TestAddChainRules(t *testing.T) {
 // post-start does not fail on an interface address the router already has. A router with nothing staged yet is
 // configured as before; another error clearing it fails PostStart before anything is staged.
 func TestVrouterPostStartClearsTheStagedConfig(t *testing.T) { //nolint:paralleltest // shares the fake minimega
-	doNotBoot := false
 	router := &v1.Node{
 		TypeF:     "Router",
-		GeneralF:  &v1.General{HostnameF: "rtr", DoNotBootF: &doNotBoot},
+		GeneralF:  &v1.General{HostnameF: "rtr", DoNotBootF: new(false)},
 		HardwareF: &v1.Hardware{OSTypeF: "minirouter"},
 		NetworkF: &v1.Network{
 			InterfacesF: []*v1.Interface{{NameF: "eth0", ProtoF: "static", AddressF: "10.0.0.1", MaskF: 24}},

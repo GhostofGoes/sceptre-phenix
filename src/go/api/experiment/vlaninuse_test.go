@@ -93,8 +93,8 @@ func TestExplainVLANInUse(t *testing.T) {
 				return
 			}
 
-			var got *VLANInUseError
-			if !errors.As(err, &got) {
+			got, ok := errors.AsType[*VLANInUseError](err)
+			if !ok {
 				t.Fatalf("explainVLANInUse(%v) = %v, want a *VLANInUseError", test.err, err)
 			}
 

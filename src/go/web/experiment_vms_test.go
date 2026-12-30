@@ -38,16 +38,21 @@ func experimentViewerRole() rbac.Role {
 func getAPI(t *testing.T, url string, msg gproto.Message) int {
 	t.Helper()
 
-	resp := do(t, http.MethodGet, url, "")
+	return readAPI(t, do(t, http.MethodGet, url, ""), msg)
+}
+
+// readAPI reads the body of resp into msg when its status is 200, and returns the status.
+func readAPI(t *testing.T, resp *http.Response, msg gproto.Message) int {
+	t.Helper()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("reading GET %s: %v", url, err)
+		t.Fatalf("reading the response body: %v", err)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		if err := protojson.Unmarshal(body, msg); err != nil {
-			t.Fatalf("GET %s = %s, not a %T: %v", url, body, msg, err)
+			t.Fatalf("response body %s is not a %T: %v", body, msg, err)
 		}
 	}
 

@@ -84,7 +84,7 @@ jobs:
             (cd "$dir" && go get && go mod tidy)
           done
           if ! git diff --exit-code -- src/go/go.mod examples/go/go.mod; then
-            echo "::error::go mod tidy changes go.mod when the generated code is missing: run go mod tidy, or import the module in a tools.go file"
+            echo "::error::go mod tidy changes go.mod when the generated code is missing: run go mod tidy, add a tool line to go.mod for a code generator, or import the module in a tools.go file"
             exit 1
           fi
           git checkout -- src/go/go.sum examples/go/go.sum

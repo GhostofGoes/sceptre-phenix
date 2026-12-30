@@ -3,9 +3,11 @@ package cache
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	gocache "github.com/patrickmn/go-cache"
 	"pgregory.net/rapid"
 
 	"phenix/api/job"
@@ -243,47 +245,67 @@ func TestIsExperimentLocked(t *testing.T) {
 //nolint:paralleltest // replaces the default cache
 func TestKeepLocked(t *testing.T) {
 	original := DefaultWebCache
-	DefaultWebCache = NewGoWebCache()
 
 	t.Cleanup(func() { DefaultWebCache = original })
 
-	const timeout = 150 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		// without a cleanup interval, the cache starts no goroutine, which would not end with the test
+		locks := gocache.New(gocache.NoExpiration, 0)
+		DefaultWebCache = &GoWebCache{c: locks}
 
-	if status := Lock("experiment|kept", StatusStopping, timeout); status != "" {
-		t.Fatalf("Lock(kept) = %q, want it locked", status)
-	}
+		const timeout = 150 * time.Millisecond
 
-	stop := keepLocked("experiment|kept", StatusStopping, timeout)
+		start := time.Now()
 
-	time.Sleep(4 * timeout)
-
-	if got := IsExperimentLocked("kept"); got != StatusStopping {
-		t.Errorf("IsExperimentLocked(kept) after 4 timeouts kept = %q, want %q", got, StatusStopping)
-	}
-
-	stop()
-	stop()
-
-	time.Sleep(2 * timeout)
-
-	if got := IsExperimentLocked("kept"); got != "" {
-		t.Errorf("IsExperimentLocked(kept) 2 timeouts after the keeping stopped = %q, want none", got)
-	}
-
-	if status := Lock("experiment|other", StatusStarting, time.Hour); status != "" {
-		t.Fatalf("Lock(other) = %q, want it locked", status)
-	}
-
-	for key, status := range map[string]Status{"experiment|other": StatusStopping, "experiment|none": StatusStopping} {
-		if Renew(key, status, time.Hour) {
-			t.Errorf("Renew(%s, %s) = true, want false", key, status)
+		if status := Lock("experiment|kept", StatusStopping, timeout); status != "" {
+			t.Fatalf("Lock(kept) = %q, want it locked", status)
 		}
-	}
 
-	if !Renew("experiment|other", StatusStarting, time.Hour) {
-		t.Error("Renew(other, starting) = false, want true")
-	}
+		stop := keepLocked("experiment|kept", StatusStopping, timeout)
 
-	KeepExperimentStarting("other")()
-	KeepExperimentStopping("other")()
+		// The fake clock lets a renewal at the very end of the timeout keep the lock, so check when it was renewed.
+		time.Sleep(timeout - time.Nanosecond)
+		synctest.Wait()
+
+		_, expires, found := locks.GetWithExpiration("LOCK|experiment|kept")
+		if !found {
+			t.Fatalf("the cache has no key LOCK|experiment|kept after %v", timeout-time.Nanosecond)
+		}
+
+		if got, want := expires.Add(-timeout).Sub(start), timeout-timeout/renewalsPerTimeout; got != want {
+			t.Errorf("last renewal of the lock in its first timeout came after %v, want %v", got, want)
+		}
+
+		time.Sleep(3 * timeout)
+
+		if got := IsExperimentLocked("kept"); got != StatusStopping {
+			t.Errorf("IsExperimentLocked(kept) after 3 more timeouts kept = %q, want %q", got, StatusStopping)
+		}
+
+		stop()
+		stop()
+
+		time.Sleep(2 * timeout)
+
+		if got := IsExperimentLocked("kept"); got != "" {
+			t.Errorf("IsExperimentLocked(kept) 2 timeouts after the keeping stopped = %q, want none", got)
+		}
+
+		if status := Lock("experiment|other", StatusStarting, time.Hour); status != "" {
+			t.Fatalf("Lock(other) = %q, want it locked", status)
+		}
+
+		for key, status := range map[string]Status{"experiment|other": StatusStopping, "experiment|none": StatusStopping} {
+			if Renew(key, status, time.Hour) {
+				t.Errorf("Renew(%s, %s) = true, want false", key, status)
+			}
+		}
+
+		if !Renew("experiment|other", StatusStarting, time.Hour) {
+			t.Error("Renew(other, starting) = false, want true")
+		}
+
+		KeepExperimentStarting("other")()
+		KeepExperimentStopping("other")()
+	})
 }

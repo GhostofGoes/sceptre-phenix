@@ -46,9 +46,7 @@ func cloneFile(ctx context.Context, src, dst string, progress func(n int64)) err
 	}
 
 	suffix := make([]byte, partialSuffixBytes)
-	if _, err := rand.Read(suffix); err != nil {
-		return fmt.Errorf("cloning %s: %w", src, err)
-	}
+	_, _ = rand.Read(suffix) // crypto/rand never fails since Go 1.24
 
 	tmp := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".partial-"+hex.EncodeToString(suffix))
 

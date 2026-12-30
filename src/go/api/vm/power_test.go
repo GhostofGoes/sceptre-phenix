@@ -908,14 +908,12 @@ func (d partitionDrive) InjectPartition() *int { return d.part }
 func TestInjectPartitionOf(t *testing.T) {
 	t.Parallel()
 
-	three := 3
-
 	tests := []struct {
 		name  string
 		drive ifaces.NodeDrive
 		want  int
 	}{
-		{name: "uses the drive's partition", drive: partitionDrive{part: &three}, want: 3},
+		{name: "uses the drive's partition", drive: partitionDrive{part: new(3)}, want: 3},
 		{name: "uses partition 1 for a drive that sets none", drive: partitionDrive{}, want: 1},
 	}
 

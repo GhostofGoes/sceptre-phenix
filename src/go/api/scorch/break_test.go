@@ -64,10 +64,9 @@ func TestBreakTerminals(t *testing.T) {
 	t.Run("CLI", func(t *testing.T) {
 		t.Parallel()
 
-		var errno syscall.Errno
-
 		// the test's STDIN is not a terminal
-		if err := <-start(t, app.SetContextTriggerCLI(t.Context()), "cli"); !errors.As(err, &errno) {
+		err := <-start(t, app.SetContextTriggerCLI(t.Context()), "cli")
+		if _, ok := errors.AsType[syscall.Errno](err); !ok {
 			t.Errorf("Break.Start(from the CLI) error = %v, want a system error", err)
 		}
 	})
@@ -127,8 +126,8 @@ func TestBreakTemporaryDirectoryError(t *testing.T) { //nolint:paralleltest // s
 	var b Break
 	_ = b.Init(Experiment(*builtinExperiment()), Name("brk"))
 
-	var pathErr *os.PathError
-	if err := b.Start(context.Background()); !errors.As(err, &pathErr) {
+	err := b.Start(context.Background())
+	if _, ok := errors.AsType[*os.PathError](err); !ok {
 		t.Errorf("Break.Start(no temporary directory) error = %v, want a path error", err)
 	}
 }

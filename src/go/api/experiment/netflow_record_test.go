@@ -197,23 +197,17 @@ func TestNetflowRecorderCloseRace(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	wg.Add(5)
-
 	for range 4 {
-		go func() {
-			defer wg.Done()
-
+		wg.Go(func() {
 			for range 50 {
 				r.record([]string{"a b c"})
 			}
-		}()
+		})
 	}
 
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		r.close(time.Now())
-	}()
+	})
 
 	wg.Wait()
 
@@ -293,7 +287,6 @@ func TestNetflowCaptures(t *testing.T) {
 
 		return &tm
 	}
-	flows := func(n int64) *int64 { return &n }
 	capture := func(id, started string, stopped *time.Time, state string, size int64, n *int64, truncated bool) NetflowCapture {
 		return NetflowCapture{
 			ID: id, Started: *at(started), Stopped: stopped, State: state, Size: size, Flows: n,
@@ -302,12 +295,12 @@ func TestNetflowCaptures(t *testing.T) {
 	}
 
 	want := []NetflowCapture{
-		capture("20260108T000000.000Z", "2026-01-08T00:00:00Z", nil, NetflowStateRecording, 8, flows(2), false),
+		capture("20260108T000000.000Z", "2026-01-08T00:00:00Z", nil, NetflowStateRecording, 8, new(int64(2)), false),
 		capture("20260104T000000.000Z", "2026-01-04T00:00:00Z", nil, NetflowStateInterrupted, 1, nil, false),
 		capture("20260103T000000.000Z", "2026-01-03T00:00:00Z", nil, NetflowStateInterrupted, 0, nil, false),
 		capture("20260102T000000.000Z", "2026-01-02T00:00:00Z", nil, NetflowStateInterrupted, 2, nil, true),
 		capture("20260101T000000.001Z", "2026-01-01T00:00:00.001Z", at("2026-01-01T01:00:00Z"),
-			NetflowStateStopped, 7, flows(7), true),
+			NetflowStateStopped, 7, new(int64(7)), true),
 	}
 
 	got, err := NetflowCaptures("a")
@@ -751,9 +744,8 @@ func TestNetflowRecorderCapture(t *testing.T) {
 
 	r.record([]string{"one", "two"})
 
-	flows := func(n int64) *int64 { return &n }
 	want := NetflowCapture{
-		ID: netflowTestID, Started: netflowTestStart, State: NetflowStateRecording, Size: 8, Flows: flows(2),
+		ID: netflowTestID, Started: netflowTestStart, State: NetflowStateRecording, Size: 8, Flows: new(int64(2)),
 		Path: "netflow/" + netflowTestID + ".txt",
 	}
 

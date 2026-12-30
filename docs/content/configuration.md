@@ -52,8 +52,10 @@ begin with a capital letter.
 
     `phenix config create`, `phenix config apply` and `phenix config diff`
     take files only: each argument is a `.json`, `.yaml` or `.yml` file, and
-    a directory is an error. To read every file of a directory, give `dir/*`
-    in a shell, such as `phenix config create configs/*`. The shell replaces
+    a directory is an error. A file that gives the same key twice in one
+    object is also an error, in JSON as in YAML. To read every file of a
+    directory, give `dir/*` in a shell, such as
+    `phenix config create configs/*`. The shell replaces
     `dir/*` with the files of the directory before phēnix starts. A
     subdirectory in the match is an error, so use `dir/*.yml` when the
     directory has one. Use `dir/*.yml` when the directory also holds files
@@ -66,7 +68,8 @@ The first time phēnix runs with a new store, it also creates each config that
 it finds below `<base-dir.phenix>/configs` (by default `/phenix/configs`). It
 sets `BRANCH_NAME` to the name of the folder that holds the file, and skips a
 file that parses but is not a valid config. A file that does not parse stops
-the start with an error.
+the start with an error. So does a phēnix config that no longer parses when
+its placeholders are filled in.
 
 A config name can contain only letters, digits, `_`, `@`, `.` and `-`.
 

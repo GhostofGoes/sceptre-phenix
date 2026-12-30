@@ -431,6 +431,15 @@ func TestApplyWorkflowRejectsRequest(t *testing.T) {
 			wantMessage: parseMsg,
 		},
 		{
+			name:        "JSON with a key two times",
+			contentType: mimeJSON,
+			body: strings.NewReader(
+				`{"apiVersion":"phenix.sandia.gov/v0","kind":"Workflow","metadata":{},"spec":{},"spec":{}}`,
+			),
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: parseMsg,
+		},
+		{
 			name:        "unreadable YAML body",
 			contentType: mimeYAML,
 			body:        iotest.ErrReader(errors.New("read failed")),

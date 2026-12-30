@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -140,15 +139,4 @@ type KeptConfig struct {
 	Config       string   `json:"config"`
 	UsedBy       []string `json:"usedBy"`
 	UsedByHidden bool     `json:"usedByHidden"`
-}
-
-// MarshalJSON encodes k with a nil UsedBy as an empty array.
-func (k KeptConfig) MarshalJSON() ([]byte, error) {
-	type plain KeptConfig
-
-	if k.UsedBy == nil {
-		k.UsedBy = []string{}
-	}
-
-	return json.Marshal(plain(k)) //nolint:wrapcheck // the encoding of a plain struct
 }

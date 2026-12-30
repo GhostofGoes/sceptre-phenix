@@ -37,7 +37,7 @@ type hostCheck[T any] struct {
 
 // runHostCheck probes each target of c on each host, from the settings and the
 // apps' SoH profiles, records the results, and reports whether a probe failed.
-func runHostCheck[T any](ctx context.Context, s *SOH, ns string, c hostCheck[T]) bool {
+func (s *SOH) runHostCheck[T any](ctx context.Context, ns string, c hostCheck[T]) bool {
 	var (
 		logger = sohLogger(ctx, ns)
 		wg     = new(mm.StateGroup)

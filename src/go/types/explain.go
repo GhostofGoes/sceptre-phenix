@@ -115,24 +115,21 @@ func escapeNonPrintable(s string) string {
 // schemaLeaves splits err into the single errors it reports: each failing
 // branch of a oneOf and the failing part of an allOf.
 func schemaLeaves(err error, prefix []string) []schemaLeaf {
-	var se *openapi3.SchemaError
-	if !errors.As(err, &se) {
+	se, ok := errors.AsType[*openapi3.SchemaError](err)
+	if !ok {
 		return []schemaLeaf{{err: err, se: nil, prefix: prefix}}
 	}
 
 	// A multi-error holding se lists the failing branches of a oneOf.
-	var (
-		multi openapi3.MultiError
-		first *openapi3.SchemaError
-	)
+	if multi, ok := errors.AsType[openapi3.MultiError](err); ok {
+		if first, ok := errors.AsType[*openapi3.SchemaError](multi); ok && errors.Is(first, se) {
+			leaves := make([]schemaLeaf, 0, len(multi))
+			for _, e := range multi {
+				leaves = append(leaves, schemaLeaves(e, prefix)...)
+			}
 
-	if errors.As(err, &multi) && errors.As(multi, &first) && errors.Is(first, se) {
-		leaves := make([]schemaLeaf, 0, len(multi))
-		for _, e := range multi {
-			leaves = append(leaves, schemaLeaves(e, prefix)...)
+			return leaves
 		}
-
-		return leaves
 	}
 
 	// An allOf error's cause is its failing part's error.

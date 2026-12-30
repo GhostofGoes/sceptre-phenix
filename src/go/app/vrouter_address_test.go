@@ -439,10 +439,8 @@ func TestVrouterProcessIPSecHostAddressKey(t *testing.T) {
 
 // minirouterWithHostAddresses returns the minirouter rtr with hostAddressRuleset on eth0.
 func minirouterWithHostAddresses() *v1.Node {
-	doNotBoot := false
-
 	rtr := vrouterNode("rtr", "minirouter")
-	rtr.GeneralF.DoNotBootF = &doNotBoot
+	rtr.GeneralF.DoNotBootF = new(false)
 	rtr.NetworkF.InterfacesF[0].RulesetInF = "in-rules"
 	rtr.NetworkF.RulesetsF = []*v1.Ruleset{hostAddressRuleset()}
 

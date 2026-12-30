@@ -3,7 +3,10 @@ package experiment
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"phenix/store/storetest"
 	"phenix/util/plog/plogtest"
@@ -38,9 +41,11 @@ func TestDeleteLogsTheTimeOfEachStep(t *testing.T) { //nolint:paralleltest // re
 
 			logs := plogtest.Capture(t)
 
-			if err := Delete("exp"); !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Delete(exp) error = %v, want one that wraps %v", err, tc.wantErr)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				if err := Delete("exp"); !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Delete(exp) error = %v, want one that wraps %v", err, tc.wantErr)
+				}
+			})
 
 			records := logs.Take(t, plogtest.Message(deleteStepsMessage))
 			if !tc.wantLog {
@@ -73,19 +78,16 @@ func TestDeleteLogsTheTimeOfEachStep(t *testing.T) { //nolint:paralleltest // re
 				got[key] = d
 			}
 
-			// the first file delete fails before the snapshots, so a failed delete waits once
-			wantFiles := 2 * delay
+			// the C2 responses, the snapshots, which stay when the first delete fails, and the startup scripts
+			wantFiles := 3 * delay
 			if tc.fileErr != nil {
-				wantFiles = delay
+				wantFiles = 2 * delay
 			}
 
-			if got["files"] < wantFiles {
-				t.Errorf("Delete(exp) record files = %v, want at least %v", got["files"], wantFiles)
-			}
-
-			// The sum also shows that no other step has the file deletes. Each time is rounded to the millisecond.
-			if sum := got["store"] + got["files"] + got["base-dir"] + got["hooks"]; sum > got["total"]+4*time.Millisecond {
-				t.Errorf("Delete(exp) step times add up to %v, more than the total %v", sum, got["total"])
+			// on the fake clock, only the file deletes take time
+			want := map[string]time.Duration{"store": 0, "files": wantFiles, "base-dir": 0, "hooks": 0, "total": wantFiles}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Delete(exp) step times mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

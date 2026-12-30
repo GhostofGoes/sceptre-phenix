@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"phenix/types/version"
+	"phenix/util"
 	"phenix/util/envsubst"
 )
 
@@ -152,11 +153,12 @@ func BranchNameLookup(branch string) envsubst.Lookup {
 }
 
 // DecodeConfigJSON decodes a JSON config as it is written. It keeps each
-// ${NAME} placeholder, so text from a client never reads the environment.
+// ${NAME} placeholder, so text from a client never reads the environment. It
+// refuses an object that has the same name two times, as YAML does.
 func DecodeConfigJSON(body []byte) (*Config, error) {
 	var c Config
 
-	if err := json.Unmarshal(body, &c); err != nil {
+	if err := util.UnmarshalJSON(body, &c); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidFormat, err)
 	}
 

@@ -393,8 +393,7 @@ func TestJobWaitServerError(t *testing.T) {
 
 	j, err := waitForJob(t.Context(), newJobClient(fake.socket), "j9", time.Millisecond)
 
-	var apiErr *workflowAPIError
-	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+	if apiErr, ok := errors.AsType[*workflowAPIError](err); !ok || apiErr.Status != http.StatusNotFound {
 		t.Errorf("waitForJob(j9) error = %v, want a 404 *workflowAPIError", err)
 	}
 

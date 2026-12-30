@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"path/filepath"
@@ -873,6 +874,10 @@ func TestVMCmdSetHostAnnotationsInterface(t *testing.T) { //nolint:paralleltest 
 		{
 			name: "annotation without a value", args: []string{"--annotation", "note"}, wantHost: "compute1", wantPartition: 1,
 			wantErrText: `annotation "note" is not of the form key=value`,
+		},
+		{
+			name: "annotation that repeats a name", args: []string{"--annotation", `ports={"http": 80, "http": 81}`},
+			wantHost: "compute1", wantPartition: 1, wantErr: jsontext.ErrDuplicateName,
 		},
 		{
 			name: "negative partition", args: []string{"-p", "-1"}, wantHost: "compute1", wantPartition: 1,

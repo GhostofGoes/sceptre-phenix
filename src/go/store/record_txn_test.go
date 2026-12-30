@@ -174,8 +174,7 @@ func TestRecordTxnRevisionCheckFailsTheTransaction(t *testing.T) {
 				return err
 			})
 
-			var conflict *store.RecordConflictError
-			if !errors.As(err, &conflict) || conflict.Key != "change" {
+			if conflict, ok := errors.AsType[*store.RecordConflictError](err); !ok || conflict.Key != "change" {
 				t.Errorf("RecordTxn with a stale revision error = %v, want a RecordConflictError for change", err)
 			}
 
@@ -245,8 +244,7 @@ func TestMemrecordTxnFailsAfterAnInterleavedWrite(t *testing.T) {
 		return err
 	})
 
-	var conflict *store.RecordConflictError
-	if !errors.As(err, &conflict) || conflict.Expected != changed {
+	if conflict, ok := errors.AsType[*store.RecordConflictError](err); !ok || conflict.Expected != changed {
 		t.Errorf("RecordTxn after an interleaved write error = %v, want a RecordConflictError from revision %d", err, changed)
 	}
 

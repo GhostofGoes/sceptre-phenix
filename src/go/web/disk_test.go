@@ -1355,8 +1355,8 @@ func TestUploadDiskChecksPermissionFirst(t *testing.T) {
 
 	events := captureAudit(t)
 
-	var webErr *weberror.WebError
-	if err := UploadDisk(httptest.NewRecorder(), req); !errors.As(err, &webErr) || webErr.Status != http.StatusForbidden {
+	err := UploadDisk(httptest.NewRecorder(), req)
+	if webErr, ok := errors.AsType[*weberror.WebError](err); !ok || webErr.Status != http.StatusForbidden {
 		t.Fatalf("UploadDisk(x.qc2) as a disk getter error = %v, want status %d", err, http.StatusForbidden)
 	}
 

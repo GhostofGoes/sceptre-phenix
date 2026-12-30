@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,6 +37,10 @@ var (
 
 	// ErrStoreFailed matches an error of the config store itself, not of the config given to it.
 	ErrStoreFailed = errors.New("config store failed")
+
+	// ErrFilledConfig is the error of Init for a config file that parses as it
+	// is written and not with its placeholders filled in.
+	ErrFilledConfig = errors.New("the config does not parse with its placeholders filled in")
 )
 
 // storeError is an error of the config store. It keeps the message of Err and matches ErrStoreFailed.
@@ -222,7 +225,7 @@ func Init() error {
 				return fmt.Errorf("reading %s: %w", path, err)
 			}
 
-			if err := json.Unmarshal(body, &c); err != nil {
+			if err := util.UnmarshalJSON(body, &c); err != nil {
 				return fmt.Errorf("parsing %s: %w", path, err)
 			}
 		default:
@@ -255,11 +258,22 @@ func Init() error {
 			return os.LookupEnv(name)
 		}
 
+		// The file parsed as it is written, so an error here comes from what a
+		// placeholder expands to, such as a key that is there two times.
+		cfg, err := store.DecodeConfigFile(path, envsubst.Expand(body, lookup))
+		if err != nil {
+			// A file of another tool is skipped, as a file with no kind is.
+			if c.APIGroup() != store.APIGroup {
+				return nil
+			}
+
+			// The decoder error can hold the value of a placeholder, so it stays out.
+			return fmt.Errorf("parsing %s: %w", path, ErrFilledConfig)
+		}
+
 		// Not checking error here since if there is one it's likely due to the
 		// current path not being a valid phenix config (which is OK).
-		if cfg, err := store.DecodeConfigFile(path, envsubst.Expand(body, lookup)); err == nil {
-			_, _ = Create(CreateFromConfig(cfg))
-		}
+		_, _ = Create(CreateFromConfig(cfg))
 
 		return nil
 	}

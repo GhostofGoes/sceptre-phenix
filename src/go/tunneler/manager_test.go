@@ -46,11 +46,7 @@ func TestListenerManagerConcurrentAccess(t *testing.T) {
 	)
 
 	for i := range 100 {
-		wg.Add(1)
-
-		go func(i int) {
-			defer wg.Done()
-
+		wg.Go(func() {
 			listener, _ := manager.add(ft.Listener{
 				Exp:     fmt.Sprintf("experiment-%d", i),
 				VM:      "vm",
@@ -68,7 +64,7 @@ func TestListenerManagerConcurrentAccess(t *testing.T) {
 			}
 
 			manager.snapshot()
-		}(i)
+		})
 	}
 
 	wg.Wait()
@@ -78,23 +74,15 @@ func TestListenerManagerConcurrentAccess(t *testing.T) {
 	}
 
 	for i := range 100 {
-		wg.Add(1)
-
-		go func(i int) {
-			defer wg.Done()
-
+		wg.Go(func() {
 			manager.remove(fmt.Sprintf("experiment-%d:vm:127.0.0.1:%d:", i, 80+i))
-		}(i)
+		})
 	}
 
-	for i := range 100 {
-		wg.Add(1)
-
-		go func(int) {
-			defer wg.Done()
-
+	for range 100 {
+		wg.Go(func() {
 			manager.snapshot()
-		}(i)
+		})
 	}
 
 	wg.Wait()

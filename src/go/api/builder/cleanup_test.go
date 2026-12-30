@@ -480,10 +480,10 @@ func TestCleanupOrphanedContentReportsEachKey(t *testing.T) {
 		t.Errorf("CleanupOrphanedContent = %d, want only %s removed", removed, key("removed"))
 	}
 
-	var cleanup *CleanupError
+	cleanup, ok := errors.AsType[*CleanupError](err)
 
 	switch {
-	case !errors.As(err, &cleanup):
+	case !ok:
 		t.Errorf("CleanupOrphanedContent error = %s, want a *CleanupError", fmtErr(err))
 	case len(cleanup.Errors) != 3, !errors.Is(err, readFailure), !errors.Is(err, deleteFailure), !errors.Is(err, ErrCorrupt):
 		t.Errorf("CleanupOrphanedContent error = %s, want the failed read, the failed delete and the bad key", fmtErr(err))

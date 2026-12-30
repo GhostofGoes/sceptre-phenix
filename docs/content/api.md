@@ -138,6 +138,12 @@ list. Anything else, even an empty value or a bare `?name`, gets `400`
 (`invalid_request`) with the accepted values. Leave a parameter out to get its
 default.
 
+## JSON Bodies
+
+A JSON body gets `400` when there is more after its JSON value, or when it
+gives a known field twice in one object. Some routes ignore an unknown field,
+even a repeated one.
+
 ## Downloads
 
 Single-file downloads (experiment files, disk images, files in a mounted VM,

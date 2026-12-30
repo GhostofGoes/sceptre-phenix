@@ -8,8 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 
 	"phenix/store"
 	"phenix/types/builder"
@@ -202,13 +201,9 @@ func New(opts ...Option) (*Service, error) {
 	}, nil
 }
 
+// uuidSource is the default [IDSource]: a new version 4 UUID. It cannot fail.
 func uuidSource() (string, error) {
-	id, err := uuid.NewV4()
-	if err != nil {
-		return "", fmt.Errorf("generating identifier: %w", err)
-	}
-
-	return id.String(), nil
+	return uuid.NewV4().String(), nil
 }
 
 // DamagedDraft is what can still be read of a draft whose metadata no longer
@@ -478,8 +473,7 @@ func (s *Service) CreateDraft(ctx context.Context, req CreateDraftRequest) (*Dra
 	}
 
 	if req.Forked != nil {
-		forked := *req.Forked
-		meta.Forked = &forked
+		meta.Forked = new(*req.Forked)
 	}
 
 	value, err := encodeDraft(meta)

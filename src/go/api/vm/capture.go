@@ -631,9 +631,7 @@ func StopCaptureVLAN(ctx context.Context, expName, vlan string, vmList []string)
 			run = committed
 		}
 
-		iface := target.capture.Interface
-
-		err := stopListedCaptures(run, expName, target.vm.Name, &iface, target.vm.Captures)
+		err := stopListedCaptures(run, expName, target.vm.Name, new(target.capture.Interface), target.vm.Captures)
 		if err == nil {
 			stopped = append(stopped, target.capture)
 

@@ -59,8 +59,7 @@ func vmDefaultsOf(spec ifaces.ExperimentSpec) map[string]VMDefaults {
 			saved.Disk = drives[0].Image()
 
 			if p := drives[0].InjectPartition(); p != nil {
-				partition := *p
-				saved.InjectPartition = &partition
+				saved.InjectPartition = new(*p)
 			}
 		}
 

@@ -9,10 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/iotest"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -135,8 +134,7 @@ func TestGetDraftNotFound(t *testing.T) {
 		t.Errorf("GetDraft(missing) error = %s, want ErrNotFound", fmtErr(err))
 	}
 
-	var notFound *NotFoundError
-	if !errors.As(err, &notFound) || notFound.Kind != "draft" {
+	if notFound, ok := errors.AsType[*NotFoundError](err); !ok || notFound.Kind != "draft" {
 		t.Errorf("GetDraft(missing) error = %s, want *NotFoundError for a draft", fmtErr(err))
 	}
 }
@@ -384,8 +382,8 @@ func TestAppendSnapshotConflictLeavesNoContentBehind(t *testing.T) {
 		t.Errorf("AppendSnapshot(%s) at a stale revision error = %s, want ErrConflict", meta.ID, fmtErr(err))
 	}
 
-	var conflict *ConflictError
-	if !errors.As(err, &conflict) {
+	conflict, ok := errors.AsType[*ConflictError](err)
+	if !ok {
 		t.Fatalf("AppendSnapshot(%s) at a stale revision error = %s, want *ConflictError", meta.ID, fmtErr(err))
 	}
 
@@ -689,8 +687,8 @@ func TestDocumentSizeLimitRejectedBeforeDurableWrite(t *testing.T) {
 		t.Errorf("AppendSnapshot(%s) of an oversized document error = %s, want ErrTooLarge", meta.ID, fmtErr(err))
 	}
 
-	var tooLarge *TooLargeError
-	if !errors.As(err, &tooLarge) {
+	tooLarge, ok := errors.AsType[*TooLargeError](err)
+	if !ok {
 		t.Fatalf("AppendSnapshot(%s) of an oversized document error = %s, want *TooLargeError", meta.ID, fmtErr(err))
 	}
 
@@ -1082,8 +1080,7 @@ func TestCreateDraftRefusesPastMaxDrafts(t *testing.T) {
 		Actor: testActor, Title: "one more", Document: testDocument(t, "one-more", 0),
 	})
 
-	var full *DraftLimitError
-	if !errors.As(err, &full) || full.Limit != MaxDrafts || !errors.Is(err, ErrTooLarge) {
+	if full, ok := errors.AsType[*DraftLimitError](err); !ok || full.Limit != MaxDrafts || !errors.Is(err, ErrTooLarge) {
 		t.Errorf("CreateDraft past %d drafts error = %s, want a DraftLimitError that matches ErrTooLarge", MaxDrafts, fmtErr(err))
 	}
 
@@ -1162,8 +1159,8 @@ func TestNewGivesUUIDs(t *testing.T) {
 	}
 
 	for _, id := range []string{meta.ID, meta.History[0].ID} {
-		if parsed, err := uuid.FromString(id); err != nil || parsed.Version() != uuid.V4 {
-			t.Errorf("generated ID %q = UUID version %d, %v; want a version 4 UUID", id, parsed.Version(), err)
+		if parsed, err := uuid.Parse(id); err != nil || parsed[6]>>4 != 4 {
+			t.Errorf("generated ID %q = UUID version %d, %v; want a version 4 UUID", id, parsed[6]>>4, err)
 		}
 	}
 
@@ -1179,36 +1176,6 @@ func TestNewWithoutAStore(t *testing.T) {
 
 	if service, err := New(); service != nil || !errors.Is(err, ErrInvalid) {
 		t.Errorf("New() without a store = %v, %s; want no service and ErrInvalid", service, fmtErr(err))
-	}
-}
-
-// TestCreateDraftWithoutEntropy creates a draft on a host that gives no random
-// bytes for its ID.
-func TestCreateDraftWithoutEntropy(t *testing.T) {
-	failure := errors.New("no entropy")
-	generator := uuid.DefaultGenerator
-
-	t.Cleanup(func() { uuid.DefaultGenerator = generator }) //nolint:reassign // restore the generator
-
-	uuid.DefaultGenerator = uuid.NewGenWithOptions( //nolint:reassign // a generator that fails
-		uuid.WithRandomReader(iotest.ErrReader(failure)),
-	)
-
-	fake := memrecord.New()
-
-	service, err := New(WithStore(fake))
-	if err != nil {
-		t.Fatalf("New returned error: %v", err)
-	}
-
-	if _, err := service.CreateDraft(t.Context(), CreateDraftRequest{
-		Actor: testActor, Document: testDocument(t, "topo", 0),
-	}); !errors.Is(err, failure) {
-		t.Errorf("CreateDraft(topo) error = %s, want the failure of the random source", fmtErr(err))
-	}
-
-	if got := fake.Commits(); got != 0 {
-		t.Errorf("store commits after the refusal = %d, want 0", got)
 	}
 }
 
@@ -1318,8 +1285,8 @@ func TestNothingIsStoredWithATimeNoRecordHolds(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var refused *json.MarshalerError
-			if err := tt.call(); !errors.As(err, &refused) {
+			err := tt.call()
+			if _, ok := errors.AsType[*json.MarshalerError](err); !ok {
 				t.Errorf("%s in the year 10000 error = %s, want the encoder's", tt.name, fmtErr(err))
 			}
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -140,34 +141,44 @@ func TestDoctorDiskSpaceHung(t *testing.T) {
 			t.Parallel()
 
 			dir := newDoctorTestDir(t)
-			in := fakeDoctorInput(dir, nil)
-			in.timeout = 10 * time.Millisecond
-			in.found = &doctorFound{minimegaUp: true, minimegaArgs: map[string]string{"filepath": filepath.Join(dir, "files")}}
 
-			hung := make(chan struct{})
-			t.Cleanup(func() { close(hung) })
+			synctest.Test(t, func(t *testing.T) {
+				in := fakeDoctorInput(dir, nil)
+				in.timeout = 10 * time.Millisecond
+				in.found = &doctorFound{minimegaUp: true, minimegaArgs: map[string]string{"filepath": filepath.Join(dir, "files")}}
 
-			if call == "stat" {
-				stat := in.env.stat
-				in.env.stat = func(path string) (os.FileInfo, error) {
-					if strings.HasPrefix(path, dir) {
-						<-hung
+				hung := make(chan struct{})
+				t.Cleanup(func() { close(hung) })
+
+				if call == "stat" {
+					stat := in.env.stat
+					in.env.stat = func(path string) (os.FileInfo, error) {
+						if strings.HasPrefix(path, dir) {
+							<-hung
+						}
+
+						return stat(path)
 					}
+				} else {
+					in.statfs = func(string) (health.DiskStat, error) {
+						<-hung
 
-					return stat(path)
+						return health.DiskStat{}, nil
+					}
 				}
-			} else {
-				in.statfs = func(string) (health.DiskStat, error) {
-					<-hung
 
-					return health.DiskStat{}, nil
+				start := time.Now()
+
+				got := diskSpaceChecks(t.Context(), in)[0]
+				// one wait for the images directory, one for minimega's base directory
+				if took := time.Since(start); took != 2*in.timeout {
+					t.Errorf("diskSpaceChecks() with a hung %s took %v, want %v", call, took, 2*in.timeout)
 				}
-			}
 
-			got := diskSpaceChecks(t.Context(), in)[0]
-			if got.Status != doctorSkip || !strings.Contains(got.Detail, "the filesystem did not answer within 10ms") {
-				t.Errorf("diskSpaceChecks() first row = %+v, want a skip for the hung %s", got, call)
-			}
+				if got.Status != doctorSkip || !strings.Contains(got.Detail, "the filesystem did not answer within 10ms") {
+					t.Errorf("diskSpaceChecks() first row = %+v, want a skip for the hung %s", got, call)
+				}
+			})
 		})
 	}
 }

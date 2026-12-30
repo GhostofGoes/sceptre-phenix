@@ -297,8 +297,8 @@ func TestWriteJSONBodyError(t *testing.T) {
 
 	w := httptest.NewRecorder()
 
-	var webErr *weberror.WebError
-	if err := writeJSONBody(w, func() {}); !errors.As(err, &webErr) || webErr.Status != http.StatusInternalServerError {
+	err := writeJSONBody(w, func() {})
+	if webErr, ok := errors.AsType[*weberror.WebError](err); !ok || webErr.Status != http.StatusInternalServerError {
 		t.Errorf("writeJSONBody(a func) error = %v, want a 500 WebError", err)
 	}
 

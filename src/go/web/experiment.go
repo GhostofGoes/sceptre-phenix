@@ -21,6 +21,7 @@ import (
 	"phenix/api/vm"
 	"phenix/store"
 	"phenix/types"
+	putil "phenix/util"
 	"phenix/util/common"
 	"phenix/util/freshness"
 	"phenix/util/mm"
@@ -582,7 +583,7 @@ func UpdateExperiment(w http.ResponseWriter, r *http.Request) error {
 	var vlans map[string]int
 
 	// a malformed body is the client's mistake
-	if err := json.Unmarshal(body, &vlans); err != nil {
+	if err := putil.UnmarshalJSON(body, &vlans); err != nil {
 		return weberror.NewWebError(err, "unable to parse update request for experiment %s", name)
 	}
 

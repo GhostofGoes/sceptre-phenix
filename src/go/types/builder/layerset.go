@@ -636,9 +636,8 @@ func BuiltinLayerSets() []BuiltinLayerSet {
 	layers := make([]Layer, 0, len(levels))
 
 	for i, level := range levels {
-		id := len(levels) - 1 - i
 		layers = append(layers, Layer{
-			ID: &id, Label: level.label, IconKey: level.iconKey, Icon: "", Color: level.color, Matchers: nil,
+			ID: new(len(levels) - 1 - i), Label: level.label, IconKey: level.iconKey, Icon: "", Color: level.color, Matchers: nil,
 		})
 	}
 

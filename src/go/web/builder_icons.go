@@ -337,14 +337,13 @@ func (b *builderAPI) deleteIcon(w http.ResponseWriter, r *http.Request) error {
 	name := mux.Vars(r)["icon"]
 
 	err = b.drafts.DeleteIcon(r.Context(), actor.user, name, ifMatch)
-
-	var stale *bapi.IconStaleError
+	stale, isStale := errors.AsType[*bapi.IconStaleError](err)
 
 	switch {
 	case err == nil:
 	case errors.Is(err, bapi.ErrForbidden):
 		return builderForbidden(actor, action+" the server added")
-	case errors.As(err, &stale):
+	case isStale:
 		w.Header().Set("ETag", stale.ETag)
 
 		return weberror.NewWebError(nil, "icon %s changed after you last read it", stale.Name).

@@ -247,6 +247,12 @@ func TestSetSettings(t *testing.T) {
 			body:   strings.NewReader(`{"password_settings":{"min_length":"10"}}`),
 			want:   http.StatusBadRequest,
 		},
+		"a setting given two times": {
+			update: true,
+			body: strings.NewReader(`{"password_settings":{"min_length":9,"min_length":10},"logging_settings":` +
+				settingsTestLogging() + `,"timeout_settings":{"enabled":false}}`),
+			want: http.StatusBadRequest,
+		},
 		"min length too low": {
 			update: true, body: strings.NewReader(`{"password_settings":{"min_length":3}}`), want: http.StatusBadRequest,
 			outcome: "failure", fields: map[string]any{"event.reason": nil},

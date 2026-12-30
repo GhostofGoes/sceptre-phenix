@@ -8,12 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -365,8 +367,8 @@ func TestWorkflowClientErrors(t *testing.T) {
 			calls := map[string]error{"apply": applyErr, "configDryRun": dryRunErr, "upsertConfig": upsertErr, "options": optionsErr}
 
 			for call, err := range calls {
-				var apiErr *workflowAPIError
-				if !errors.As(err, &apiErr) {
+				apiErr, ok := errors.AsType[*workflowAPIError](err)
+				if !ok {
 					t.Errorf("%s() error = %v, want a *workflowAPIError", call, err)
 
 					continue
@@ -393,8 +395,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 	t.Run("nothing listening", func(t *testing.T) {
 		_, err := newWorkflowClient(filepath.Join(t.TempDir(), "none.sock")).options(t.Context())
 
-		var apiErr *workflowAPIError
-		if !errors.Is(err, errServerUnreachable) || errors.As(err, &apiErr) {
+		if _, ok := errors.AsType[*workflowAPIError](err); !errors.Is(err, errServerUnreachable) || ok {
 			t.Fatalf("options() error = %v, want errServerUnreachable", err)
 		}
 	})
@@ -446,8 +447,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 
 		err := newWorkflowClient(fake.socket).upsertConfig(ctx, "foo", nil, "application/x-yaml", nil)
 
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
+		if _, ok := errors.AsType[*url.Error](err); !ok || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
 			t.Fatalf("upsertConfig() error = %v, want a *url.Error wrapping context.Canceled, not errServerUnreachable", err)
 		}
 
@@ -472,8 +472,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 
 		err := newWorkflowClient(fake.socket).upsertConfig(ctx, "foo", []byte("kind: Topology\n"), "application/x-yaml", nil)
 
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
+		if _, ok := errors.AsType[*url.Error](err); !ok || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
 			t.Fatalf("upsertConfig() error = %v, want a *url.Error wrapping context.Canceled, not errServerUnreachable", err)
 		}
 
@@ -528,73 +527,93 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 // config upsert, the real apply and the real delete, which may take long, are
 // not bounded.
 func TestWorkflowClientPreflightTimeout(t *testing.T) {
-	lowerPreflightTimeout(t, 200*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		// The server holds every request for twice the bound, then answers.
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
 
-	// The server holds every request for twice the bound, then answers.
-	fake := newFakeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(400 * time.Millisecond):
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(2 * preflightTimeout):
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+
+			if strings.HasPrefix(r.URL.Path, "/api/v1/workflow/configs/") {
+				w.WriteHeader(http.StatusCreated)
+
+				return
+			}
+
+			_, _ = io.WriteString(w, `{"action":"update","experiment":"foo","reason":"","dryRun":false}`)
+		}))
+
+		inMemory, ok := server.Client().Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("transport of the test server's client = %T, want *http.Transport", server.Client().Transport)
 		}
 
-		w.Header().Set("Content-Type", "application/json")
+		// the real client, but for its dial: a bubble cannot wait for a unix socket
+		client := newWorkflowClient("")
 
-		if strings.HasPrefix(r.URL.Path, "/api/v1/workflow/configs/") {
-			w.WriteHeader(http.StatusCreated)
-
-			return
+		transport, ok := client.http.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("newWorkflowClient() transport = %T, want *http.Transport", client.http.Transport)
 		}
 
-		_, _ = io.WriteString(w, `{"action":"update","experiment":"foo","reason":"","dryRun":false}`)
+		transport.DialContext = inMemory.DialContext
+		body := []byte("kind: Workflow\n")
+
+		bounded := map[string]func() error{
+			"options": func() error {
+				_, err := client.options(t.Context())
+
+				return err
+			},
+			"configDryRun": func() error {
+				_, err := client.configDryRun(t.Context(), "foo", body, "application/x-yaml", nil)
+
+				return err
+			},
+			"apply dry run": func() error {
+				_, err := client.apply(t.Context(), "foo", body, "application/x-yaml", nil, nil, true, nil, "")
+
+				return err
+			},
+			"delete dry run": func() error {
+				_, err := client.delete(t.Context(), "foo", "/phenix/injects/foo", deleteOptions{DryRun: true})
+
+				return err
+			},
+		}
+
+		for call, send := range bounded {
+			start := time.Now()
+			err := send()
+
+			if took := time.Since(start); took != preflightTimeout {
+				t.Errorf("%s gave up after %v, want %v", call, took, preflightTimeout)
+			}
+
+			want := "phenix server unreachable: no answer within 1m0s"
+			if !errors.Is(err, errServerUnreachable) || err.Error() != want {
+				t.Errorf("%s error = %v, want %q", call, err, want)
+			}
+		}
+
+		if err := client.upsertConfig(t.Context(), "foo", body, "application/x-yaml", nil); err != nil {
+			t.Errorf("upsertConfig() error = %v, want no time bound", err)
+		}
+
+		if _, err := client.apply(t.Context(), "foo", body, "application/x-yaml", nil, nil, false, nil, workflow.ActionUpdate); err != nil {
+			t.Errorf("apply() error = %v, want no time bound", err)
+		}
+
+		if _, err := client.delete(t.Context(), "foo", "/phenix/injects/foo", deleteOptions{Force: true}); err != nil {
+			t.Errorf("delete() error = %v, want no time bound", err)
+		}
 	})
-
-	client := newWorkflowClient(fake.socket)
-	body := []byte("kind: Workflow\n")
-
-	bounded := map[string]func() error{
-		"options": func() error {
-			_, err := client.options(t.Context())
-
-			return err
-		},
-		"configDryRun": func() error {
-			_, err := client.configDryRun(t.Context(), "foo", body, "application/x-yaml", nil)
-
-			return err
-		},
-		"apply dry run": func() error {
-			_, err := client.apply(t.Context(), "foo", body, "application/x-yaml", nil, nil, true, nil, "")
-
-			return err
-		},
-		"delete dry run": func() error {
-			_, err := client.delete(t.Context(), "foo", "/phenix/injects/foo", deleteOptions{DryRun: true})
-
-			return err
-		},
-	}
-
-	for call, send := range bounded {
-		err := send()
-
-		want := "phenix server unreachable: no answer within 200ms"
-		if !errors.Is(err, errServerUnreachable) || err.Error() != want {
-			t.Errorf("%s error = %v, want %q", call, err, want)
-		}
-	}
-
-	if err := client.upsertConfig(t.Context(), "foo", body, "application/x-yaml", nil); err != nil {
-		t.Errorf("upsertConfig() error = %v, want no time bound", err)
-	}
-
-	if _, err := client.apply(t.Context(), "foo", body, "application/x-yaml", nil, nil, false, nil, workflow.ActionUpdate); err != nil {
-		t.Errorf("apply() error = %v, want no time bound", err)
-	}
-
-	if _, err := client.delete(t.Context(), "foo", "/phenix/injects/foo", deleteOptions{Force: true}); err != nil {
-		t.Errorf("delete() error = %v, want no time bound", err)
-	}
 }
 
 // TestPreflightTimeout pins the bound of a preflight request and how an

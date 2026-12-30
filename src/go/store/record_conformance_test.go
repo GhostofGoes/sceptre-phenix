@@ -550,8 +550,8 @@ func checkRecord(s store.RecordStore, namespace, key, value string, revision int
 // checkConflict returns an error unless err is a *store.RecordConflictError that
 // reports the expected and actual revisions.
 func checkConflict(err error, expected, actual int64) error {
-	var conflict *store.RecordConflictError
-	if !errors.As(err, &conflict) || !errors.Is(err, store.ErrRecordConflict) {
+	conflict, ok := errors.AsType[*store.RecordConflictError](err)
+	if !ok || !errors.Is(err, store.ErrRecordConflict) {
 		return fmt.Errorf("error = %w, want *store.RecordConflictError", err)
 	}
 

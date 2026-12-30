@@ -134,10 +134,9 @@ func TestVMCaptureStreamInterruptedTwice(t *testing.T) {
 
 	stream.signal(t, os.Interrupt)
 
-	var exit *exec.ExitError
-
 	err := stream.Wait()
-	if !errors.As(err, &exit) {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
 		t.Fatalf("vm capture stream exit error = %v, want it ended by the second interrupt\n%s", err, stream.stderr)
 	}
 
@@ -240,9 +239,8 @@ func TestVMCaptureStreamRefuses(t *testing.T) {
 			node := &fakeNode{captured: pcapHeader()}
 			stream := startCaptureStream(t, node, opts)
 
-			var exit *exec.ExitError
-
-			if err := stream.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			err := stream.Wait()
+			if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 {
 				t.Fatalf("vm capture stream %q exit error = %v, want status 1\n%s", tt.args, err, stream.stderr)
 			}
 

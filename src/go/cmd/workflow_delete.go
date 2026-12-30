@@ -490,7 +490,7 @@ func deleteRequestError(ctx context.Context, name string, opts deleteOptions, er
 		what = "dry run of the delete of branch name " + name
 	}
 
-	var apiErr *workflowAPIError
+	apiErr, answered := errors.AsType[*workflowAPIError](err)
 
 	switch {
 	case errors.Is(err, errServerUnreachable) && !opts.DryRun:
@@ -500,7 +500,7 @@ func deleteRequestError(ctx context.Context, name string, opts deleteOptions, er
 		)
 	case errors.Is(err, errServerUnreachable):
 		return socketRequestError(what, opts.Socket, err)
-	case errors.As(err, &apiErr) && apiErr.Status < http.StatusInternalServerError:
+	case answered && apiErr.Status < http.StatusInternalServerError:
 		return fmt.Errorf("%s: %w; nothing was deleted", what, err)
 	default:
 		return mayStillFinish(ctx, fmt.Errorf("%s: %w; the injects were not deleted", what, err))

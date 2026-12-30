@@ -341,7 +341,7 @@ func TestRandomSuffixMatchesRandText(t *testing.T) {
 }
 
 // TestWithSecondError checks that a staging error with a second error stays
-// on one line, and that [errors.Is] and [errors.As] find both.
+// on one line, and that [errors.Is] and [errors.AsType] find both.
 func TestWithSecondError(t *testing.T) {
 	cause := &os.PathError{Op: "open", Path: "a", Err: fs.ErrPermission}
 	second := &os.LinkError{Op: "rename", Old: "b", New: "c", Err: syscall.EIO}
@@ -356,12 +356,11 @@ func TestWithSecondError(t *testing.T) {
 		t.Errorf("withSecondError() = %q, want %q", err, want)
 	}
 
-	var pathErr *os.PathError
+	_, hasPathErr := errors.AsType[*os.PathError](err)
+	_, hasLinkErr := errors.AsType[*os.LinkError](err)
 
-	var linkErr *os.LinkError
-
-	if !errors.As(err, &pathErr) || !errors.As(err, &linkErr) {
-		t.Errorf("withSecondError() = %v, want errors.As to find both the *os.PathError and the *os.LinkError", err)
+	if !hasPathErr || !hasLinkErr {
+		t.Errorf("withSecondError() = %v, want errors.AsType to find both the *os.PathError and the *os.LinkError", err)
 	}
 
 	if !errors.Is(err, fs.ErrPermission) || !errors.Is(err, syscall.EIO) {

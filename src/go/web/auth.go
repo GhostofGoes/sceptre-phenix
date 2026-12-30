@@ -17,6 +17,7 @@ import (
 
 	"phenix/api/settings"
 	"phenix/store"
+	putil "phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/capability"
@@ -95,7 +96,7 @@ func Signup(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var req SignupRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := putil.UnmarshalJSON(body, &req); err != nil {
 		return weberror.New(http.StatusBadRequest, err.Error())
 	}
 
@@ -273,7 +274,7 @@ func Login(w http.ResponseWriter, r *http.Request) error {
 			}
 
 			var req LoginRequest
-			if err := json.Unmarshal(body, &req); err != nil {
+			if err := putil.UnmarshalJSON(body, &req); err != nil {
 				return weberror.New(http.StatusBadRequest, "invalid data provided in POST")
 			}
 
@@ -447,7 +448,7 @@ func CreateUserToken(w http.ResponseWriter, r *http.Request) error {
 
 	var req CreateTokenRequest
 
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := putil.UnmarshalJSON(body, &req); err != nil {
 		return weberror.New(http.StatusBadRequest, err.Error())
 	}
 

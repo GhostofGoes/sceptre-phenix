@@ -199,8 +199,7 @@ func TestNewSetErrors(t *testing.T) {
 		Flags: nil, EnvFiles: []string{bad}, DefaultEnvFile: "", Environ: nil, Reserved: "",
 	})
 
-	var parseErr *envsubst.ParseError
-	if !errors.As(err, &parseErr) || parseErr.Path != bad || parseErr.Line != 2 {
+	if parseErr, ok := errors.AsType[*envsubst.ParseError](err); !ok || parseErr.Path != bad || parseErr.Line != 2 {
 		t.Errorf("NewSet with a bad env file error = %v, want a *ParseError for %s line 2", err, bad)
 	}
 }
@@ -373,8 +372,8 @@ func TestSetSubstituteProblems(t *testing.T) {
 
 	res, err := set.Substitute(files)
 
-	var subErr *envsubst.Error
-	if !errors.As(err, &subErr) {
+	subErr, ok := errors.AsType[*envsubst.Error](err)
+	if !ok {
 		t.Fatalf("Substitute = %+v, %v, want an *Error", res, err)
 	}
 
@@ -408,8 +407,8 @@ func TestSetSubstituteUnicodeLineBreak(t *testing.T) {
 				Flags: []string{"A=x" + lineBreak + "b: z"}, EnvFiles: nil, DefaultEnvFile: "", Environ: nil, Reserved: "",
 			}, text)
 
-			var subErr *envsubst.Error
-			if !errors.As(err, &subErr) {
+			subErr, ok := errors.AsType[*envsubst.Error](err)
+			if !ok {
 				t.Fatalf("Substitute(%q) error = %v, want an *Error", text, err)
 			}
 
@@ -568,8 +567,8 @@ func TestSetSubstituteDeferUnused(t *testing.T) {
 	}
 
 	// Substitute keeps the strict rule for the same files.
-	var subErr *envsubst.Error
-	if _, err := set.Substitute([]envsubst.File{{Path: "a.yml", Text: []byte("x: ${USED}\n")}}); !errors.As(err, &subErr) {
+	_, err = set.Substitute([]envsubst.File{{Path: "a.yml", Text: []byte("x: ${USED}\n")}})
+	if subErr, ok := errors.AsType[*envsubst.Error](err); !ok {
 		t.Errorf("Substitute error = %v, want an *Error", err)
 	} else if diff := cmp.Diff([]envsubst.Problem{unused}, subErr.Problems); diff != "" {
 		t.Errorf("Substitute problems mismatch (-want +got):\n%s", diff)
@@ -577,7 +576,9 @@ func TestSetSubstituteDeferUnused(t *testing.T) {
 
 	// Another problem refuses the files, and the error holds the unused flag too.
 	res, gotUnused, err = set.SubstituteDeferUnused([]envsubst.File{{Path: "a.yml", Text: []byte("x: ${USED} ${UNSET}\n")}})
-	if !errors.As(err, &subErr) {
+
+	subErr, ok := errors.AsType[*envsubst.Error](err)
+	if !ok {
 		t.Fatalf("SubstituteDeferUnused with an undefined variable error = %v, want an *Error", err)
 	}
 
@@ -645,8 +646,8 @@ func TestSetShellNameThatStartsWithDigit(t *testing.T) {
 
 	_, err = set.Substitute([]envsubst.File{{Path: "a.yml", Text: []byte("a=${1A}")}})
 
-	var subErr *envsubst.Error
-	if !errors.As(err, &subErr) || len(subErr.Problems) != 1 || subErr.Problems[0].Kind != envsubst.Undefined {
+	subErr, ok := errors.AsType[*envsubst.Error](err)
+	if !ok || len(subErr.Problems) != 1 || subErr.Problems[0].Kind != envsubst.Undefined {
 		t.Errorf("Substitute(${1A}) error = %v, want one Undefined problem", err)
 	}
 }

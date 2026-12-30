@@ -184,7 +184,7 @@ Go tests follow the Go wiki
   Use `t.Fatal` only for a failure that stops the rest of the test.
 - Compare decoded values with `cmp.Diff`, and print the result as
   `(-want +got)`.
-- Check errors with `errors.Is` or `errors.As`, not with their text.
+- Check errors with `errors.Is` or `errors.AsType`, not with their text.
 - Print the actual value before the expected one:
   `Func(input) = got, want want`.
 - Call `t.Helper` in each test helper.

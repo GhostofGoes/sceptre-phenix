@@ -137,13 +137,12 @@ func TestBuilderPublishDryRunWritesNothing(t *testing.T) {
 		t.Fatalf("dry run of root and lab: status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body)
 	}
 
-	onServer := true
 	want := builderPublishPreview{Status: builderPublishPreviewStatus, Errors: []bdoc.Issue{}, Changes: &bapi.PublishChanges{
 		Topology:  bapi.ConfigChange{Name: "root", Action: bapi.ChangeUpdate},
 		Includes:  []bapi.IncludeChange{{Name: "shared", Change: bapi.ItemKept}},
 		Scenarios: []bapi.ScenarioAnnotation{{Name: "water-ops", Change: bapi.ScenarioAnnotate}},
 		Images: []bapi.ImageChange{
-			{Name: "miniccc.qc2", Change: bapi.ItemKept, Devices: []string{"web"}, OnServer: &onServer},
+			{Name: "miniccc.qc2", Change: bapi.ItemKept, Devices: []string{"web"}, OnServer: new(true)},
 		},
 		Experiment:  &bapi.ConfigChange{Name: "lab", Action: bapi.ChangeCreate},
 		VLANAliases: aliases,
@@ -674,10 +673,9 @@ func TestBuilderPublishDryRunOfAnExperimentUpdateWritesNothing(t *testing.T) {
 		`{"mode":"topology-experiment","topology":{"name":"aliased","action":"update"},`+
 			`"experiment":{"name":"lab","action":"update"},"dryRun":true}`)
 
-	wasEXP, wasOT, nowEXP := 101, 102, 120
 	wantAliases := []bapi.VLANAliasChange{
-		{Name: "EXP", From: &wasEXP, To: &nowEXP, Change: bapi.ItemChanged},
-		{Name: "OT", From: &wasOT, To: nil, Change: bapi.ItemRemoved},
+		{Name: "EXP", From: new(101), To: new(120), Change: bapi.ItemChanged},
+		{Name: "OT", From: new(102), To: nil, Change: bapi.ItemRemoved},
 	}
 
 	if len(preview.Errors) != 0 {

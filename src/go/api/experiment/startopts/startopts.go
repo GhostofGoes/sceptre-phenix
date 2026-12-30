@@ -37,8 +37,8 @@ type Options struct {
 
 // Decode reads Options from a JSON object in r, and checks them with Check. An
 // empty body, null and {} are the options of a start as phenix always did it.
-// An unknown field, a value of the wrong type, or anything after the object
-// returns an error that wraps ErrInvalid.
+// An unknown field, a field given two times, a value of the wrong type, or
+// anything after the object returns an error that wraps ErrInvalid.
 func Decode(r io.Reader) (Options, error) {
 	var o Options
 

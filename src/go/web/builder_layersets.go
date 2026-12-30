@@ -403,11 +403,10 @@ func (b *builderAPI) putDefaultLayerSet(w http.ResponseWriter, r *http.Request) 
 	}
 
 	chosen, err := b.drafts.SetDefaultLayerSet(r.Context(), id, ifMatch)
-
-	var stale *bapi.LayerSetStaleError
+	stale, isStale := errors.AsType[*bapi.LayerSetStaleError](err)
 
 	switch {
-	case errors.As(err, &stale):
+	case isStale:
 		w.Header().Set("ETag", stale.ETag)
 
 		return weberror.NewWebError(nil, "the default layer set changed after you last read it").

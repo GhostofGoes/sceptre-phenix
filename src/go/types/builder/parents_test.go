@@ -42,8 +42,8 @@ func withGroups(doc *builder.Document, parents []int) {
 
 // cyclePaths returns the paths of the group cycle issues of err.
 func cyclePaths(err error) []string {
-	var validationErr *builder.ValidationError
-	if !errors.As(err, &validationErr) {
+	validationErr, ok := errors.AsType[*builder.ValidationError](err)
+	if !ok {
 		return nil
 	}
 

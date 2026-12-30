@@ -209,9 +209,8 @@ func decodedLibraryRecord(t *testing.T, h *testHarness) map[string]any {
 // refusalOf returns the LibraryError err is, or an error that says why err is
 // not a refusal that matches ErrInvalid, or ErrTooLarge for a limit.
 func refusalOf(err error) (LibraryError, error) {
-	var refused *LibraryError
-
-	if !errors.As(err, &refused) {
+	refused, ok := errors.AsType[*LibraryError](err)
+	if !ok {
 		return LibraryError{}, fmt.Errorf("error = %w, want a LibraryError", err)
 	}
 
@@ -1792,8 +1791,7 @@ func TestLibraryRefusesDamagedRecords(t *testing.T) {
 				t.Fatalf("GetLibrary(%s) = %+v, want ErrCorrupt", tt.name, library)
 			}
 
-			var corrupt *CorruptError
-			if !errors.As(err, &corrupt) || corrupt.Kind != kindLibrary || corrupt.ID != LibraryKey {
+			if corrupt, ok := errors.AsType[*CorruptError](err); !ok || corrupt.Kind != kindLibrary || corrupt.ID != LibraryKey {
 				t.Errorf("GetLibrary(%s) = %v, want a CorruptError of the template library", tt.name, err)
 			}
 

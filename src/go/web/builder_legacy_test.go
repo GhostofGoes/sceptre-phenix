@@ -1194,8 +1194,8 @@ func TestBuilderConvertDiagram(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := builderConvertDiagram(tt.content, "lab")
 
-			var refusal *weberror.WebError
-			if !errors.As(err, &refusal) {
+			refusal, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("builderConvertDiagram(%s) error = %v, want a *weberror.WebError", tt.name, err)
 			}
 

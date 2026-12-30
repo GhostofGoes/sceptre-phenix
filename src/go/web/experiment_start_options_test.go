@@ -313,8 +313,6 @@ func TestWriteStartAnswer(t *testing.T) {
 		t.Fatal("startPeriodicJob(alice, up) = nil, want a job")
 	}
 
-	yes := true
-
 	tests := []struct {
 		name       string
 		opts       startopts.Options
@@ -327,7 +325,7 @@ func TestWriteStartAnswer(t *testing.T) {
 			wantStatus: http.StatusOK, wantKeys: []string{"experiment", "warnings"},
 		},
 		{
-			name: "scheduled runs asked for", opts: startopts.Options{HonorRunPeriodically: &yes},
+			name: "scheduled runs asked for", opts: startopts.Options{HonorRunPeriodically: new(true)},
 			wantStatus: http.StatusAccepted, wantKeys: []string{"id", "kind"},
 		},
 	}

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -50,28 +51,44 @@ func run(t *testing.T, fn func(r *recorder)) string {
 func TestUntil(t *testing.T) {
 	t.Parallel()
 
+	const wait = 20 * time.Millisecond
+
 	var polls atomic.Int32
 
 	holdsLater := func() bool { return polls.Add(1) >= 3 }
 
+	// The time of a call is between least and most. The limits leave room
+	// for the time between two polls, which is not a part of the contract.
 	tests := map[string]struct {
-		cond func() bool
-		want string
+		cond        func() bool
+		least, most time.Duration
+		want        string
 	}{
-		"holds at once": {cond: func() bool { return true }, want: ""},
-		"holds later":   {cond: holdsLater, want: ""},
-		"never holds":   {cond: func() bool { return false }, want: "timed out waiting until the flag is set"},
+		"holds at once": {cond: func() bool { return true }, least: 0, most: 0, want: ""},
+		"holds later":   {cond: holdsLater, least: time.Nanosecond, most: wait - time.Nanosecond, want: ""},
+		"never holds": {
+			cond: func() bool { return false }, least: wait, most: wait + time.Millisecond,
+			want: "timed out waiting until the flag is set",
+		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := run(t, func(r *recorder) { until(r, "the flag is set", tc.cond, 20*time.Millisecond) })
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("until() fatal message mismatch (-want +got):\n%s", diff)
-			}
+				got := run(t, func(r *recorder) { until(r, "the flag is set", tc.cond, wait) })
+
+				if took := time.Since(start); took < tc.least || took > tc.most {
+					t.Errorf("until() took %v, want %v to %v", took, tc.least, tc.most)
+				}
+
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("until() fatal message mismatch (-want +got):\n%s", diff)
+				}
+			})
 		})
 	}
 }
@@ -81,26 +98,42 @@ func TestUntil(t *testing.T) {
 func TestWithin(t *testing.T) {
 	t.Parallel()
 
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	const wait = 20 * time.Millisecond
 
 	tests := map[string]struct {
-		fn   func()
-		want string
+		hangs bool // the work returns only once the test ends
+		took  time.Duration
+		want  string
 	}{
-		"returns":     {fn: func() {}, want: ""},
-		"never ready": {fn: func() { <-release }, want: "the work took longer than 20ms"},
+		"returns":     {hangs: false, took: 0, want: ""},
+		"never ready": {hangs: true, took: wait, want: "the work took longer than 20ms"},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := run(t, func(r *recorder) { within(r, "the work", tc.fn, 20*time.Millisecond) })
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				defer close(release)
 
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("within() fatal message mismatch (-want +got):\n%s", diff)
-			}
+				work := func() {
+					if tc.hangs {
+						<-release
+					}
+				}
+
+				start := time.Now()
+
+				got := run(t, func(r *recorder) { within(r, "the work", work, wait) })
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("within() took %v, want %v", took, tc.took)
+				}
+
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("within() fatal message mismatch (-want +got):\n%s", diff)
+				}
+			})
 		})
 	}
 }
@@ -129,27 +162,36 @@ func TestExportedWaits(t *testing.T) {
 	t.Run("UntilWithin", func(t *testing.T) {
 		t.Parallel()
 
-		var polls atomic.Int32
+		synctest.Test(t, func(t *testing.T) {
+			var polls atomic.Int32
 
-		got := run(t, func(r *recorder) {
-			UntilWithin(r, "the third poll", time.Second, func() bool { return polls.Add(1) >= 3 })
+			got := run(t, func(r *recorder) {
+				UntilWithin(r, "the third poll", time.Second, func() bool { return polls.Add(1) >= 3 })
+			})
+
+			if diff := cmp.Diff("", got); diff != "" {
+				t.Errorf("UntilWithin() fatal message mismatch (-want +got):\n%s", diff)
+			}
+
+			if n := polls.Load(); n != 3 {
+				t.Errorf("UntilWithin() polled %d times, want 3", n)
+			}
+
+			start := time.Now()
+
+			got = run(t, func(r *recorder) {
+				UntilWithin(r, "the flag is set", 20*time.Millisecond, func() bool { return false })
+			})
+
+			// it gives up at the first poll after the wait
+			if took := time.Since(start); took < 20*time.Millisecond || took > 21*time.Millisecond {
+				t.Errorf("UntilWithin() with a wait of 20ms took %v, want 20ms to 21ms", took)
+			}
+
+			if diff := cmp.Diff("timed out waiting until the flag is set", got); diff != "" {
+				t.Errorf("UntilWithin() on a false condition fatal message mismatch (-want +got):\n%s", diff)
+			}
 		})
-
-		if diff := cmp.Diff("", got); diff != "" {
-			t.Errorf("UntilWithin() fatal message mismatch (-want +got):\n%s", diff)
-		}
-
-		if n := polls.Load(); n != 3 {
-			t.Errorf("UntilWithin() polled %d times, want 3", n)
-		}
-
-		got = run(t, func(r *recorder) {
-			UntilWithin(r, "the flag is set", 20*time.Millisecond, func() bool { return false })
-		})
-
-		if diff := cmp.Diff("timed out waiting until the flag is set", got); diff != "" {
-			t.Errorf("UntilWithin() on a false condition fatal message mismatch (-want +got):\n%s", diff)
-		}
 	})
 
 	t.Run("Within", func(t *testing.T) {

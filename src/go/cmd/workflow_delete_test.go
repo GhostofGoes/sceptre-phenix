@@ -714,8 +714,7 @@ func TestRunWorkflowDeleteServerRefuses(t *testing.T) {
 
 			err := runWorkflowDelete(t.Context(), opts, "lab")
 
-			var apiErr *workflowAPIError
-			if !errors.As(err, &apiErr) || apiErr.Status != tt.status {
+			if apiErr, ok := errors.AsType[*workflowAPIError](err); !ok || apiErr.Status != tt.status {
 				t.Fatalf("runWorkflowDelete(lab) error = %v, want a %d from the server", err, tt.status)
 			}
 
@@ -1581,7 +1580,11 @@ func TestRunWorkflowDeleteConnectionDropped(t *testing.T) {
 // result: a dry run that the server did not do, and a body that is not JSON.
 // The run removes no injects.
 func TestRunWorkflowDeleteOtherAnswers(t *testing.T) {
-	var syntaxErr *json.SyntaxError
+	notJSON := func(err error) bool {
+		_, ok := errors.AsType[*json.SyntaxError](err)
+
+		return ok
+	}
 
 	tests := []struct {
 		name   string
@@ -1601,13 +1604,13 @@ func TestRunWorkflowDeleteOtherAnswers(t *testing.T) {
 			name:   "body that is not JSON, dry run",
 			dryRun: true,
 			fake:   fakeDelete{raw: "<html>"},
-			check:  func(err error) bool { return errors.As(err, &syntaxErr) },
+			check:  notJSON,
 			want:   "a *json.SyntaxError",
 		},
 		{
 			name:  "body that is not JSON",
 			fake:  fakeDelete{raw: "<html>"},
-			check: func(err error) bool { return errors.As(err, &syntaxErr) },
+			check: notJSON,
 			want:  "a *json.SyntaxError",
 		},
 	}

@@ -352,8 +352,8 @@ func TestEncodeDraftLimits(t *testing.T) {
 
 	meta.History[0].Size++
 
-	var tooLarge *TooLargeError
-	if _, err := encodeDraft(meta); !errors.As(err, &tooLarge) {
+	_, err := encodeDraft(meta)
+	if tooLarge, ok := errors.AsType[*TooLargeError](err); !ok {
 		t.Errorf("encodeDraft(history of %d bytes) error = %s, want a *TooLargeError", meta.HistoryBytes(), fmtErr(err))
 	} else if tooLarge.Limit != MaxDraftHistoryBytes {
 		t.Errorf("encodeDraft(history of %d bytes) limit = %d, want %d", meta.HistoryBytes(), tooLarge.Limit, MaxDraftHistoryBytes)

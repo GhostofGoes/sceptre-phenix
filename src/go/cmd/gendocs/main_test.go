@@ -113,8 +113,8 @@ func TestMainExitStatus(t *testing.T) {
 
 			err := child.Run()
 
-			var exit *exec.ExitError
-			if failed := errors.As(err, &exit) && exit.ExitCode() == 1; failed != tc.failed || (!tc.failed && err != nil) {
+			exit, ok := errors.AsType[*exec.ExitError](err)
+			if failed := ok && exit.ExitCode() == 1; failed != tc.failed || (!tc.failed && err != nil) {
 				t.Fatalf("gendocs %q = %v, want exit status 1 %t; stderr:\n%s", args, err, tc.failed, &stderr)
 			}
 

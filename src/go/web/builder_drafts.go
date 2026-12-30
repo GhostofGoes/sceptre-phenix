@@ -176,8 +176,7 @@ func newBuilderDraftResponse(meta *bapi.DraftMetadata) builderDraftResponse {
 	}
 
 	if meta.Forked != nil {
-		forked := *meta.Forked
-		response.Forked = &forked
+		response.Forked = new(*meta.Forked)
 	}
 
 	return response

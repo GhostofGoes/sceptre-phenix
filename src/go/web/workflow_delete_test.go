@@ -871,8 +871,7 @@ func TestDeleteWorkflowStopsAndDeletes(t *testing.T) { //nolint:paralleltest // 
 			hook: func(t *testing.T) {
 				t.Helper()
 
-				c := workflowLabExperiment(false)
-				if err := store.Update(&c); err != nil {
+				if err := store.Update(new(workflowLabExperiment(false))); err != nil {
 					t.Errorf("store.Update(lab) error = %v", err)
 				}
 			},
@@ -885,8 +884,7 @@ func TestDeleteWorkflowStopsAndDeletes(t *testing.T) { //nolint:paralleltest // 
 			hook: func(t *testing.T) {
 				t.Helper()
 
-				c := workflowLabExperiment(true)
-				if err := store.Delete(&c); err != nil {
+				if err := store.Delete(new(workflowLabExperiment(true))); err != nil {
 					t.Errorf("store.Delete(lab) error = %v", err)
 				}
 			},
@@ -899,8 +897,7 @@ func TestDeleteWorkflowStopsAndDeletes(t *testing.T) { //nolint:paralleltest // 
 			hook: func(t *testing.T) {
 				t.Helper()
 
-				c := workflowLabExperiment(false)
-				if err := store.Delete(&c); err != nil {
+				if err := store.Delete(new(workflowLabExperiment(false))); err != nil {
 					t.Errorf("store.Delete(lab) error = %v", err)
 				}
 			},

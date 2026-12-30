@@ -262,8 +262,7 @@ func cloneHosts(hosts Hosts) Hosts {
 		host.Load = slices.Clone(host.Load)
 
 		if host.DiskUsage != nil {
-			usage := *host.DiskUsage
-			host.DiskUsage = &usage
+			host.DiskUsage = new(*host.DiskUsage)
 		}
 
 		clone[i] = host

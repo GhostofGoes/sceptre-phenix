@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/gorilla/mux"
 	"golang.org/x/net/websocket"
 
@@ -84,8 +84,11 @@ func RegisterRoutes(api *mux.Router) {
 }
 
 const (
-	appNameScorch       = "scorch"
-	TerminalBufferSize  = 32 * 1024
+	appNameScorch      = "scorch"
+	TerminalBufferSize = 32 * 1024
+
+	// TerminalInitTimeout is how long a connected client has to attach to its
+	// terminal.
 	TerminalInitTimeout = 5 * time.Second
 )
 
@@ -99,9 +102,6 @@ var (
 	history = make(map[int]bytes.Buffer)       //nolint:gochecknoglobals // global state
 
 	termClientIDs = make(map[string]chan struct{}) //nolint:gochecknoglobals // global state
-
-	// how long a connected client has to attach to its terminal.
-	terminalInitTimeout = TerminalInitTimeout //nolint:gochecknoglobals // tests shorten it
 
 	mu sync.Mutex //nolint:gochecknoglobals // global lock
 )
@@ -518,7 +518,7 @@ func initTerminal(exp string, run, loop int, stage, cmp string, rw bool) (WebTer
 		return WebTerm{}, errors.New("no web terminal found")
 	}
 
-	id := uuid.Must(uuid.NewV4()).String()
+	id := uuid.NewV4().String()
 	t.Loc = fmt.Sprintf(
 		"%sapi/v1/experiments/%s/scorch/terminals/%d/ws/%s",
 		basePath,
@@ -546,7 +546,7 @@ func initTerminal(exp string, run, loop int, stage, cmp string, rw bool) (WebTer
 	done := make(chan struct{})
 	termClientIDs[id] = done
 
-	timeout := terminalInitTimeout
+	timeout := TerminalInitTimeout
 
 	go func() {
 		select {

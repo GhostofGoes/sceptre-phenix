@@ -538,8 +538,7 @@ func TestKeyExpiringWhileServed(t *testing.T) {
 
 	<-entered
 
-	later := start.Add(time.Hour)
-	now.Store(&later)
+	now.Store(new(start.Add(time.Hour)))
 
 	// another request expires the held key
 	send(t, h, actions, "other", "start")

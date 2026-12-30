@@ -2,6 +2,7 @@ package builder_test
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"math"
@@ -128,6 +129,11 @@ func TestDecodeRejects(t *testing.T) {
 			wantErr: builder.ErrUnsupportedRevision,
 		},
 		{
+			name:    "a key given two times",
+			data:    strings.Replace(string(valid), `"revision": 1`, `"revision": 1, "revision": 1`, 1),
+			wantErr: jsontext.ErrDuplicateName,
+		},
+		{
 			name:    "missing schema",
 			data:    `{"revision": 1, "metadata": {"id": "x"}}`,
 			wantErr: builder.ErrUnsupportedSchema,
@@ -219,8 +225,7 @@ func TestDecodeRejects(t *testing.T) {
 				t.Errorf("Decode() error = %q, want one containing %q", err.Error(), test.wantMsg)
 			}
 
-			var typeErr *json.UnmarshalTypeError
-			if test.wantTypeError && !errors.As(err, &typeErr) {
+			if _, ok := errors.AsType[*json.UnmarshalTypeError](err); test.wantTypeError && !ok {
 				t.Errorf("Decode() error = %v, want a *json.UnmarshalTypeError", err)
 			}
 
@@ -346,18 +351,17 @@ func TestDecodeReportsWrongShapesAsIssues(t *testing.T) {
 				t.Fatal("Decode() error = nil, want an error")
 			}
 
-			var invalid *builder.ValidationError
+			invalid, isInvalid := errors.AsType[*builder.ValidationError](err)
 
 			if test.want == nil {
-				var typeErr *json.UnmarshalTypeError
-				if errors.As(err, &invalid) || !errors.As(err, &typeErr) {
+				if _, ok := errors.AsType[*json.UnmarshalTypeError](err); isInvalid || !ok {
 					t.Errorf("Decode() error = %v, want the decoder's own *json.UnmarshalTypeError", err)
 				}
 
 				return
 			}
 
-			if !errors.As(err, &invalid) || !errors.Is(err, builder.ErrInvalidDocument) {
+			if !isInvalid || !errors.Is(err, builder.ErrInvalidDocument) {
 				t.Fatalf("Decode() error = %v, want a validation error", err)
 			}
 
@@ -417,9 +421,7 @@ func TestParseValidates(t *testing.T) {
 		t.Errorf("Parse(network without an ID) error = %v, want %v", err, builder.ErrInvalidDocument)
 	}
 
-	var validationErr *builder.ValidationError
-
-	if !errors.As(err, &validationErr) || len(validationErr.Issues) == 0 {
+	if validationErr, ok := errors.AsType[*builder.ValidationError](err); !ok || len(validationErr.Issues) == 0 {
 		t.Errorf("Parse(network without an ID) error = %v, want a *ValidationError with issues", err)
 	}
 }
@@ -526,7 +528,7 @@ func TestDecodeWalkerFields(t *testing.T) {
 	}{
 		"fields of embedded structs":     {data: `{"base": "a", "link": true}`, want: []builder.DecodeProblem{}},
 		"a mistyped embedded field":      {data: `{"link": "yes"}`, want: []builder.DecodeProblem{{Path: "link", Key: "link"}}},
-		"an untagged field in any case":  {data: `{"plain": "a", "PLAIN": "b"}`, want: []builder.DecodeProblem{}},
+		"an untagged field in any case":  {data: `{"PLAIN": "b"}`, want: []builder.DecodeProblem{}},
 		"an unexported field":            {data: `{"hidden": "a"}`, want: []builder.DecodeProblem{{Path: "hidden", Key: "hidden", Unknown: true}}},
 		"a field tagged -":               {data: `{"Skipped": "a"}`, want: []builder.DecodeProblem{{Path: "Skipped", Key: "Skipped", Unknown: true}}},
 		"null values":                    {data: `{"count": null, "Plain": null}`, want: []builder.DecodeProblem{}},

@@ -448,12 +448,11 @@ func TestVrouterPreStartVyosPassword(t *testing.T) {
 func TestVrouterPreStartNodeSelection(t *testing.T) {
 	t.Parallel()
 
-	external := true
 	disabled := vrouterNode("disabled", osTypeVyos)
 	disabled.AnnotationsF = map[string]any{defaultAppsAnnotation: false}
 
 	ext := vrouterNode("ext", osTypeVyos)
-	ext.ExternalF = &external
+	ext.ExternalF = new(true)
 
 	host := vrouterNode("host", osTypeVyos)
 	host.TypeF = "VirtualMachine"

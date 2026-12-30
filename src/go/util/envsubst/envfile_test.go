@@ -135,8 +135,8 @@ func TestParseEnvFileErrors(t *testing.T) {
 
 			got, err := envsubst.ParseEnvFile(strings.NewReader(tt.text))
 
-			var parseErr *envsubst.ParseError
-			if !errors.As(err, &parseErr) {
+			parseErr, ok := errors.AsType[*envsubst.ParseError](err)
+			if !ok {
 				t.Fatalf("ParseEnvFile(%q) = %v, %v, want a *ParseError", tt.text, got, err)
 			}
 

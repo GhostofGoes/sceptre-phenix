@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -421,29 +422,44 @@ func TestWatchedTreeRun(t *testing.T) {
 
 			const debounce = 10 * time.Millisecond
 
+			// its watcher reads the file system, so it stays out of the bubble
 			tree := watchNewTree(t)
-			changes := make(chan struct{}, 10)
+			giveUp := time.After(5 * time.Second) // real time
 
-			events, errs, done := watchRun(t.Context(), tree, debounce, func() { changes <- struct{}{} })
-			tt.send(tree.root, events, errs)
+			synctest.Test(t, func(t *testing.T) {
+				changes := make(chan struct{}, 10)
 
-			if tt.report {
-				watchWait(t, changes, "change reported after "+name)
-			} else {
-				select {
-				case <-changes:
-					t.Errorf("run reported a change after %s, want none", name)
-				case <-time.After(50 * debounce):
+				events, errs, done := watchRun(t.Context(), tree, debounce, func() { changes <- struct{}{} })
+				start := time.Now()
+
+				tt.send(tree.root, events, errs)
+
+				if tt.report {
+					watchWait(t, changes, "change reported after "+name)
+
+					if took := time.Since(start); took != debounce {
+						t.Errorf("run reported a change %s after %s, want %s after", took, name, debounce)
+					}
+				} else {
+					select {
+					case <-changes:
+						t.Errorf("run reported a change after %s, want none", name)
+					case <-time.After(50 * debounce):
+					}
 				}
-			}
 
-			if tt.closeErrors {
-				close(errs)
-			} else {
-				close(events)
-			}
+				if tt.closeErrors {
+					close(errs)
+				} else {
+					close(events)
+				}
 
-			watchWait(t, done, "end of run after its watcher closed a channel")
+				select {
+				case <-done:
+				case <-giveUp:
+					t.Fatal("run did not end within 5s after its watcher closed a channel")
+				}
+			})
 		})
 	}
 }
@@ -464,34 +480,36 @@ func TestWatchedTreeRunEndsWithItsContext(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			// cancel must come within the debounce period of the event, even on a busy machine
-			const debounce = time.Second
+			const debounce = 10 * time.Millisecond
 
 			tree := watchNewTree(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			changes := make(chan struct{}, 10)
 
-			events, _, done := watchRun(ctx, tree, debounce, func() { changes <- struct{}{} })
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				changes := make(chan struct{}, 10)
 
-			if tt.cancelFirst {
+				events, _, done := watchRun(ctx, tree, debounce, func() { changes <- struct{}{} })
+
+				if tt.cancelFirst {
+					cancel()
+				}
+
+				// after cancel, run can take the event or end first
+				select {
+				case events <- fsnotify.Event{Name: tree.root + "/a.qc2", Op: fsnotify.Write}:
+				case <-done:
+				}
+
 				cancel()
-			}
 
-			// after cancel, run can take the event or end first
-			select {
-			case events <- fsnotify.Event{Name: tree.root + "/a.qc2", Op: fsnotify.Write}:
-			case <-done:
-			}
+				watchWait(t, done, "end of run after its context ended")
 
-			cancel()
-
-			watchWait(t, done, "end of run after its context ended")
-
-			select {
-			case <-changes:
-				t.Error("run reported a change after its context ended, want none")
-			case <-time.After(debounce + 200*time.Millisecond):
-			}
+				select {
+				case <-changes:
+					t.Error("run reported a change after its context ended, want none")
+				case <-time.After(2 * debounce):
+				}
+			})
 		})
 	}
 }
@@ -503,36 +521,39 @@ func TestWatchedTreeRunQueuesOneMoreChange(t *testing.T) {
 	const debounce = 10 * time.Millisecond
 
 	tree := watchNewTree(t)
-	calls := make(chan struct{}, 10)
-	release := make(chan struct{})
 
-	events, _, _ := watchRun(t.Context(), tree, debounce, func() {
-		calls <- struct{}{}
+	synctest.Test(t, func(t *testing.T) {
+		calls := make(chan struct{}, 10)
+		release := make(chan struct{})
 
-		<-release
-	})
+		events, _, _ := watchRun(t.Context(), tree, debounce, func() {
+			calls <- struct{}{}
 
-	write := fsnotify.Event{Name: tree.root + "/a.qc2", Op: fsnotify.Write}
-	events <- write
+			<-release
+		})
 
-	watchWait(t, calls, "first change reported")
-
-	// each event starts the debounce period again; waiting well past it lets the timer fire
-	for range 2 {
+		write := fsnotify.Event{Name: tree.root + "/a.qc2", Op: fsnotify.Write}
 		events <- write
 
-		time.Sleep(50 * debounce)
-	}
+		watchWait(t, calls, "first change reported")
 
-	close(release)
+		// each event starts the debounce period again; waiting past it lets the timer fire
+		for range 2 {
+			events <- write
 
-	watchWait(t, calls, "second change reported")
+			time.Sleep(2 * debounce)
+		}
 
-	select {
-	case <-calls:
-		t.Error("run reported a third change, want changes during a run to queue only one more")
-	case <-time.After(50 * debounce):
-	}
+		close(release)
+
+		watchWait(t, calls, "second change reported")
+
+		select {
+		case <-calls:
+			t.Error("run reported a third change, want changes during a run to queue only one more")
+		case <-time.After(2 * debounce):
+		}
+	})
 }
 
 // unwatch stops watching a folder and the folders under it, and no folder that only shares its name's start.

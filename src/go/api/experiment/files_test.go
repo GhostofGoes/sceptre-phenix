@@ -1361,8 +1361,7 @@ func TestLocalFileRefusesFilesThatCapturesWrite(t *testing.T) { //nolint:paralle
 				t.Fatalf("LocalFile(exp, %q) error = %v, want %v", tc.path, err, tc.wantErr)
 			}
 
-			var writing *experiment.CaptureWritingError
-			if errors.As(err, &writing) && writing.ExperimentCapture != tc.wantCapture {
+			if writing, ok := errors.AsType[*experiment.CaptureWritingError](err); ok && writing.ExperimentCapture != tc.wantCapture {
 				t.Errorf("LocalFile(exp, %q) refused for experiment capture %q, want %q",
 					tc.path, writing.ExperimentCapture, tc.wantCapture)
 			}

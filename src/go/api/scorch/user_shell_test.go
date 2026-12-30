@@ -147,8 +147,8 @@ func TestUserComponentErrors(t *testing.T) { //nolint:paralleltest // sets PATH
 	var u UserComponent
 	_ = u.Init(userComponentOptions()...)
 
-	var exit *exec.ExitError
-	if err := u.Start(context.Background()); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+	err := u.Start(context.Background())
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 {
 		t.Errorf("UserComponent.Start(a program that fails) error = %v, want exit status 3", err)
 	}
 

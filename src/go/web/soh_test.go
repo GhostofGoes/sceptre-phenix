@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -129,7 +130,7 @@ func sohSummaryExperiment(name string, running bool, apps ...string) store.Confi
 func getSohSummary(t *testing.T, role rbac.Role) (int, []soh.Summary) {
 	t.Helper()
 
-	resp := do(t, http.MethodGet, serveAs(t, "alice", role).URL+"/api/v1/soh", "")
+	resp := get(t, routerAs(t, role), "/api/v1/soh", "")
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, nil
 	}
@@ -302,103 +303,113 @@ func useLiveReadWait(t *testing.T, wait time.Duration) {
 // read; the read goes on, later summaries wait for it rather than ask again,
 // and once it ends the next summary gives its fresh states.
 func TestGetSoHSummaryGivesEarlierStatesWhileMinimegaIsSlow(t *testing.T) {
-	useTestStore(t, sohSummaryExperiment("zeta", true, "soh"))
+	synctest.Test(t, func(t *testing.T) {
+		useTestStore(t, sohSummaryExperiment("zeta", true, "soh"))
 
-	// LIFO: the reads end before the fake goes
-	fake := useTestMM(t, &testMM{states: map[string]string{"vm-a": "RUNNING", "vm-b": "RUNNING"}})
-	useLiveReadWait(t, 50*time.Millisecond)
+		// LIFO: the reads end before the fake goes
+		fake := useTestMM(t, &testMM{states: map[string]string{"vm-a": "RUNNING", "vm-b": "RUNNING"}})
+		useLiveReadWait(t, liveReadWait)
 
-	lastVMStates.forget("zeta")
-	t.Cleanup(func() { lastVMStates.forget("zeta") })
+		lastVMStates.forget("zeta")
+		t.Cleanup(func() { lastVMStates.forget("zeta") })
 
-	// read once while minimega answers
-	_, first := getSohSummary(t, sohSummaryRole("*"))
-	if len(first) != 1 || first[0].VMsStale || !first[0].VMs.Known {
-		t.Fatalf("GET /api/v1/soh with minimega answering = %+v, want fresh known VM counts", first)
-	}
+		// read once while minimega answers
+		_, first := getSohSummary(t, sohSummaryRole("*"))
+		if len(first) != 1 || first[0].VMsStale || !first[0].VMs.Known {
+			t.Fatalf("GET /api/v1/soh with minimega answering = %+v, want fresh known VM counts", first)
+		}
 
-	gate := make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
+		gate := make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
 
-	t.Cleanup(release)
+		t.Cleanup(release)
 
-	fake.stateGate.Store(&gate)
-	fake.stateReads.Store(0)
+		fake.stateGate.Store(&gate)
+		fake.stateReads.Store(0)
 
-	for range 3 {
+		for range 3 {
+			start := time.Now()
+
+			_, sums := getSohSummary(t, sohSummaryRole("*"))
+
+			if took := time.Since(start); took != liveReadWait {
+				t.Errorf("GET /api/v1/soh with minimega slow took %v, want the wait, %v", took, liveReadWait)
+			}
+
+			if len(sums) != 1 {
+				t.Fatalf("GET /api/v1/soh with minimega slow = %+v, want one summary", sums)
+			}
+
+			wantVMs := soh.VMCounts{Known: true, Total: 2, Running: 2, Failing: 1}
+			if diff := cmp.Diff(wantVMs, sums[0].VMs); diff != "" {
+				t.Errorf("GET /api/v1/soh with minimega slow VM counts mismatch (-want +got):\n%s", diff)
+			}
+
+			if !sums[0].VMsStale || sums[0].VMsObservedAt != first[0].VMsObservedAt {
+				t.Errorf("GET /api/v1/soh with minimega slow = stale %t at %q, want stale at the first read's %q",
+					sums[0].VMsStale, sums[0].VMsObservedAt, first[0].VMsObservedAt)
+			}
+		}
+
+		resp := get(t, routerAs(t, sohSummaryRole("*")), "/api/v1/soh", "")
+		if got := resp.Header.Get("X-Phenix-Stale"); got != flagTrue {
+			t.Errorf("GET /api/v1/soh with minimega slow X-Phenix-Stale = %q, want true", got)
+		}
+
+		if n := fake.stateReads.Load(); n != 1 {
+			t.Errorf("4 GET /api/v1/soh with minimega slow read VM states %d times, want 1 read they all wait for", n)
+		}
+
+		release()
+
+		polltest.Until(t, "the slow read ends", func() bool { return sohStateReads.running() == 0 })
+
+		_, fresh := getSohSummary(t, sohSummaryRole("*"))
+		if len(fresh) != 1 || fresh[0].VMsStale || fresh[0].VMsObservedAt == first[0].VMsObservedAt {
+			t.Errorf("GET /api/v1/soh after the slow read = %+v, want fresh VM counts read after the first", fresh)
+		}
+	})
+}
+
+// While minimega has not answered and nothing was read yet, a running
+// experiment's VM counts are unknown, not zero.
+func TestGetSoHSummaryUnknownWhileMinimegaIsSlowWithoutStates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		useTestStore(t, sohSummaryExperiment("zeta", true, "soh"))
+
+		// LIFO: the reads end before the fake goes
+		fake := useTestMM(t, &testMM{states: map[string]string{"vm-a": "RUNNING"}})
+		useLiveReadWait(t, liveReadWait)
+
+		gate := make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
+
+		t.Cleanup(release)
+
+		fake.stateGate.Store(&gate)
+
+		lastVMStates.forget("zeta")
+		t.Cleanup(func() { lastVMStates.forget("zeta") })
+
 		start := time.Now()
 
 		_, sums := getSohSummary(t, sohSummaryRole("*"))
-
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("GET /api/v1/soh with minimega slow took %v, want about the wait", took)
+		if took := time.Since(start); took != liveReadWait {
+			t.Errorf("GET /api/v1/soh with minimega slow took %v, want the wait, %v", took, liveReadWait)
 		}
 
 		if len(sums) != 1 {
 			t.Fatalf("GET /api/v1/soh with minimega slow = %+v, want one summary", sums)
 		}
 
-		wantVMs := soh.VMCounts{Known: true, Total: 2, Running: 2, Failing: 1}
-		if diff := cmp.Diff(wantVMs, sums[0].VMs); diff != "" {
-			t.Errorf("GET /api/v1/soh with minimega slow VM counts mismatch (-want +got):\n%s", diff)
+		if sums[0].VMs.Known {
+			t.Errorf("GET /api/v1/soh with minimega slow and no states read VM counts = %+v, want unknown", sums[0].VMs)
 		}
 
-		if !sums[0].VMsStale || sums[0].VMsObservedAt != first[0].VMsObservedAt {
-			t.Errorf("GET /api/v1/soh with minimega slow = stale %t at %q, want stale at the first read's %q",
-				sums[0].VMsStale, sums[0].VMsObservedAt, first[0].VMsObservedAt)
+		if got := sums[0].VMsObservedAt; got != "" {
+			t.Errorf("GET /api/v1/soh with minimega slow and no states read vms_observed_at = %q, want none", got)
 		}
-	}
-
-	resp := do(t, http.MethodGet, serveAs(t, "alice", sohSummaryRole("*")).URL+"/api/v1/soh", "")
-	if got := resp.Header.Get("X-Phenix-Stale"); got != flagTrue {
-		t.Errorf("GET /api/v1/soh with minimega slow X-Phenix-Stale = %q, want true", got)
-	}
-
-	if n := fake.stateReads.Load(); n != 1 {
-		t.Errorf("4 GET /api/v1/soh with minimega slow read VM states %d times, want 1 read they all wait for", n)
-	}
-
-	release()
-
-	polltest.Until(t, "the slow read ends", func() bool { return sohStateReads.running() == 0 })
-
-	_, fresh := getSohSummary(t, sohSummaryRole("*"))
-	if len(fresh) != 1 || fresh[0].VMsStale || fresh[0].VMsObservedAt == first[0].VMsObservedAt {
-		t.Errorf("GET /api/v1/soh after the slow read = %+v, want fresh VM counts read after the first", fresh)
-	}
-}
-
-// While minimega has not answered and nothing was read yet, a running
-// experiment's VM counts are unknown, not zero.
-func TestGetSoHSummaryUnknownWhileMinimegaIsSlowWithoutStates(t *testing.T) {
-	useTestStore(t, sohSummaryExperiment("zeta", true, "soh"))
-
-	// LIFO: the reads end before the fake goes
-	fake := useTestMM(t, &testMM{states: map[string]string{"vm-a": "RUNNING"}})
-	useLiveReadWait(t, 50*time.Millisecond)
-
-	gate := make(chan struct{})
-	release := sync.OnceFunc(func() { close(gate) })
-
-	t.Cleanup(release)
-
-	fake.stateGate.Store(&gate)
-
-	lastVMStates.forget("zeta")
-	t.Cleanup(func() { lastVMStates.forget("zeta") })
-
-	_, sums := getSohSummary(t, sohSummaryRole("*"))
-	if len(sums) != 1 {
-		t.Fatalf("GET /api/v1/soh with minimega slow = %+v, want one summary", sums)
-	}
-
-	if sums[0].VMs.Known {
-		t.Errorf("GET /api/v1/soh with minimega slow and no states read VM counts = %+v, want unknown", sums[0].VMs)
-	}
-
-	if got := sums[0].VMsObservedAt; got != "" {
-		t.Errorf("GET /api/v1/soh with minimega slow and no states read vms_observed_at = %q, want none", got)
-	}
+	})
 }
 
 // A read of VM states that started before the experiment stopped does not keep

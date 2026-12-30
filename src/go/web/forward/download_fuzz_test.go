@@ -27,10 +27,8 @@ func FuzzGetTunnelerName(f *testing.F) {
 		req := mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/downloads/tunneler/x", nil), map[string]string{"name": name})
 		rec := httptest.NewRecorder()
 
-		var webErr *weberror.WebError
-
 		err := GetTunneler(rec, req)
-		if errors.As(err, &webErr) && webErr.Status == http.StatusBadRequest {
+		if webErr, ok := errors.AsType[*weberror.WebError](err); ok && webErr.Status == http.StatusBadRequest {
 			return
 		}
 

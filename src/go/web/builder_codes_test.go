@@ -81,8 +81,8 @@ func TestBuilderErrorsCarryCodes(t *testing.T) {
 		{name: "icon", err: iconConflict, want: bdoc.CodeRequestConflict},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var web *weberror.WebError
-			if !errors.As(tt.err, &web) {
+			web, ok := errors.AsType[*weberror.WebError](tt.err)
+			if !ok {
 				t.Fatalf("builderCodedError(%v) = %T, want a *weberror.WebError", tt.err, tt.err)
 			}
 

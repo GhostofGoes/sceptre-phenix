@@ -129,8 +129,7 @@ func TestServerOptionsClient(t *testing.T) {
 
 	select {
 	case err := <-done:
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		if urlErr, ok := errors.AsType[*url.Error](err); !ok || !urlErr.Timeout() {
 			t.Fatalf("Get() error = %v, want a timeout", err)
 		}
 	case <-time.After(5 * time.Second):

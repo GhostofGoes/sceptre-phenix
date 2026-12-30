@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/creack/pty"
@@ -514,7 +516,7 @@ func TestConnectTerminal(t *testing.T) {
 // The writing client keeps its rights when a read-only client connects and
 // never attaches, and loses them only when it never attaches itself.
 //
-//nolint:paralleltest // shortens the attach timeout and shares the terminal maps
+//nolint:paralleltest // shares the terminal maps
 func TestTerminalWriterOutlastsUnattachedViewer(t *testing.T) {
 	const (
 		pid  = 4343
@@ -530,69 +532,86 @@ func TestTerminalWriterOutlastsUnattachedViewer(t *testing.T) {
 
 	clientID := func(term WebTerm) string { return term.Loc[strings.LastIndex(term.Loc, "/")+1:] }
 
-	writer := connectTerminal(t, path, operator)
-	if writer.RO {
-		t.Fatalf("GET %s as the first operator = read-only true, want false", path)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// Also after a failure, end the wait of each client that did not attach: a blocked goroutine stops the test binary.
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
 
-	writerID := clientID(writer)
-
-	// the writer attaches, as StreamTerminal does, before its timeout is short
-	if readOnly, status := claimTerminalClient(pid, writerID, true); readOnly || status != http.StatusOK {
-		t.Fatalf("claimTerminalClient(%d, writer) = %t, %d; want false, 200", pid, readOnly, status)
-	}
-
-	original := terminalInitTimeout
-	terminalInitTimeout = 20 * time.Millisecond
-
-	t.Cleanup(func() { terminalInitTimeout = original })
-
-	pending := make([]string, 0, 2)
-
-	for _, role := range []*rbac.Role{viewer, operator} {
-		other := connectTerminal(t, path, role)
-		if !other.RO {
-			t.Fatalf("GET %s after the writer connected = read-only false, want true", path)
-		}
-
-		pending = append(pending, clientID(other))
-	}
-
-	polltest.Until(t, "the unattached clients time out", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-
-		for _, id := range pending {
-			if _, ok := termClientIDs[id]; ok {
-				return false
+			for id, done := range termClientIDs {
+				delete(termClientIDs, id)
+				close(done)
 			}
+		}()
+
+		writer := connectTerminal(t, path, operator)
+		if writer.RO {
+			t.Fatalf("GET %s as the first operator = read-only true, want false", path)
 		}
 
-		return true
+		writerID := clientID(writer)
+
+		// the writer attaches, as StreamTerminal does
+		if readOnly, status := claimTerminalClient(pid, writerID, true); readOnly || status != http.StatusOK {
+			t.Fatalf("claimTerminalClient(%d, writer) = %t, %d; want false, 200", pid, readOnly, status)
+		}
+
+		pending := make([]string, 0, 2)
+
+		for _, role := range []*rbac.Role{viewer, operator} {
+			other := connectTerminal(t, path, role)
+			if !other.RO {
+				t.Fatalf("GET %s after the writer connected = read-only false, want true", path)
+			}
+
+			pending = append(pending, clientID(other))
+		}
+
+		waiting := func() []string {
+			synctest.Wait()
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			return slices.DeleteFunc(slices.Clone(pending), func(id string) bool { return termClientIDs[id] == nil })
+		}
+
+		time.Sleep(TerminalInitTimeout - time.Nanosecond)
+
+		if diff := cmp.Diff(pending, waiting()); diff != "" {
+			t.Errorf("unattached clients that wait just before %s mismatch (-want +got):\n%s", TerminalInitTimeout, diff)
+		}
+
+		time.Sleep(time.Nanosecond)
+
+		if left := waiting(); len(left) != 0 {
+			t.Errorf("%d unattached clients still wait after %s, want them timed out", len(left), TerminalInitTimeout)
+		}
+
+		if owner, _ := writerOf(pid); owner != writerID {
+			t.Fatalf("writerOf(%d) = %q, want the attached writer %q", pid, owner, writerID)
+		}
+
+		// a writer that never attaches frees the terminal for the next client
+		mu.Lock()
+		delete(rwTerm, pid)
+		mu.Unlock()
+
+		if unattached := connectTerminal(t, path, operator); unattached.RO {
+			t.Fatalf("GET %s with no writer = read-only true, want false", path)
+		}
+
+		time.Sleep(TerminalInitTimeout)
+		synctest.Wait()
+
+		if owner, held := writerOf(pid); held {
+			t.Errorf("writerOf(%d) after the unattached writer timed out = %q, want none", pid, owner)
+		}
+
+		if next := connectTerminal(t, path, operator); next.RO {
+			t.Errorf("GET %s after the unattached writer timed out = read-only true, want false", path)
+		}
 	})
-
-	if owner, _ := writerOf(pid); owner != writerID {
-		t.Fatalf("writerOf(%d) = %q, want the attached writer %q", pid, owner, writerID)
-	}
-
-	// a writer that never attaches frees the terminal for the next client
-	mu.Lock()
-	delete(rwTerm, pid)
-	mu.Unlock()
-
-	if unattached := connectTerminal(t, path, operator); unattached.RO {
-		t.Fatalf("GET %s with no writer = read-only true, want false", path)
-	}
-
-	polltest.Until(t, "the unattached writer is freed", func() bool {
-		_, held := writerOf(pid)
-
-		return !held
-	})
-
-	if next := connectTerminal(t, path, operator); next.RO {
-		t.Errorf("GET %s after the unattached writer timed out = read-only true, want false", path)
-	}
 }
 
 // A terminal client ID is claimed once; the writer's ID sent by a role that may

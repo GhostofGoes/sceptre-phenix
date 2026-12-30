@@ -537,14 +537,15 @@ func TestExplainValidationErrorEscapesKeys(t *testing.T) {
 
 // TestExplainValidationErrorRepeatedJSONKey explains a JSON source that holds
 // a key twice. encoding/json keeps the last value, which is the one the
-// validator checked, so the explained lines name the item in it.
+// validator checked, so the explained lines name the item in it. phenix
+// refuses such a config; encoding/json alone does not.
 func TestExplainValidationErrorRepeatedJSONKey(t *testing.T) {
-	c, err := store.DecodeConfigJSON([]byte(explainRepeatedSpecJSON))
-	if err != nil {
+	var c store.Config
+	if err := json.Unmarshal([]byte(explainRepeatedSpecJSON), &c); err != nil {
 		t.Fatalf("parsing config: %v", err)
 	}
 
-	err = types.ValidateConfigSpec(*c)
+	err := types.ValidateConfigSpec(c)
 	if !errors.Is(err, types.ErrValidationFailed) {
 		t.Fatalf("expected a validation error, got %v", err)
 	}

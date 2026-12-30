@@ -200,10 +200,8 @@ func TestGetTunnelerRejectsNames(t *testing.T) {
 
 			req := mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/downloads/tunneler/x", nil), map[string]string{"name": name})
 
-			var webErr *weberror.WebError
-
 			err := GetTunneler(httptest.NewRecorder(), req)
-			if !errors.As(err, &webErr) || webErr.Status != http.StatusBadRequest {
+			if webErr, ok := errors.AsType[*weberror.WebError](err); !ok || webErr.Status != http.StatusBadRequest {
 				t.Errorf("GetTunneler(name %q) error = %v, want a 400 error", name, err)
 			}
 		})

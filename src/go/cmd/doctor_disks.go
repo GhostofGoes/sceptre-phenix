@@ -64,9 +64,7 @@ func (in *doctorInput) scanImages(ctx context.Context) (string, disk.ChainScan, 
 
 	switch {
 	case errors.Is(s.err, context.DeadlineExceeded):
-		check := warnCheck(fmt.Sprintf("did not list the images in %s within %s", dir, in.timeout))
-
-		return dir, s.scan, &check
+		return dir, s.scan, new(warnCheck(fmt.Sprintf("did not list the images in %s within %s", dir, in.timeout)))
 	case s.err != nil:
 		err := s.err
 
@@ -74,9 +72,7 @@ func (in *doctorInput) scanImages(ctx context.Context) (string, disk.ChainScan, 
 			err = perr.Err
 		}
 
-		check := warnCheck(fmt.Sprintf("cannot list %s: %v", dir, err))
-
-		return dir, s.scan, &check
+		return dir, s.scan, new(warnCheck(fmt.Sprintf("cannot list %s: %v", dir, err)))
 	}
 
 	return dir, s.scan, nil

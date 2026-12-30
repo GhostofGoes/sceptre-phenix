@@ -298,8 +298,7 @@ func TestPublishTopologyRefusesDeviceSetup(t *testing.T) {
 
 	_, _, warnings, err := doc.PublishTopology("lab")
 
-	var setup *builder.DeviceSetupError
-	if !errors.As(err, &setup) {
+	if _, ok := errors.AsType[*builder.DeviceSetupError](err); !ok {
 		t.Fatalf("PublishTopology(lab) = %v, want a *DeviceSetupError", err)
 	}
 
@@ -319,11 +318,14 @@ func TestPublishTopologyRefusesDeviceSetup(t *testing.T) {
 	// An interface without a VLAN is refused first.
 	delete(ifaces[1].(map[string]any), "vlan")
 
-	if _, _, _, err := doc.PublishTopology("lab"); errors.As(err, &setup) {
+	err = publishTopologyError(doc, "lab")
+	if _, ok := errors.AsType[*builder.DeviceSetupError](err); ok {
 		t.Errorf("PublishTopology(lab) = %v, want the interface without a VLAN refused first", err)
 	}
 
 	blockers, err := doc.PublishBlockers("lab")
+
+	var setup *builder.DeviceSetupError
 	if err != nil || len(blockers) != 2 || !errors.As(blockers[1], &setup) {
 		t.Errorf("PublishBlockers(lab) = %v, %v, want the VLAN blocker, then the device setup", blockers, err)
 	}
@@ -346,8 +348,10 @@ func TestPublishTopologyRefusesDeviceWithNoDrive(t *testing.T) {
 		t.Fatalf("the draft must stay valid: %v", err)
 	}
 
-	var setup *builder.DeviceSetupError
-	if _, _, _, err := doc.PublishTopology("lab"); !errors.As(err, &setup) {
+	err := publishTopologyError(doc, "lab")
+
+	setup, ok := errors.AsType[*builder.DeviceSetupError](err)
+	if !ok {
 		t.Fatalf("PublishTopology(lab) = %v, want a *DeviceSetupError", err)
 	}
 
@@ -359,7 +363,8 @@ func TestPublishTopologyRefusesDeviceWithNoDrive(t *testing.T) {
 			issues, builder.CodeDeviceDrivesNone)
 	}
 
-	if _, err := doc.ExportTopologyConfig("lab"); !errors.As(err, &setup) {
+	_, err = doc.ExportTopologyConfig("lab")
+	if _, ok := errors.AsType[*builder.DeviceSetupError](err); !ok {
 		t.Errorf("ExportTopologyConfig(lab) = %v, want the *DeviceSetupError", err)
 	}
 
@@ -395,9 +400,9 @@ func TestDesignWarningsLeaveDevicesWithoutDefaultApps(t *testing.T) {
 	}
 
 	if blockers, err := doc.PublishBlockers("lab"); err != nil || slices.ContainsFunc(blockers, func(blocker error) bool {
-		var setup *builder.DeviceSetupError
+		_, ok := errors.AsType[*builder.DeviceSetupError](blocker)
 
-		return errors.As(blocker, &setup)
+		return ok
 	}) {
 		t.Errorf("PublishBlockers(lab) = %v, %v, want no device setup blocker", blockers, err)
 	}

@@ -961,8 +961,7 @@ func TestRunDoctorCommand(t *testing.T) {
 
 		out, err := runDoctorCommand(t.Context(), "sh", "-c", "printf out; printf err >&2; exit 3")
 
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 {
 			t.Errorf("runDoctorCommand() error = %v, want exit status 3", err)
 		}
 

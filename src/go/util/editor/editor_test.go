@@ -88,12 +88,12 @@ func TestEditorEditData(t *testing.T) { //nolint:paralleltest // sets EDITOR and
 			got, err := EditData([]byte(tc.data))
 
 			if tc.wantExit != 0 {
-				var exitErr *exec.ExitError
+				exitErr, ok := errors.AsType[*exec.ExitError](err)
 
 				switch {
 				case err == nil || errors.Is(err, ErrNoChange):
 					t.Errorf("EditData(%q) error = %v, want the editor's error", tc.data, err)
-				case tc.wantExit > 0 && (!errors.As(err, &exitErr) || exitErr.ExitCode() != tc.wantExit):
+				case tc.wantExit > 0 && (!ok || exitErr.ExitCode() != tc.wantExit):
 					t.Errorf("EditData(%q) error = %v, want exit status %d", tc.data, err, tc.wantExit)
 				}
 

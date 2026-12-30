@@ -213,11 +213,7 @@ func (r *Registry) start(spec Spec, unmetered bool) (Job, error) {
 		return Job{}, errors.New("starting job: no work given")
 	}
 
-	id, err := newID()
-	if err != nil {
-		return Job{}, err
-	}
-
+	id := newID()
 	ctx, cancel := context.WithCancel(context.Background())
 
 	r.mu.Lock()
@@ -592,10 +588,8 @@ func (r *Registry) canStart(owner string) bool {
 // begin marks e running and runs its work, returning the notification to
 // send. r.mu is held.
 func (r *Registry) begin(e *entry) func() {
-	now := r.now()
-
 	e.job.Status = StatusRunning
-	e.job.Started = &now
+	e.job.Started = new(r.now())
 	r.touch(e)
 
 	if !e.unmetered {
@@ -603,17 +597,13 @@ func (r *Registry) begin(e *entry) func() {
 		r.runningBy[e.job.Owner]++
 	}
 
-	r.wg.Add(1)
-
-	go r.execute(e)
+	r.wg.Go(func() { r.execute(e) })
 
 	return r.snapshotLocked(e)
 }
 
 // execute runs e's work and finishes e with its result.
 func (r *Registry) execute(e *entry) {
-	defer r.wg.Done()
-
 	err := r.runSafely(e)
 
 	r.mu.Lock()
@@ -669,8 +659,7 @@ func (r *Registry) finishLocked(e *entry, err error) []func() {
 
 	j.Status, j.Error = finalStatus(*j, err)
 
-	now := r.now()
-	j.Finished = &now
+	j.Finished = new(r.now())
 	j.Progress.Done = j.Progress.Total
 
 	if len(j.Items) > 0 {
@@ -931,12 +920,9 @@ func countTerminal(items []Item) int {
 }
 
 // newID returns a new job ID: "j" and 16 random hex digits.
-func newID() (string, error) {
+func newID() string {
 	b := make([]byte, idBytes)
+	_, _ = rand.Read(b) // crypto/rand never fails since Go 1.24
 
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generating job ID: %w", err)
-	}
-
-	return "j" + hex.EncodeToString(b), nil
+	return "j" + hex.EncodeToString(b)
 }

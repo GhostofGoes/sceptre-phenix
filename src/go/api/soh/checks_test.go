@@ -81,10 +81,8 @@ func rtuProfiles() *v2.ScenarioApp {
 
 // noC2Nodes are web, rtu and spare, which does not boot.
 func noC2Nodes() []*v1.Node {
-	dnb := true
-
 	spare := sohNode("spare", "linux", sohIface("eth0", "A", "static", "10.0.0.3", ""))
-	spare.GeneralF.DoNotBootF = &dnb
+	spare.GeneralF.DoNotBootF = new(true)
 
 	return []*v1.Node{
 		sohNode("web", "linux", sohIface("eth0", "A", "static", "10.0.0.1", "")),

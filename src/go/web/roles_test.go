@@ -315,7 +315,10 @@ func TestCreateRoleErrors(t *testing.T) {
 		},
 		"a malformed body": {body: `{`, want: handlerAnswer{Status: http.StatusBadRequest}},
 		"an unknown field": {body: `{"name":"x","policy":[]}`, want: handlerAnswer{Status: http.StatusBadRequest}},
-		"no name":          {body: `{` + vmsList + `}`, want: handlerAnswer{Status: http.StatusBadRequest}},
+		"a field given two times": {
+			body: `{"name":"x","name":"y",` + vmsList + `}`, want: handlerAnswer{Status: http.StatusBadRequest},
+		},
+		"no name": {body: `{` + vmsList + `}`, want: handlerAnswer{Status: http.StatusBadRequest}},
 		"a bad config name": {
 			body: `{"name":"x","metadataName":"a b",` + vmsList + `}`, want: handlerAnswer{Status: http.StatusBadRequest},
 		},
@@ -901,8 +904,8 @@ func TestReplaceUserRoles(t *testing.T) {
 		t.Errorf("replaceUserRoles() changed mismatch (-want +got):\n%s", diff)
 	}
 
-	var failed *userRolesError
-	if !errors.As(err, &failed) || !errors.Is(err, errRoleStore) {
+	failed, ok := errors.AsType[*userRolesError](err)
+	if !ok || !errors.Is(err, errRoleStore) {
 		t.Fatalf("replaceUserRoles() error = %v, want a *userRolesError wrapping %v", err, errRoleStore)
 	}
 

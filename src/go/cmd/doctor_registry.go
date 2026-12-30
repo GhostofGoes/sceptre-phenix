@@ -244,6 +244,7 @@ func doctorConfigFiles(paths []string) doctorConfig {
 
 		check := doctorCheck{Name: name + " file", Status: doctorPass, Detail: ""}
 		err := v.ReadInConfig()
+		_, notFound := errors.AsType[viper.ConfigFileNotFoundError](err)
 
 		switch {
 		case err == nil:
@@ -254,7 +255,7 @@ func doctorConfigFiles(paths []string) doctorConfig {
 				config.values[key] = fileSetting{file: v.ConfigFileUsed(), value: v.Get(key)}
 				config.files[key] = append(config.files[key], v.ConfigFileUsed())
 			}
-		case errors.As(err, &viper.ConfigFileNotFoundError{}):
+		case notFound:
 			if name == usersConfigName {
 				continue
 			}

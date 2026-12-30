@@ -228,22 +228,18 @@ func TestNodeMutators(t *testing.T) {
 		t.Errorf("Advanced(), Overrides() = %v, %v", n.Advanced(), n.Overrides())
 	}
 
-	part := 2
-	cost := 1
-	dead, hello, retrans, area := 40, 10, 5, 0
-
-	wantHW := &Hardware{OSTypeF: testOSType, VCPUF: 2, MemoryF: 1024, DrivesF: []*Drive{{ImageF: "disk.qc2", InjectPartitionF: &part}}}
+	wantHW := &Hardware{OSTypeF: testOSType, VCPUF: 2, MemoryF: 1024, DrivesF: []*Drive{{ImageF: "disk.qc2", InjectPartitionF: new(2)}}}
 	if diff := cmp.Diff(wantHW, n.HardwareF); diff != "" {
 		t.Errorf("hardware (-want +got):\n%s", diff)
 	}
 
 	wantNet := &Network{
 		InterfacesF: []*Interface{{TypeF: "ethernet", NameF: "eth0", VLANF: "EXP"}},
-		RoutesF:     []Route{{DestinationF: "0.0.0.0/0", NextF: "10.0.0.254", CostF: &cost}},
+		RoutesF:     []Route{{DestinationF: "0.0.0.0/0", NextF: "10.0.0.254", CostF: new(1)}},
 		NATF:        []NAT{{InF: []string{"eth0"}, OutF: "eth1"}},
 		OSPFF: &OSPF{
-			RouterIDF: "1.1.1.1", DeadIntervalF: &dead, HelloIntervalF: &hello, RetransmissionIntervalF: &retrans,
-			AreasF: []Area{{AreaIDF: &area, AreaNetworksF: []AreaNetwork{{NetworkF: "10.0.0.0/24"}}}},
+			RouterIDF: "1.1.1.1", DeadIntervalF: new(40), HelloIntervalF: new(10), RetransmissionIntervalF: new(5),
+			AreasF: []Area{{AreaIDF: new(0), AreaNetworksF: []AreaNetwork{{NetworkF: "10.0.0.0/24"}}}},
 		},
 	}
 	if diff := cmp.Diff(wantNet, n.NetworkF); diff != "" {
@@ -344,8 +340,7 @@ func TestDriveInjectPartition(t *testing.T) {
 		t.Errorf("GetInjectPartition() of an unset drive = %d, want 1", got)
 	}
 
-	p := 3
-	d.SetInjectPartition(&p)
+	d.SetInjectPartition(new(3))
 	d.SetImage("b.qc2")
 
 	if d.GetInjectPartition() != 3 || *d.InjectPartition() != 3 || d.ImageF != "b.qc2" {

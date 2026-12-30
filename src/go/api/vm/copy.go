@@ -165,9 +165,7 @@ func openRegular(p string) (*os.File, error) {
 // that directory.
 func stageFile(expName string, in io.Reader) (string, error) {
 	random := make([]byte, 8) //nolint:mnd // 64 random bits name the staging copy
-	if _, err := rand.Read(random); err != nil {
-		return "", fmt.Errorf("naming the staging copy: %w", err)
-	}
+	_, _ = rand.Read(random)  // crypto/rand never fails since Go 1.24
 
 	rel := expName + "/phenix-cp-" + hex.EncodeToString(random)
 	full := mm.GetMMFullPath(rel)

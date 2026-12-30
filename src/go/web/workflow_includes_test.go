@@ -372,8 +372,7 @@ func TestWorkflowUpsertConfigVariablesRefused(t *testing.T) {
 
 	err := WorkflowUpsertConfig(httptest.NewRecorder(), req)
 
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) || werr.Status != http.StatusForbidden {
+	if werr, ok := errors.AsType[*weberror.WebError](err); !ok || werr.Status != http.StatusForbidden {
 		t.Fatalf("WorkflowUpsertConfig() error = %v, want a 403", err)
 	}
 

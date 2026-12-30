@@ -208,9 +208,8 @@ func builderDryRunRequested(w http.ResponseWriter, r *http.Request) bool {
 // builderPreviewRefusal returns the issues that a dry run lists for an error that would refuse a publication.
 // It lists a 4xx refusal other than 401, 403 and 404, which keep their status.
 func builderPreviewRefusal(err error) ([]bdoc.Issue, bool) {
-	web := &weberror.WebError{} //nolint:exhaustruct // filled by errors.As
-
-	if !errors.As(builderCodedError(err), &web) {
+	web, ok := errors.AsType[*weberror.WebError](builderCodedError(err))
+	if !ok {
 		return nil, false
 	}
 

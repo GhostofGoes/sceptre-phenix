@@ -361,8 +361,8 @@ func TestLeftoversStopExperimentStatus(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := stopExperiment(name, false, false)
 
-			var werr *weberror.WebError
-			if !errors.As(err, &werr) {
+			werr, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("stopExperiment(%s) error = %v, want a *weberror.WebError", name, err)
 			}
 

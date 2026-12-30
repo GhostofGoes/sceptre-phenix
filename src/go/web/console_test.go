@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -1013,28 +1014,38 @@ func TestConsoleRegistryStartFails(t *testing.T) {
 // audited as a failure.
 func TestDeleteConsoleThatDoesNotEnd(t *testing.T) {
 	registry := useTestConsoles(t, time.Minute)
-	console := consoleStuckSession(t, registry, "alice", consoleTempFile(t))
-	api := consoleAPI(t, "alice", consoleRole())
-	events := captureAudit(t)
 
-	path := "/console/" + strconv.Itoa(console.pid)
+	synctest.Test(t, func(t *testing.T) {
+		console := consoleStuckSession(t, registry, "alice", consoleTempFile(t))
+		router := routerAs(t, consoleRole())
+		events := captureAudit(t)
 
-	resp := do(t, http.MethodDelete, api+path, "")
-	if got := errorMessage(t, resp.StatusCode, readBody(t, resp)); resp.StatusCode != http.StatusInternalServerError ||
-		got != "console did not end" {
-		t.Errorf("DELETE %s = %d %q, want %d %q", path, resp.StatusCode, got, http.StatusInternalServerError, "console did not end")
-	}
+		path := "/api/v1/console/" + strconv.Itoa(console.pid)
+		resp := httptest.NewRecorder()
+		start := time.Now()
 
-	if failed := wantAudit(t, events(), "console-terminate", "failure", map[string]any{"process.pid": console.pid}); failed != nil {
-		wantErrorMessage(t, failed, errConsoleNotEnded.Error())
-	}
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodDelete, path, nil))
 
-	console.mu.Lock()
-	defer console.mu.Unlock()
+		if took := time.Since(start); took != consoleEndTimeout {
+			t.Errorf("DELETE %s took %v, want %v", path, took, consoleEndTimeout)
+		}
 
-	if console.endReason != consoleEndedByUser {
-		t.Errorf("end reason of a console the user ended = %q, want %q", console.endReason, consoleEndedByUser)
-	}
+		if got := errorMessage(t, resp.Code, resp.Body.String()); resp.Code != http.StatusInternalServerError ||
+			got != "console did not end" {
+			t.Errorf("DELETE %s = %d %q, want %d %q", path, resp.Code, got, http.StatusInternalServerError, "console did not end")
+		}
+
+		if failed := wantAudit(t, events(), "console-terminate", "failure", map[string]any{"process.pid": console.pid}); failed != nil {
+			wantErrorMessage(t, failed, errConsoleNotEnded.Error())
+		}
+
+		console.mu.Lock()
+		defer console.mu.Unlock()
+
+		if console.endReason != consoleEndedByUser {
+			t.Errorf("end reason of a console the user ended = %q, want %q", console.endReason, consoleEndedByUser)
+		}
+	})
 }
 
 // A resize needs a pid and both sizes as 16-bit numbers; one the pty refuses

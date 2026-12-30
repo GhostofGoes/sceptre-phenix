@@ -109,9 +109,8 @@ func request(role rbac.Role) *http.Request {
 
 func TestEvents(t *testing.T) {
 	var (
-		iface = 2
 		admin = rbac.Role{Spec: &v1.RoleSpec{Name: "Experiment Admin", Policies: nil}}
-		f     = audit.Fields{Experiment: "exp1", VM: "vm1", Interface: &iface, File: "/phenix/images/a.qc2"}
+		f     = audit.Fields{Experiment: "exp1", VM: "vm1", Interface: new(2), File: "/phenix/images/a.qc2"}
 	)
 
 	cases := []struct {
@@ -266,7 +265,6 @@ func auditRequest(path, addr, role string, headers ...string) *http.Request {
 // Each event field comes from the request or Fields as documented, and is
 // left out when there is nothing to put in it.
 func TestEventFields(t *testing.T) {
-	iface0 := 0
 	forwarded := strings.Repeat("a", 63) + "é" + "b"
 
 	cases := []struct {
@@ -319,7 +317,7 @@ func TestEventFields(t *testing.T) {
 			name: "every subject field",
 			log: func() {
 				audit.Success(auditRequest("/x", "192.0.2.1:1", "-"), audit.VMFileCopy, "copied file", audit.Fields{
-					TargetUser: "dave", Config: "Topology/topo", Experiment: "exp", VM: "vm", Interface: &iface0,
+					TargetUser: "dave", Config: "Topology/topo", Experiment: "exp", VM: "vm", Interface: new(0),
 					File: "/a/b.txt", Target: "/c/d.txt", PID: 7, Extra: []any{"phenix.extra", "x"},
 				})
 			},

@@ -162,6 +162,12 @@ func TestLoginBranches(t *testing.T) {
 			body:   `{`,
 			want:   handlerAnswer{http.StatusBadRequest, "invalid data provided in POST"},
 		},
+		"POST user given two times": {
+			method: http.MethodPost,
+			target: "/login",
+			body:   `{"user":"alice","user":"bob","pass":"` + testPassword + `"}`,
+			want:   handlerAnswer{http.StatusBadRequest, "invalid data provided in POST"},
+		},
 		"POST no user": {
 			method: http.MethodPost,
 			target: "/login",
@@ -303,6 +309,9 @@ func TestSignupBranches(t *testing.T) {
 		"bad JSON":      {body: `{`, want: handlerAnswer{Status: http.StatusBadRequest}},
 		"not JSON":      {body: `username=carol`, want: handlerAnswer{Status: http.StatusBadRequest}},
 		"weak password": {body: `{"username":"carol","password":"x"}`, want: handlerAnswer{Status: http.StatusBadRequest}},
+		"username given two times": {
+			body: `{"username":"dave",` + carol[1:], want: handlerAnswer{Status: http.StatusBadRequest},
+		},
 		"session not saved": {
 			body: carol, storeFails: true, want: handlerAnswer{http.StatusInternalServerError, msgSaveSessionToken},
 		},

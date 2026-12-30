@@ -511,7 +511,7 @@ func readConfig(v *viper.Viper, createDir string, warn io.Writer, args []string)
 		return true
 	}
 
-	if !errors.As(err, &viper.ConfigFileNotFoundError{}) {
+	if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); !ok {
 		configWarningf(warn, args, "ignoring config file %s: it %s", v.ConfigFileUsed(), configReadProblem(err))
 
 		return false
@@ -573,9 +573,10 @@ func mergeUsersConfig(v *viper.Viper, paths []string, warn io.Writer, args []str
 	}
 
 	err := users.ReadInConfig()
+	_, notFound := errors.AsType[viper.ConfigFileNotFoundError](err)
 
 	switch {
-	case errors.As(err, &viper.ConfigFileNotFoundError{}):
+	case notFound:
 		return ""
 	case err != nil:
 		configWarningf(warn, args, "ignoring config file %s: it %s", users.ConfigFileUsed(), configReadProblem(err))
@@ -593,7 +594,7 @@ var parseErrorLine = regexp.MustCompile(`\bline (\d+)|\((\d+), \d+\)`)
 // configReadProblem describes err, the failure to read a config or users
 // file, as configParseError does when the file does not parse.
 func configReadProblem(err error) string {
-	if errors.As(err, &viper.ConfigParseError{}) {
+	if _, ok := errors.AsType[viper.ConfigParseError](err); ok {
 		return configParseError(err)
 	}
 

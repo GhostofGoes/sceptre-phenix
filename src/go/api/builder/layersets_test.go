@@ -20,17 +20,15 @@ import (
 // testLayerSet returns a valid layer set of the given name with two layers,
 // one with a color and node matchers.
 func testLayerSet(name string) builder.LayerSet {
-	high, low := 2, 1
-
 	return builder.LayerSet{
 		Name: name, Description: "Levels of the plant.", IconKey: "plc", Icon: "",
 		MatchConflict: builder.MatchConflictHighest, LayerOutlines: true,
 		Layers: []builder.Layer{
 			{
-				ID: &high, Label: "Supervisory control", IconKey: "desktop", Icon: "", Color: "#15803d",
+				ID: new(2), Label: "Supervisory control", IconKey: "desktop", Icon: "", Color: "#15803d",
 				Matchers: map[string]string{"general.hostname": "^hmi-"},
 			},
-			{ID: &low, Label: "Field devices", IconKey: "", Icon: "", Color: "", Matchers: nil},
+			{ID: new(1), Label: "Field devices", IconKey: "", Icon: "", Color: "", Matchers: nil},
 		},
 	}
 }
@@ -135,8 +133,7 @@ func TestLayerSetLibraryRefusesStaleAndDeletedSets(t *testing.T) {
 		t.Errorf("UpdateLayerSet(%s) with a stale ETag error = %v, want ErrConflict", created.ID, err)
 	}
 
-	var stale *LayerSetStaleError
-	if !errors.As(err, &stale) {
+	if stale, ok := errors.AsType[*LayerSetStaleError](err); !ok {
 		t.Errorf("UpdateLayerSet(%s) with a stale ETag error = %v, want a LayerSetStaleError", created.ID, err)
 	} else if diff := cmp.Diff(LayerSetStaleError{ID: created.ID, ETag: `"2"`}, *stale); diff != "" {
 		t.Errorf("UpdateLayerSet(%s) with a stale ETag refusal mismatch (-want +got):\n%s", created.ID, diff)
@@ -159,7 +156,7 @@ func TestLayerSetLibraryRefusesStaleAndDeletedSets(t *testing.T) {
 	// A delete with a stale entity tag is refused with the current one, and
 	// deletes nothing.
 	err = h.service.DeleteLayerSet(ctx, created.ID, created.ETag())
-	if !errors.As(err, &stale) {
+	if stale, ok := errors.AsType[*LayerSetStaleError](err); !ok {
 		t.Errorf("DeleteLayerSet(%s) with a stale ETag error = %v, want a LayerSetStaleError", created.ID, err)
 	} else if diff := cmp.Diff(LayerSetStaleError{ID: created.ID, ETag: `"2"`}, *stale); diff != "" {
 		t.Errorf("DeleteLayerSet(%s) with a stale ETag refusal mismatch (-want +got):\n%s", created.ID, diff)
@@ -321,8 +318,8 @@ func TestLayerSetLibraryRefuses(t *testing.T) {
 
 	sets := h.store.Count(NamespaceLayerSets)
 
-	var tooLarge *TooLargeError
-	if _, err := h.service.CreateLayerSet(ctx, testActor, large); !errors.As(err, &tooLarge) {
+	_, err = h.service.CreateLayerSet(ctx, testActor, large)
+	if tooLarge, ok := errors.AsType[*TooLargeError](err); !ok {
 		t.Errorf("CreateLayerSet(Large) error = %v, want a *TooLargeError", err)
 	} else if tooLarge.What != kindLayerSet || tooLarge.Limit != MaxMetadataBytes {
 		t.Errorf("CreateLayerSet(Large) refusal = %+v, want the %s record past %d bytes", tooLarge, kindLayerSet, MaxMetadataBytes)
@@ -397,8 +394,10 @@ func TestLayerSetLibrarySkipsDamagedRecords(t *testing.T) {
 	}
 
 	// The tag of the refused delete is the one that deletes the record.
-	var stale *LayerSetStaleError
-	if err := h.service.DeleteLayerSet(ctx, "broken", `"1"`); !errors.As(err, &stale) {
+	err = h.service.DeleteLayerSet(ctx, "broken", `"1"`)
+
+	stale, ok := errors.AsType[*LayerSetStaleError](err)
+	if !ok {
 		t.Fatalf("DeleteLayerSet(broken) with another tag = %v, want a LayerSetStaleError", err)
 	}
 
@@ -925,8 +924,8 @@ func TestSetDefaultLayerSetLosesToAnotherWriter(t *testing.T) {
 				t.Errorf("DefaultLayerSet() after the lost choice = %+v, %v; want %q with a new tag", left, readErr, tt.want)
 			}
 
-			var stale *LayerSetStaleError
-			if !errors.As(err, &stale) {
+			stale, ok := errors.AsType[*LayerSetStaleError](err)
+			if !ok {
 				t.Fatalf("SetDefaultLayerSet(%s) racing another writer = %v, want a LayerSetStaleError", created.ID, err)
 			}
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"phenix/api/minimega"
+	"phenix/util"
 	"phenix/util/common"
 	"phenix/web/audit"
 	"phenix/web/middleware"
@@ -48,7 +49,7 @@ func RunMinimegaCommand(w http.ResponseWriter, r *http.Request) error {
 
 	var req minimegaCommandRequest
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes)).Decode(&req); err != nil {
+	if err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes), &req); err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
 

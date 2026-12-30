@@ -161,9 +161,8 @@ func TestTopologyHoldsDocumentOfAnUnencodableTopology(t *testing.T) {
 		Kind: "Topology", Metadata: store.ConfigMetadata{Name: "topo"}, Spec: map[string]any{"weight": math.Inf(1)},
 	}
 
-	var unsupported *json.UnsupportedValueError
-
-	if held, err := TopologyHoldsDocument(testDocument(t, "topo", 0), topology); held || !errors.As(err, &unsupported) {
+	held, err := TopologyHoldsDocument(testDocument(t, "topo", 0), topology)
+	if _, ok := errors.AsType[*json.UnsupportedValueError](err); held || !ok {
 		t.Errorf("TopologyHoldsDocument(topology with +Inf) = %t, %v; want false and an unsupported value error", held, err)
 	}
 }

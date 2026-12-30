@@ -302,17 +302,14 @@ func TestTrackRacingStop(t *testing.T) {
 	)
 
 	stopped.Add(handlers)
-	tracked.Add(handlers)
 
 	for i := range handlers {
-		go func() {
-			defer tracked.Done()
-
+		tracked.Go(func() {
 			releases <- Track("racer", func() {
 				stops[i].Add(1)
 				stopped.Done()
 			})
-		}()
+		})
 	}
 
 	Stop()

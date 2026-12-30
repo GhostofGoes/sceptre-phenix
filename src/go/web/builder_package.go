@@ -310,9 +310,7 @@ func (b *builderAPI) packagedConfig(actor builderActor, kind, resource, name str
 		return nil, errBuilderPackageUnreadable
 	}
 
-	packaged := builderPackageConfig(config)
-
-	return &packaged, nil
+	return new(builderPackageConfig(config)), nil
 }
 
 // builderPackageConfig returns a stored config as a package carries it:

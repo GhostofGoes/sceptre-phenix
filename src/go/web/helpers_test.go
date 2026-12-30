@@ -673,6 +673,13 @@ func serveAs(t *testing.T, user string, role rbac.Role) *httptest.Server {
 	return serveRouter(t, testPublic(), devKey(t, user, role))
 }
 
+// routerAs is the handler that serveAs serves to alice, for a test that needs no real server.
+func routerAs(t *testing.T, role rbac.Role) http.Handler {
+	t.Helper()
+
+	return testRouter(t, testPublic(), devKey(t, "alice", role))
+}
+
 // devKey is the JWT signing key of dev authentication as user with role,
 // which it adds to the test's store as serveAs does.
 func devKey(t *testing.T, user string, role rbac.Role) string {
@@ -720,6 +727,16 @@ func testBuilderRecords(t *testing.T) builderOption {
 func serveRouter(t *testing.T, public fs.FS, jwtKey string) *httptest.Server {
 	t.Helper()
 
+	server := httptest.NewServer(testRouter(t, public, jwtKey))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// testRouter is the handler that serveRouter serves.
+func testRouter(t *testing.T, public fs.FS, jwtKey string) http.Handler {
+	t.Helper()
+
 	opts := o
 	o.jwtKey = jwtKey
 
@@ -730,10 +747,7 @@ func serveRouter(t *testing.T, public fs.FS, jwtKey string) *httptest.Server {
 
 	o = opts
 
-	server := httptest.NewServer(router)
-	t.Cleanup(server.Close)
-
-	return server
+	return router
 }
 
 // do sends a request to the server and returns the response, which is closed

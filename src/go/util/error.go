@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 
 	"phenix/util/plog"
 )
 
 func LogErrorGetID(err error) string {
-	uuid := uuid.Must(uuid.NewV4()).String()
+	uuid := uuid.NewV4().String()
 	plog.Error(plog.TypeSystem, err.Error(), "uuid", uuid)
 
 	return uuid
@@ -25,13 +24,11 @@ type HumanizedError struct {
 }
 
 func HumanizeError(err error, desc string, a ...any) *HumanizedError {
-	var h *HumanizedError
-
-	if errors.As(err, &h) {
+	if h, ok := errors.AsType[*HumanizedError](err); ok {
 		return h
 	}
 
-	h = &HumanizedError{cause: err, humanized: fmt.Sprintf(desc, a...), uuid: ""}
+	h := &HumanizedError{cause: err, humanized: fmt.Sprintf(desc, a...), uuid: ""}
 	h.uuid = LogErrorGetID(h)
 
 	return h

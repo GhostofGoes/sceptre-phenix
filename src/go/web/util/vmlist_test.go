@@ -848,9 +848,8 @@ func TestVMLabelsToProtobuf(t *testing.T) {
 func TestVMListToProtobuf(t *testing.T) {
 	t.Parallel()
 
-	external := true
 	topo := &v1.TopologySpec{NodesF: []*v1.Node{
-		{GeneralF: &v1.General{HostnameF: "a"}, DelayF: &v1.Delay{TimerF: "5m"}, ExternalF: &external},
+		{GeneralF: &v1.General{HostnameF: "a"}, DelayF: &v1.Delay{TimerF: "5m"}, ExternalF: new(true)},
 	}}
 	vms := mm.VMs{
 		{Name: "a", Host: "h1", State: "BUILDING"},

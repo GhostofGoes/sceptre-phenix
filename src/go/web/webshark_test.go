@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -1385,46 +1386,48 @@ func TestWatchSharkTapEndsWhenTheWatcherLeaves(t *testing.T) {
 // sharkUpdateInterval has passed, not at once.
 func TestWatchSharkTapWaitsBetweenUpdates(t *testing.T) {
 	fake := useWebShark(t)
-	live := useLiveCapture(t, fake)
-	live.write(t, testPcapHeader(), testPcapRecord(60))
+	synctest.Test(t, func(t *testing.T) {
+		live := useLiveCapture(t, fake)
+		live.write(t, testPcapHeader(), testPcapRecord(60))
 
-	followLiveCapture(t)
+		followLiveCapture(t)
 
-	tap, err := livecapture.Open("test-experiment", "test-vm", 0)
-	if err != nil {
-		t.Fatalf("livecapture.Open(test-experiment, test-vm, 0) = %v", err)
-	}
+		tap, err := livecapture.Open("test-experiment", "test-vm", 0)
+		if err != nil {
+			t.Fatalf("livecapture.Open(test-experiment, test-vm, 0) = %v", err)
+		}
 
-	defer tap.Release()
+		defer tap.Release()
 
-	w := &websharkWriter{header: http.Header{}, ok: 100}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
+		w := &websharkWriter{header: http.Header{}, ok: 100}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
 
-	go func() {
-		defer close(done)
+		go func() {
+			defer close(done)
 
-		watchSharkTap(ctx, websharkNewWatch(t, w, time.Hour), tap)
-	}()
+			watchSharkTap(ctx, websharkNewWatch(t, w, time.Hour), tap)
+		}()
 
-	defer func() {
-		cancel()
-		<-done
-	}()
+		defer func() {
+			cancel()
+			<-done
+		}()
 
-	polltest.Until(t, "the init event", func() bool { return w.events() == 1 })
+		polltest.Until(t, "the init event", func() bool { return w.events() == 1 })
 
-	live.write(t, testPcapRecord(60))
-	polltest.Until(t, "the first append", func() bool { return w.events() == 2 })
+		live.write(t, testPcapRecord(60))
+		polltest.Until(t, "the first append", func() bool { return w.events() == 2 })
 
-	told := time.Now()
+		told := time.Now()
 
-	live.write(t, testPcapRecord(60))
-	polltest.Until(t, "the second append", func() bool { return w.events() == 3 })
+		live.write(t, testPcapRecord(60))
+		polltest.Until(t, "the second append", func() bool { return w.events() == 3 })
 
-	if waited := time.Since(told); waited < sharkMinUpdate-100*time.Millisecond {
-		t.Errorf("second append told %s after the first, want about %s", waited, sharkMinUpdate)
-	}
+		if waited := time.Since(told).Round(10 * time.Millisecond); waited != sharkMinUpdate {
+			t.Errorf("second append told %s after the first, want %s", waited, sharkMinUpdate)
+		}
+	})
 }
 
 func TestSharkUpdateInterval(t *testing.T) {

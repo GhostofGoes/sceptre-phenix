@@ -218,12 +218,9 @@ func TestHostListOutput(t *testing.T) { //nolint:paralleltest // replaces minime
 // logs and logs files print their lines and table as before, and the
 // entries and files of the API with -o json and -o yaml.
 func TestLogsOutput(t *testing.T) {
-	size := int64(2048)
-	modified := time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC)
-
 	entries := []logEntry{{Time: 1, Timestamp: "2026-11-06 08:00:00.000", Level: "INFO", Type: "SYSTEM", Message: "started "}}
 	files := []web.LogFile{
-		{Name: "phenix", Available: true, Size: &size, Modified: &modified},
+		{Name: "phenix", Available: true, Size: new(int64(2048)), Modified: new(time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC))},
 		{Name: "minimega", Reason: "the minimega log file is not configured"},
 	}
 

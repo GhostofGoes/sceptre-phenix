@@ -15,6 +15,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/api/job"
 	"phenix/api/vm"
+	putil "phenix/util"
 	"phenix/util/common"
 	"phenix/util/mm"
 	"phenix/util/plog"
@@ -304,10 +305,10 @@ func runVMAction(req vmRequest, a *vmAction) ([]byte, error) {
 			failed(err)
 
 			// the action can name its own status, such as 409 for a VM minimega did not launch
-			var actionErr *vmActionError
+			actionErr, hasStatus := errors.AsType[*vmActionError](err)
 
 			switch {
-			case errors.As(err, &actionErr):
+			case hasStatus:
 				return nil, fail(actionErr.status, err)
 			case errors.Is(err, mm.ErrVMNotFound):
 				return nil, fail(http.StatusNotFound, vmNotFound(req.exp, req.name))
@@ -442,7 +443,7 @@ func RunVMActions(w http.ResponseWriter, r *http.Request) error {
 		req  vmActionsRequest
 	)
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes)).Decode(&req); err != nil {
+	if err := putil.DecodeJSON(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes), &req); err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
 
@@ -535,8 +536,8 @@ func checkVMDisks(ctx context.Context, run *job.Run, exp string, names []string,
 		plog.Warn(plog.TypeSystem, w.Error(), "exp", exp, "job", run.ID())
 	}
 
-	var broken *experiment.BrokenDisksError
-	if !errors.As(err, &broken) {
+	broken, ok := errors.AsType[*experiment.BrokenDisksError](err)
+	if !ok {
 		return names
 	}
 

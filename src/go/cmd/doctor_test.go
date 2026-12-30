@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -684,19 +685,19 @@ func TestDoctorCommandRefusesFlags(t *testing.T) {
 func TestMinimegaCheck(t *testing.T) {
 	t.Parallel()
 
-	hung := make(chan struct{})
-	t.Cleanup(func() { close(hung) })
+	const timeout = 50 * time.Millisecond
 
 	tests := map[string]struct {
-		probe func(time.Duration) (string, error)
+		probe func(hung <-chan struct{}) (string, error)
+		took  time.Duration
 		want  doctorCheck
 	}{
 		"answers": {
-			probe: func(time.Duration) (string, error) { return "minimega 2.9", nil },
+			probe: func(<-chan struct{}) (string, error) { return "minimega 2.9", nil },
 			want:  doctorCheck{Name: "minimega", Status: doctorPass, Detail: "minimega 2.9"},
 		},
 		"error": {
-			probe: func(time.Duration) (string, error) { return "", errors.New("connection refused") },
+			probe: func(<-chan struct{}) (string, error) { return "", errors.New("connection refused") },
 			want: doctorCheck{
 				Name:   "minimega",
 				Status: doctorFail,
@@ -704,7 +705,8 @@ func TestMinimegaCheck(t *testing.T) {
 			},
 		},
 		"hangs": {
-			probe: func(time.Duration) (string, error) { <-hung; return "", nil },
+			probe: func(hung <-chan struct{}) (string, error) { <-hung; return "", nil },
+			took:  timeout,
 			want: doctorCheck{
 				Name:   "minimega",
 				Status: doctorFail,
@@ -717,10 +719,23 @@ func TestMinimegaCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := minimegaCheck(t.Context(), "/tmp/mm", 50*time.Millisecond, tc.probe)
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("minimegaCheck() mismatch (-want +got):\n%s", diff)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				hung := make(chan struct{})
+				defer close(hung)
+
+				probe := func(time.Duration) (string, error) { return tc.probe(hung) }
+
+				start := time.Now()
+
+				got := minimegaCheck(t.Context(), "/tmp/mm", timeout, probe)
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("minimegaCheck() took %v, want %v", took, tc.took)
+				}
+
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("minimegaCheck() mismatch (-want +got):\n%s", diff)
+				}
+			})
 		})
 	}
 }

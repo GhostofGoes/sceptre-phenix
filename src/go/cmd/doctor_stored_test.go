@@ -73,9 +73,8 @@ func specConfig(version, kind, name string, spec map[string]any) store.Config {
 
 // snapshotNode is a booted node with snapshot on, its first drive and injects with each source in srcs.
 func snapshotNode(name string, srcs ...string) *v1.Node {
-	yes := true
 	node := &v1.Node{
-		GeneralF:  &v1.General{HostnameF: name, SnapshotF: &yes},
+		GeneralF:  &v1.General{HostnameF: name, SnapshotF: new(true)},
 		HardwareF: &v1.Hardware{DrivesF: []*v1.Drive{{ImageF: name + ".qc2"}}},
 	}
 
@@ -211,17 +210,15 @@ func TestStoredConfigsOncePerRun(t *testing.T) {
 func TestInjectSourcesCheck(t *testing.T) {
 	t.Parallel()
 
-	no, zero := false, 0
-
 	in, dir, _ := storedInput(t, nil, nil)
 	base := filepath.Join(dir, "experiments", "e1")
 	writeSized(t, filepath.Join(base, "rel.txt"), 1)
 	writeSized(t, filepath.Join(dir, "injects", "here.txt"), 1)
 
 	noSnapshot := snapshotNode("ns", "/nowhere/ns.txt")
-	noSnapshot.GeneralF.SnapshotF = &no
+	noSnapshot.GeneralF.SnapshotF = new(false)
 	noPartition := snapshotNode("np", "/nowhere/np.txt")
-	noPartition.HardwareF.DrivesF[0].InjectPartitionF = &zero
+	noPartition.HardwareF.DrivesF[0].InjectPartitionF = new(0)
 
 	exp := experimentConfig(t, "e1", base, []*v1.Node{
 		snapshotNode("a", filepath.Join(dir, "injects", "here.txt"), filepath.Join(dir, "injects", "gone.txt")),

@@ -74,8 +74,8 @@ func useStartMM(t *testing.T, fake *startMM) *startMM {
 
 // errorTexts lists the text of each error err holds.
 func errorTexts(err error) []string {
-	merr := &multierror.Error{}
-	if !errors.As(err, &merr) {
+	merr, ok := errors.AsType[*multierror.Error](err)
+	if !ok {
 		return []string{err.Error()}
 	}
 

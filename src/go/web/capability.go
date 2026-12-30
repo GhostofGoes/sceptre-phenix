@@ -17,6 +17,7 @@ import (
 
 	"phenix/api/experiment"
 	"phenix/store"
+	"phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/capability"
@@ -139,8 +140,7 @@ func targetAuditFields(t capability.Target) audit.Fields {
 	f := audit.Fields{Experiment: t.Exp, VM: t.VM, File: t.File}
 
 	if t.VM != "" {
-		iface := t.Interface
-		f.Interface = &iface
+		f.Interface = new(t.Interface)
 	}
 
 	return f
@@ -466,8 +466,7 @@ func newCaptureToken(g capability.Grant) captureToken {
 	}
 
 	if g.Target.VM != "" {
-		iface := g.Target.Interface
-		t.Target.VM, t.Target.Interface = g.Target.VM, &iface
+		t.Target.VM, t.Target.Interface = g.Target.VM, new(g.Target.Interface)
 	}
 
 	return t
@@ -510,7 +509,7 @@ func CreateCaptureToken(w http.ResponseWriter, r *http.Request) error {
 		req captureTokenRequest
 	)
 
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes)).Decode(&req)
+	err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes), &req)
 	if err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
