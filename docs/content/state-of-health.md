@@ -429,14 +429,16 @@ Set these options in the `metadata` of the `soh` app in the
   See [Packet Capture](#packet-capture) for more details. The default is `nil`.
 
     * `elasticImage`: path to the disk image to use for the Elastic/Kibana VM
-      for packet capture. An `image/PHENIX-elasticsearch` config comes bundled with
-      phenix and can be used to build an image to use here. There is no default
-      for this setting; if packet capture is to be deployed it must be provided.
+      for packet capture. The `elasticsearch` recipe of
+      [sceptre-phenix-images](https://github.com/sandialabs/sceptre-phenix-images)
+      builds an image to use here. There is no default for this setting; if
+      packet capture is to be deployed it must be provided.
 
     * `packetBeatImage`: path to the disk image to use for the Packetbeat VM for
-      packet capture. An `image/PHENIX-packetbeat` config comes bundled with phenix and
-      can be used to build an image to use here. There is no default for this
-      setting; if packet capture is to be deployed it must be provided.
+      packet capture. The `packetbeat` recipe of
+      [sceptre-phenix-images](https://github.com/sandialabs/sceptre-phenix-images)
+      builds an image to use here. There is no default for this setting; if
+      packet capture is to be deployed it must be provided.
 
     * `elasticServer`:
 
