@@ -140,8 +140,9 @@ default.
 
 ## JSON Bodies
 
-A JSON body gets `400` (`invalid_request`) when it gives a field twice in one
-object, or when there is more after its JSON value.
+A JSON body gets `400` when there is more after its JSON value, or when it
+gives a known field twice in one object. Some routes ignore an unknown field,
+even a repeated one.
 
 ## Downloads
 

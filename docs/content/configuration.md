@@ -68,7 +68,8 @@ The first time phēnix runs with a new store, it also creates each config that
 it finds below `<base-dir.phenix>/configs` (by default `/phenix/configs`). It
 sets `BRANCH_NAME` to the name of the folder that holds the file, and skips a
 file that parses but is not a valid config. A file that does not parse stops
-the start with an error.
+the start with an error. So does a phēnix config that no longer parses when
+its placeholders are filled in.
 
 A config name can contain only letters, digits, `_`, `@`, `.` and `-`.
 

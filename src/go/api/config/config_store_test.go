@@ -185,22 +185,83 @@ func TestInitSeedsConfigs(t *testing.T) {
 	}
 }
 
-// Init returns an error for a YAML or JSON file under <base>/configs that it
-// cannot parse.
+// Init returns an error that names the file for a YAML or JSON file under
+// <base>/configs that it cannot parse, as it is written or with its
+// placeholders filled in. The next start then reads the files again.
 func TestInitParseErrors(t *testing.T) {
 	for name, body := range map[string]string{
 		"bad/topology.yaml":   "kind: [unclosed\n",
 		"bad/topology.json":   `{"kind": `,
 		"twice/topology.json": `{"kind": "Topology", "metadata": {"name": "a"}, "spec": {"nodes": []}, "spec": {"nodes": []}}`,
+		"foo/topology.json": `{"apiVersion": "phenix.sandia.gov/v1", "kind": "Topology", "spec": {"nodes": []},
+			"metadata": {"name": "a", "annotations": {"${BRANCH_NAME}": "1", "foo": "2"}}}`,
+		"foo/topology.yaml": "apiVersion: phenix.sandia.gov/v1\nkind: Topology\nspec: {nodes: []}\n" +
+			"metadata: {name: a, annotations: {'${BRANCH_NAME}': '1', foo: '2'}}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			storetest.UseBolt(t)
-			writeFiles(t, usePhenixBase(t), map[string]string{name: body})
 
-			if err := config.Init(); err == nil {
-				t.Errorf("config.Init() with %s = nil, want an error", name)
+			dir := usePhenixBase(t)
+			writeFiles(t, dir, map[string]string{name: body})
+
+			if err := config.Init(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, name)) {
+				t.Errorf("config.Init() with %s error = %v, want one that names the file", name, err)
+			}
+
+			if store.IsInitialized(store.ComponentConfigs) {
+				t.Errorf("store.IsInitialized(configs) after Init with %s = true, want false", name)
 			}
 		})
+	}
+}
+
+// Init keeps the value of a placeholder out of its error, because an
+// environment variable can hold a secret.
+func TestInitErrorHidesPlaceholderValues(t *testing.T) {
+	const secret = "Hunter2SuperSecret"
+
+	for name, body := range map[string]string{
+		"topology.yaml": "apiVersion: phenix.sandia.gov/v1\nkind: Topology\nmetadata: {name: a}\n" +
+			"spec:\n  nodes: []\n  note: ${PHENIX_TEST_SECRET}\n",
+		"topology.json": `{"apiVersion": "phenix.sandia.gov/v1", "kind": "Topology", "spec": {"nodes": []},
+			"metadata": {"name": "a", "annotations": {"${PHENIX_TEST_SECRET}": "1", "*` + secret + `": "2"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			storetest.UseBolt(t)
+			t.Setenv("PHENIX_TEST_SECRET", "*"+secret)
+
+			dir := usePhenixBase(t)
+			writeFiles(t, dir, map[string]string{name: body})
+
+			err := config.Init()
+			if !errors.Is(err, config.ErrFilledConfig) || !strings.Contains(err.Error(), filepath.Join(dir, name)) {
+				t.Fatalf("config.Init() with %s error = %v, want %v with the file name", name, err, config.ErrFilledConfig)
+			}
+
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("config.Init() with %s error = %v, want no value of a placeholder in it", name, err)
+			}
+		})
+	}
+}
+
+// Init skips a file of another tool that does not parse with its placeholders
+// filled in, as it skips each file that is not a phenix config.
+func TestInitSkipsOtherFilesWithPlaceholders(t *testing.T) {
+	storetest.UseBolt(t)
+	t.Setenv("PHENIX_TEST_NOTE", "note: see docs")
+
+	dir := usePhenixBase(t)
+	writeFiles(t, dir, map[string]string{
+		"deploy.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nnote: ${PHENIX_TEST_NOTE}\n",
+	})
+
+	if err := config.Init(); err != nil {
+		t.Errorf("config.Init() with a file of another tool = %v, want nil", err)
+	}
+
+	if !store.IsInitialized(store.ComponentConfigs) {
+		t.Errorf("store.IsInitialized(configs) after Init = false, want true")
 	}
 }
 

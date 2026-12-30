@@ -2315,6 +2315,7 @@ func TestBuilderDecodeLimit(t *testing.T) {
 		{name: "past the limit", body: `{"name":"lab"}`, limit: int64(len(`{"name":"lab"}`)) - 1, status: http.StatusRequestEntityTooLarge},
 		{name: "unknown field", body: `{"other":1}`, limit: 64, status: http.StatusBadRequest},
 		{name: "two values", body: `{"name":"a"}{"name":"b"}`, limit: 64, status: http.StatusBadRequest},
+		{name: "a field two times", body: `{"name":"a","name":"b"}`, limit: 64, status: http.StatusBadRequest},
 		{name: "trailing text", body: `{"name":"a"} x`, limit: 64, status: http.StatusBadRequest},
 		{name: "not JSON", body: `nope`, limit: 64, status: http.StatusBadRequest},
 		{name: "empty", body: ``, limit: 64, status: http.StatusBadRequest},

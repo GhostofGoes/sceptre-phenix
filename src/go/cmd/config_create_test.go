@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"phenix/store"
+	"phenix/util/plog/plogtest"
 )
 
 // configCreateTestTopology is a topology whose second node's drive has no
@@ -183,5 +184,31 @@ func TestConfigCreateKeepsOtherErrorsUnchanged(t *testing.T) {
 	prefix := "Unable to create configuration from " + path + " (search error logs for "
 	if msg := err.Error(); !strings.HasPrefix(msg, prefix) || strings.Contains(msg, "\n") {
 		t.Errorf("expected the single humanized line, got:\n%s", msg)
+	}
+}
+
+// config create refuses a JSON file that gives a key two times, stores nothing, and logs which key it is.
+func TestConfigCreateRefusesARepeatedKey(t *testing.T) {
+	const doc = `{"apiVersion":"phenix.sandia.gov/v1","kind":"Topology","metadata":{"name":"lab"},` +
+		`"spec":{"nodes":[]},"spec":{"nodes":[]}}`
+
+	path := filepath.Join(t.TempDir(), "a.json")
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatalf("writing config: %v", err)
+	}
+
+	logs := plogtest.Capture(t)
+
+	if err := runConfigCreate(t, path); !vmCmdHumanized(err, "Unable to create configuration from "+path) {
+		t.Errorf("config create %s error = %v, want one about the file", path, err)
+	}
+
+	records := logs.Records(t, func(record map[string]any) bool {
+		msg, _ := record["msg"].(string)
+
+		return strings.Contains(msg, `duplicate object member name "spec"`)
+	})
+	if len(records) != 1 {
+		t.Errorf("config create %s logged %s, want one error that names the key", path, logs)
 	}
 }

@@ -6,8 +6,10 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -157,6 +159,73 @@ func TestDecodeJSON(t *testing.T) {
 
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("DecodeJSON(%q) mismatch (-want +got):\n%s", tt.input, diff)
+			}
+		})
+	}
+}
+
+// An error of the reader is returned as it is, also after the value and white
+// space. Content after the value that ends before the reader fails is
+// [util.ErrTrailingJSON].
+func TestDecodeJSONReaderErrors(t *testing.T) {
+	errBroken := errors.New("the stream broke")
+
+	for _, tt := range []struct {
+		name  string
+		input string // what the reader gives before readErr
+		// readErr is the error of the reader.
+		readErr  error
+		trailing bool
+	}{
+		{name: "in the value", input: `{"name"`, readErr: errBroken},
+		{name: "right after the value", input: `{"name":"a"}`, readErr: errBroken},
+		{name: "after white space", input: "{\"name\":\"a\"} \r\n\t", readErr: errBroken},
+		{name: "after much white space", input: `{"name":"a"}` + strings.Repeat(" ", 100_000), readErr: errBroken},
+		{name: "in a second value", input: `{"name":"a"} {"name"`, readErr: errBroken},
+		{name: "a stream that is cut off", input: `{"name":"a"}`, readErr: io.ErrUnexpectedEOF},
+		{name: "a stream that is cut off after white space", input: `{"name":"a"}  `, readErr: io.ErrUnexpectedEOF},
+		{name: "after a second value", input: `{"name":"a"} {}`, readErr: errBroken, trailing: true},
+		{name: "after a closing brace", input: `{"name":"a"}}`, readErr: errBroken, trailing: true},
+		{name: "after trailing text", input: `{"name":"a"} nope`, readErr: errBroken, trailing: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got map[string]any
+
+			err := util.DecodeJSON(io.MultiReader(strings.NewReader(tt.input), iotest.ErrReader(tt.readErr)), &got)
+
+			switch trailing := errors.Is(err, util.ErrTrailingJSON); {
+			case trailing != tt.trailing:
+				t.Errorf("DecodeJSON(%.40q, then %v) error = %v, want trailing content %t", tt.input, tt.readErr, err, tt.trailing)
+			case !trailing && err != tt.readErr: //nolint:errorlint // checks it is not wrapped
+				t.Errorf("DecodeJSON(%.40q, then %v) error = %v, want the error of the reader itself", tt.input, tt.readErr, err)
+			}
+		})
+	}
+}
+
+// White space after the value that passes the size limit of a request body is
+// the size error, and not trailing content.
+func TestDecodeJSONSizeLimit(t *testing.T) {
+	const limit = 16
+
+	for _, tt := range []struct {
+		name     string
+		input    string
+		tooLarge bool
+	}{
+		{name: "white space up to the limit", input: `{"name":"a"}` + strings.Repeat(" ", 4)},
+		{name: "white space past the limit", input: `{"name":"a"}` + strings.Repeat(" ", 5), tooLarge: true},
+		{name: "a second value past the limit", input: `{"name":"a"} {"name":"b"}`, tooLarge: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got map[string]any
+
+			body := http.MaxBytesReader(nil, io.NopCloser(strings.NewReader(tt.input)), limit)
+			err := util.DecodeJSON(body, &got)
+
+			_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+			if tooLarge != tt.tooLarge || (err != nil) != tt.tooLarge || errors.Is(err, util.ErrTrailingJSON) {
+				t.Errorf("DecodeJSON(%q) with the limit %d error = %v, want only the size error %t", tt.input, limit, err, tt.tooLarge)
 			}
 		})
 	}

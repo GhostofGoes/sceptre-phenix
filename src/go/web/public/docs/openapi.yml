@@ -37,8 +37,8 @@ info:
     ## JSON request bodies
 
     A JSON request body holds one JSON value. The server refuses with 400 a
-    body that gives a field two times in one object, or that has more after
-    its value.
+    body that has more after its value, or that gives a known field two times
+    in one object. Some routes ignore an unknown field, also a repeated one.
 
     ## Versions
 
@@ -4097,7 +4097,8 @@ paths:
           description: >-
             value of a replacement as `KEY=VALUE`; give it again for each
             replacement. VALUE is read as JSON when it is valid JSON, and as
-            text when it is not
+            text when it is not. JSON that gives a name two times in one
+            object is an error
           required: false
           example: ["{{DURATION}}=30"]
           schema:
