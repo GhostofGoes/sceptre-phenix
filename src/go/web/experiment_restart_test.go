@@ -403,8 +403,10 @@ func TestRestartStartError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var werr *weberror.WebError
-			if err := restartStartError(tt.err, "up", tt.warnings); !errors.As(err, &werr) {
+			err := restartStartError(tt.err, "up", tt.warnings)
+
+			werr, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("restartStartError(%v) = %v, want a *weberror.WebError", tt.err, err)
 			}
 

@@ -245,14 +245,10 @@ func TestGetScreenshotSharesARequest(t *testing.T) {
 		return []byte("png"), nil
 	})
 
-	done.Add(callers)
-
 	for i := range callers {
-		go func() {
-			defer done.Done()
-
+		done.Go(func() {
 			shots[i], errs[i] = GetScreenshot("exp", "vm", "200")
-		}()
+		})
 	}
 
 	// hold the first minimega command open until every caller waits on its

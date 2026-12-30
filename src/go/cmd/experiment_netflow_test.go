@@ -68,10 +68,9 @@ func fakeNetflowServer(t *testing.T) *fakeServer {
 
 			w.WriteHeader(http.StatusNoContent)
 		case "GET /api/v1/experiments/exp1/netflow/captures":
-			flows := int64(3)
 			writeJSONBody(w, map[string]any{"captures": []experiment.NetflowCapture{{
 				ID: netflowTestID, Started: time.Date(2026, 10, 28, 15, 30, 12, 0, time.UTC), State: "stopped",
-				Size: 2048, Flows: &flows,
+				Size: 2048, Flows: new(int64(3)),
 			}}})
 		case "GET /api/v1/experiments/exp1/netflow/captures/" + netflowTestID:
 			_, _ = w.Write([]byte("format " + r.URL.Query().Get("format")))

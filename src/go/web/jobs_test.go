@@ -865,8 +865,7 @@ func TestWriteJob(t *testing.T) {
 			err := writeJob(rec, http.StatusAccepted, tc.j)
 
 			if tc.wantErr {
-				var webErr *weberror.WebError
-				if !errors.As(err, &webErr) || webErr.Status != http.StatusInternalServerError {
+				if webErr, ok := errors.AsType[*weberror.WebError](err); !ok || webErr.Status != http.StatusInternalServerError {
 					t.Errorf("writeJob(%s) error = %v, want a 500", name, err)
 				}
 

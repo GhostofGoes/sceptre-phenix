@@ -115,16 +115,15 @@ func TestBuilderLayerSetLibrary(t *testing.T) {
 		t.Fatalf("POST %s: id = %q, want one", builderLayerSetsRoute, set.ID)
 	}
 
-	layerID := func(id int) *int { return &id }
 	want := builderLayerSetResponse{
 		ID: set.ID, Name: "Plant levels", Description: "Levels of the plant.", IconKey: "plc",
 		MatchConflict: bdoc.MatchConflictHighest, LayerOutlines: true,
 		Layers: []bdoc.Layer{
 			{
-				ID: layerID(2), Label: "Supervisory control", IconKey: "desktop", Color: "#15803d",
+				ID: new(2), Label: "Supervisory control", IconKey: "desktop", Color: "#15803d",
 				Matchers: map[string]string{"general.hostname": "^hmi-"},
 			},
-			{ID: layerID(1), Label: "Field devices"},
+			{ID: new(1), Label: "Field devices"},
 		},
 		Version: 1, ETag: `"1"`, CreatedBy: builderAlice, UpdatedBy: builderAlice,
 	}

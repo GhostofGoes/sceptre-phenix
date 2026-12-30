@@ -291,15 +291,14 @@ func TestShutdownClosesWebSocketsGoingAway(t *testing.T) {
 
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 
-	var closed *websocket.CloseError
-
 	for {
 		if _, _, err = conn.ReadMessage(); err != nil {
 			break
 		}
 	}
 
-	if !errors.As(err, &closed) {
+	closed, ok := errors.AsType[*websocket.CloseError](err)
+	if !ok {
 		t.Fatalf("reading the broker websocket after shutdown = %v, want a close frame", err)
 	}
 
@@ -445,8 +444,8 @@ func readCloseError(t *testing.T, conn *websocket.Conn) *websocket.CloseError {
 			continue
 		}
 
-		var closed *websocket.CloseError
-		if !errors.As(err, &closed) {
+		closed, ok := errors.AsType[*websocket.CloseError](err)
+		if !ok {
 			t.Fatalf("reading the websocket after shutdown = %v, want a close frame", err)
 		}
 
@@ -643,8 +642,7 @@ func TestSignalError(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		cancel(SignalError{Signal: signal})
 
-		var got SignalError
-		if !errors.As(context.Cause(ctx), &got) || got.Error() != want {
+		if got, ok := errors.AsType[SignalError](context.Cause(ctx)); !ok || got.Error() != want {
 			t.Errorf("cause of a context canceled by %v = %v, want a SignalError %q", signal, context.Cause(ctx), want)
 		}
 	}

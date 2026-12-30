@@ -1630,8 +1630,7 @@ func TestConfigRoutesWaitForBuilderPublishing(t *testing.T) {
 	harness.publishTopology("deleted")
 	harness.publishTopology("topo")
 
-	scenario := builderConfig(t, "Scenario", "scenario")
-	if err := store.Create(&scenario); err != nil {
+	if err := store.Create(new(builderConfig(t, "Scenario", "scenario"))); err != nil {
 		t.Fatalf("storing the scenario returned error: %v", err)
 	}
 
@@ -2114,8 +2113,8 @@ func FuzzBuilderUploadedSource(f *testing.F) {
 			return
 		}
 
-		var werr *weberror.WebError
-		if !errors.As(err, &werr) {
+		werr, ok := errors.AsType[*weberror.WebError](err)
+		if !ok {
 			t.Fatalf("builderUploadedSource(%q) = %v, want a *weberror.WebError", content, err)
 		}
 

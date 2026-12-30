@@ -63,8 +63,8 @@ func TestDeleteDiskRefusesAnImageInUse(t *testing.T) {
 	} {
 		err := DeleteDisk(tc.path, false)
 
-		var inUse *InUseError
-		if !errors.As(err, &inUse) || !errors.Is(err, ErrInUse) {
+		inUse, ok := errors.AsType[*InUseError](err)
+		if !ok || !errors.Is(err, ErrInUse) {
 			t.Fatalf("DeleteDisk(%s, false) error = %v, want an *InUseError", name, err)
 		}
 

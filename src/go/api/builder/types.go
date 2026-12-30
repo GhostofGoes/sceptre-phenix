@@ -318,18 +318,15 @@ func (d *DraftMetadata) Clone() *DraftMetadata {
 	clone.History = slices.Clone(d.History)
 
 	if d.Publication != nil {
-		publication := *d.Publication
-		clone.Publication = &publication
+		clone.Publication = new(*d.Publication)
 	}
 
 	if d.Forked != nil {
-		forked := *d.Forked
-		clone.Forked = &forked
+		clone.Forked = new(*d.Forked)
 	}
 
 	if d.Stamp != nil {
-		stamp := *d.Stamp
-		clone.Stamp = &stamp
+		clone.Stamp = new(*d.Stamp)
 	}
 
 	return &clone

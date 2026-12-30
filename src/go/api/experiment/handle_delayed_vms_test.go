@@ -171,12 +171,10 @@ func TestHandleDelayedVMsStartsC2DelayedVMsOnceTheirClientsAreActive(t *testing.
 
 	// A VM that fails to start is reported, and the experiment's VMs are
 	// killed.
-	var (
-		merr    *multierror.Error
-		delayed DelayedVMError
-	)
+	var delayed DelayedVMError
 
-	if !errors.As(err, &merr) || len(merr.Errors) != 1 || !errors.As(merr.Errors[0], &delayed) || delayed.VM != "late" {
+	merr, ok := errors.AsType[*multierror.Error](err)
+	if !ok || len(merr.Errors) != 1 || !errors.As(merr.Errors[0], &delayed) || delayed.VM != "late" {
 		t.Errorf("handleDelayedVMs() error = %v, want one %T for late", err, delayed)
 	}
 

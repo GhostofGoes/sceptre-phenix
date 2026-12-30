@@ -408,9 +408,8 @@ func TestIconNamesAreUnique(t *testing.T) {
 		t.Errorf("AddIcon(PLC) with another image error = %v, want ErrConflict", err)
 	}
 
-	var taken *IconNameTakenError
-
-	if !errors.As(err, &taken) {
+	taken, ok := errors.AsType[*IconNameTakenError](err)
+	if !ok {
 		t.Fatalf("AddIcon(PLC) with another image error = %v, want an IconNameTakenError", err)
 	}
 
@@ -448,7 +447,7 @@ func TestIconNamesAreUnique(t *testing.T) {
 	}
 
 	_, _, err = h.service.AddIcon(ctx, testPeer, "PLC", iconPixel(t, 3))
-	if !errors.As(err, &taken) {
+	if taken, ok := errors.AsType[*IconNameTakenError](err); !ok {
 		t.Errorf("AddIcon(PLC) under an alias error = %v, want an IconNameTakenError", err)
 	} else {
 		if diff := cmp.Diff(IconNameTakenError{Name: "PLC", Icon: "plc-2", Owner: testActor}, *taken); diff != "" {
@@ -1003,9 +1002,8 @@ func TestRenameIconManyTimes(t *testing.T) {
 	}
 
 	// The first name is still taken, by the icon it names.
-	var taken *IconNameTakenError
-
-	if _, _, err := h.service.AddIcon(ctx, testPeer, "PLC", iconPixel(t, 2)); !errors.As(err, &taken) {
+	_, _, err := h.service.AddIcon(ctx, testPeer, "PLC", iconPixel(t, 2))
+	if taken, ok := errors.AsType[*IconNameTakenError](err); !ok {
 		t.Errorf("AddIcon(PLC) under the first name error = %v, want an IconNameTakenError", err)
 	} else if taken.Icon != last {
 		t.Errorf("AddIcon(PLC) under the first name is taken by %s, want %s", taken.Icon, last)
@@ -1029,9 +1027,8 @@ func TestRenameIconAliasLimit(t *testing.T) {
 	last := fmt.Sprintf("plc-%d", maxIconAliases)
 	before := h.store.Commits()
 
-	var invalid *ValidationError
-
-	if _, err := h.service.RenameIcon(ctx, testActor, last, "plc-new"); !errors.As(err, &invalid) {
+	_, err := h.service.RenameIcon(ctx, testActor, last, "plc-new")
+	if _, ok := errors.AsType[*ValidationError](err); !ok {
 		t.Errorf("RenameIcon(%s, plc-new) error = %v, want a ValidationError", last, err)
 	}
 
@@ -1420,8 +1417,7 @@ func TestDeleteIconChecksETag(t *testing.T) {
 	for _, name := range []string{"plc", "plc-2"} {
 		err := h.service.DeleteIcon(ctx, testActor, name, old.ETag())
 
-		var stale *IconStaleError
-		if !errors.As(err, &stale) || !errors.Is(err, ErrConflict) {
+		if stale, ok := errors.AsType[*IconStaleError](err); !ok || !errors.Is(err, ErrConflict) {
 			t.Errorf("DeleteIcon(%s, %s) = %v, want an IconStaleError that matches ErrConflict", name, old.ETag(), err)
 		} else if diff := cmp.Diff(IconStaleError{Name: "plc-2", ETag: renamed.ETag()}, *stale); diff != "" {
 			t.Errorf("DeleteIcon(%s, %s) refusal mismatch (-want +got):\n%s", name, old.ETag(), diff)
@@ -1599,8 +1595,8 @@ func TestDeleteIconLosesRace(t *testing.T) {
 
 			want := IconStaleError{Name: test.staleName, ETag: iconTag(t, h, test.staleName)}
 
-			var stale *IconStaleError
-			if !errors.As(err, &stale) || !errors.Is(err, ErrConflict) {
+			stale, ok := errors.AsType[*IconStaleError](err)
+			if !ok || !errors.Is(err, ErrConflict) {
 				t.Fatalf("DeleteIcon(plc, %s) that lost the race = %v, want an IconStaleError that matches ErrConflict", tag, err)
 			}
 
@@ -1977,9 +1973,8 @@ func TestAddIconRacingUpload(t *testing.T) {
 		return nil
 	}
 
-	var taken *IconNameTakenError
-
-	if _, _, err := h.service.AddIcon(context.Background(), testPeer, "hmi", iconPixel(t, 11)); !errors.As(err, &taken) {
+	_, _, err = h.service.AddIcon(context.Background(), testPeer, "hmi", iconPixel(t, 11))
+	if _, ok := errors.AsType[*IconNameTakenError](err); !ok {
 		t.Errorf("AddIcon(hmi) of another image under a name just taken error = %v, want an IconNameTakenError", err)
 	}
 

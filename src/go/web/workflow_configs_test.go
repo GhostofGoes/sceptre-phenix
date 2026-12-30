@@ -340,12 +340,13 @@ func TestWorkflowUpsertConfigRefusesBadTopology(t *testing.T) {
 			realErr := send("")
 			dryErr := send("?dryRun=true")
 
-			var dry, upserted *weberror.WebError
-			if !errors.As(dryErr, &dry) {
+			dry, ok := errors.AsType[*weberror.WebError](dryErr)
+			if !ok {
 				t.Fatalf("WorkflowUpsertConfig(?dryRun=true, node named all) = %v, want a *weberror.WebError", dryErr)
 			}
 
-			if !errors.As(realErr, &upserted) {
+			upserted, ok := errors.AsType[*weberror.WebError](realErr)
+			if !ok {
 				t.Fatalf("WorkflowUpsertConfig(node named all) = %v, want a *weberror.WebError", realErr)
 			}
 
@@ -459,8 +460,8 @@ func TestWorkflowUpsertConfigRejectsBadRequests(t *testing.T) {
 
 			err := WorkflowUpsertConfig(httptest.NewRecorder(), upsertTestRequest(t, tt.query, tt.body))
 
-			var werr *weberror.WebError
-			if !errors.As(err, &werr) {
+			werr, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("WorkflowUpsertConfig(%s) = %v, want a *weberror.WebError", tt.query, err)
 			}
 
@@ -498,8 +499,8 @@ func TestWorkflowUpsertConfigForbidden(t *testing.T) {
 
 				err := WorkflowUpsertConfig(httptest.NewRecorder(), req)
 
-				var werr *weberror.WebError
-				if !errors.As(err, &werr) {
+				werr, ok := errors.AsType[*weberror.WebError](err)
+				if !ok {
 					t.Fatalf("WorkflowUpsertConfig(%s) error = %v, want a *weberror.WebError", query, err)
 				}
 

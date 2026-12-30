@@ -264,8 +264,7 @@ func TestCompareIgnoresServerFields(t *testing.T) {
 			db := storetest.NewBolt(t)
 			storetest.Use(t, db)
 
-			c := *stored
-			if err := db.Create(&c); err != nil {
+			if err := db.Create(new(*stored)); err != nil {
 				t.Fatalf("store.Create(experiment/exp) error = %v", err)
 			}
 

@@ -500,8 +500,8 @@ func (r *applyRun) elapsed() string {
 // logValidation logs each explained validation line the server sent for a
 // rejected file as its own error record, and reports whether there were any.
 func logValidation(step, file, kind string, err error) bool {
-	var apiErr *workflowAPIError
-	if !errors.As(err, &apiErr) || apiErr.Validation == "" {
+	apiErr, ok := errors.AsType[*workflowAPIError](err)
+	if !ok || apiErr.Validation == "" {
 		return false
 	}
 

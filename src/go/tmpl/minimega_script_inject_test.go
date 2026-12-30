@@ -12,15 +12,13 @@ import (
 )
 
 func TestMinimegaScriptDiskInjects(t *testing.T) {
-	snapshot := true
-
 	node := func(hostname, osType string) *v1.Node {
 		return &v1.Node{
 			TypeF: "VirtualMachine",
 			GeneralF: &v1.General{
 				HostnameF: hostname,
 				VMTypeF:   "kvm",
-				SnapshotF: &snapshot,
+				SnapshotF: new(true),
 			},
 			HardwareF: &v1.Hardware{
 				OSTypeF: osType,

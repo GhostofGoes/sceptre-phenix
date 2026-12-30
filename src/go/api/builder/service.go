@@ -478,8 +478,7 @@ func (s *Service) CreateDraft(ctx context.Context, req CreateDraftRequest) (*Dra
 	}
 
 	if req.Forked != nil {
-		forked := *req.Forked
-		meta.Forked = &forked
+		meta.Forked = new(*req.Forked)
 	}
 
 	value, err := encodeDraft(meta)

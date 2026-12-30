@@ -112,12 +112,8 @@ func (s *uiServer) shutdown(cause error) {
 		terminalsLeft int
 	)
 
-	wg.Add(len(s.servers))
-
 	for _, h := range s.servers {
-		go func() {
-			defer wg.Done()
-
+		wg.Go(func() {
 			if err := h.srv.Shutdown(ctx); err != nil {
 				_ = h.srv.Close()
 
@@ -125,36 +121,26 @@ func (s *uiServer) shutdown(cause error) {
 				cut = append(cut, h.name)
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 
-	wg.Add(4) //nolint:mnd // the goroutines below
-
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		clients = broker.Shutdown(ctx)
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		for _, j := range jobs.ShutdownContext(ctx, s.grace/2) { //nolint:mnd // half the grace period
 			running = append(running, j.Kind+" "+j.ID)
 		}
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		consolesLeft = consoles.endAll(ctx, consoleEndedShutdown)
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		terminalsLeft = scorch.KillTerminals(ctx)
-	}()
+	})
 
 	handlers := lifecycle.Wait(ctx)
 

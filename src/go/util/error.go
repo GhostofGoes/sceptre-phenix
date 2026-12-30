@@ -25,13 +25,11 @@ type HumanizedError struct {
 }
 
 func HumanizeError(err error, desc string, a ...any) *HumanizedError {
-	var h *HumanizedError
-
-	if errors.As(err, &h) {
+	if h, ok := errors.AsType[*HumanizedError](err); ok {
 		return h
 	}
 
-	h = &HumanizedError{cause: err, humanized: fmt.Sprintf(desc, a...), uuid: ""}
+	h := &HumanizedError{cause: err, humanized: fmt.Sprintf(desc, a...), uuid: ""}
 	h.uuid = LogErrorGetID(h)
 
 	return h

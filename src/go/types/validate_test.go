@@ -68,8 +68,8 @@ func checkSchemaError(err error, pointer []string, field string) error {
 		return fmt.Errorf("error = %w, want ErrValidationFailed", err)
 	}
 
-	var schemaErr *openapi3.SchemaError
-	if !errors.As(err, &schemaErr) {
+	schemaErr, ok := errors.AsType[*openapi3.SchemaError](err)
+	if !ok {
 		return fmt.Errorf("error %w carries no *openapi3.SchemaError", err)
 	}
 

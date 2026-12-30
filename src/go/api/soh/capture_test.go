@@ -30,13 +30,11 @@ const skipCaptureMsg = "skipping packet capture for host"
 func captureExperiment(t *testing.T, hosts ...string) *types.Experiment {
 	t.Helper()
 
-	dnb, ext := true, true
-
 	spare := sohNode("spare", "linux", sohIface("eth0", "A", "static", "10.0.0.2", ""))
-	spare.GeneralF.DoNotBootF = &dnb
+	spare.GeneralF.DoNotBootF = new(true)
 
 	external := sohNode("ext", "linux", sohIface("eth0", "A", "static", "10.0.0.4", ""))
-	external.ExternalF = &ext
+	external.ExternalF = new(true)
 
 	captureHosts := make(map[string]any, len(hosts))
 	for _, host := range hosts {
@@ -265,8 +263,7 @@ func TestDeployCaptureErrors(t *testing.T) { //nolint:paralleltest // replaces p
 				return
 			}
 
-			var linkErr *os.LinkError
-			if !errors.As(err, &linkErr) || linkErr.New != filepath.Join(exp.Spec.BaseDir(), tt.blocked) {
+			if linkErr, ok := errors.AsType[*os.LinkError](err); !ok || linkErr.New != filepath.Join(exp.Spec.BaseDir(), tt.blocked) {
 				t.Errorf("deployCapture(web with %s blocked) error = %v, want an error that replaces it", tt.blocked, err)
 			}
 		})
@@ -336,8 +333,8 @@ func TestConfigureElasticServerErrors(t *testing.T) { //nolint:paralleltest // r
 				t.Fatalf("os.MkdirAll(%s) error = %v", blocked, err)
 			}
 
-			var linkErr *os.LinkError
-			if err := newSOH().Configure(t.Context(), exp); !errors.As(err, &linkErr) || linkErr.New != path {
+			err := newSOH().Configure(t.Context(), exp)
+			if linkErr, ok := errors.AsType[*os.LinkError](err); !ok || linkErr.New != path {
 				t.Errorf("Configure(exp with %s blocked) error = %v, want an error that replaces it", blocked, err)
 			}
 		})

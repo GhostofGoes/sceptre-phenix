@@ -25,12 +25,9 @@ func run(t *testing.T, dir, stdin, name string, args ...string) []byte {
 
 	out, err := cmd.Output()
 	if err != nil {
-		var (
-			stderr  []byte
-			exitErr *exec.ExitError
-		)
+		var stderr []byte
 
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			stderr = exitErr.Stderr
 		}
 

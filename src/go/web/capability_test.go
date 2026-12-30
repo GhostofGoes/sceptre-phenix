@@ -127,8 +127,7 @@ func TestCaptureGrantRechecksAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			role := testRole("experiments/files", "list", "test-experiment")
-			if err := u.SetRole(&role); err != nil {
+			if err := u.SetRole(new(testRole("experiments/files", "list", "test-experiment"))); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -465,11 +464,10 @@ func TestCaptureTokenStreams(t *testing.T) {
 		t.Errorf("POST captureTokens = %+v, want an ID, use-by and expiry", token)
 	}
 
-	iface := 0
 	want := captureToken{
 		Operations: []capability.Op{capability.OpStream},
 		Experiment: "test-experiment",
-		Target:     captureTokenTarget{Path: "live.pcap", VM: "test-vm", Interface: &iface},
+		Target:     captureTokenTarget{Path: "live.pcap", VM: "test-vm", Interface: new(0)},
 		URLs:       map[string]string{"stream": "webshark/streams/" + token.Token},
 	}
 
@@ -994,7 +992,6 @@ func TestNewCaptureToken(t *testing.T) {
 	t.Parallel()
 
 	var (
-		iface0   = 0
 		expires  = time.Date(2030, 1, 2, 3, 4, 5, 0, time.FixedZone("UTC+1", 3600))
 		lastUsed = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	)
@@ -1021,7 +1018,7 @@ func TestNewCaptureToken(t *testing.T) {
 			want: captureToken{
 				ID: "b", Operations: []capability.Op{capability.OpStream}, Expires: "2030-01-02T02:04:05Z",
 				UseBy: "2030-01-01T00:00:00Z", LastUsed: "2030-01-01T00:00:00Z", Experiment: "test-experiment",
-				Target: captureTokenTarget{Path: "live.pcap", VM: "test-vm", Interface: &iface0},
+				Target: captureTokenTarget{Path: "live.pcap", VM: "test-vm", Interface: new(0)},
 			},
 		},
 	}

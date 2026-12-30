@@ -574,8 +574,8 @@ func TestCaptureStreamWebSocketAtShutdown(t *testing.T) {
 
 	lifecycle.Stop()
 
-	var closed *websocket.CloseError
-	if _, _, err := conn.ReadMessage(); !errors.As(err, &closed) ||
+	_, _, err = conn.ReadMessage()
+	if closed, ok := errors.AsType[*websocket.CloseError](err); !ok ||
 		closed.Code != websocket.CloseGoingAway || closed.Text != lifecycle.CloseReason {
 		t.Errorf("stream at shutdown read error = %v, want close %d %q", err, websocket.CloseGoingAway, lifecycle.CloseReason)
 	}

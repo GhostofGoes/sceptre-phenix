@@ -901,8 +901,8 @@ func TestReplaceUserRoles(t *testing.T) {
 		t.Errorf("replaceUserRoles() changed mismatch (-want +got):\n%s", diff)
 	}
 
-	var failed *userRolesError
-	if !errors.As(err, &failed) || !errors.Is(err, errRoleStore) {
+	failed, ok := errors.AsType[*userRolesError](err)
+	if !ok || !errors.Is(err, errRoleStore) {
 		t.Fatalf("replaceUserRoles() error = %v, want a *userRolesError wrapping %v", err, errRoleStore)
 	}
 

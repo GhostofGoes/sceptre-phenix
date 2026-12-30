@@ -84,8 +84,8 @@ func templateFileIssues(t *testing.T, text []byte) []string {
 
 	_, err := builder.ParseTemplateFile(text)
 
-	var refused *builder.TemplateFileError
-	if !errors.As(err, &refused) {
+	refused, ok := errors.AsType[*builder.TemplateFileError](err)
+	if !ok {
 		t.Fatalf("ParseTemplateFile error = %v, want a TemplateFileError", err)
 	}
 
@@ -198,13 +198,12 @@ func TestParseTemplateFileRefusesUnknownFields(t *testing.T) {
 			change(value)
 
 			_, err := builder.ParseTemplateFile(templateFileJSON(t, value))
-
-			var refused *builder.TemplateFileError
+			_, refused := errors.AsType[*builder.TemplateFileError](err)
 
 			switch {
 			case !errors.Is(err, builder.ErrInvalidTemplateFile):
 				t.Errorf("ParseTemplateFile error = %v, want ErrInvalidTemplateFile", err)
-			case errors.As(err, &refused):
+			case refused:
 				t.Errorf("ParseTemplateFile error = %v, a TemplateFileError, want the unknown field refused before validation", err)
 			case !strings.Contains(err.Error(), "unknown field"):
 				t.Errorf("ParseTemplateFile error = %v, want it to name the unknown field", err)
@@ -521,8 +520,8 @@ func TestDecodeTemplateFile(t *testing.T) {
 		t.Errorf("DecodeTemplateFile() hardware mismatch, want integers as int (-want +got):\n%s", diff)
 	}
 
-	var refused *builder.TemplateFileError
-	if err := file.Validate(); !errors.As(err, &refused) {
+	err = file.Validate()
+	if _, ok := errors.AsType[*builder.TemplateFileError](err); !ok {
 		t.Errorf("Validate() of the decoded file = %v, want a TemplateFileError", err)
 	}
 
@@ -535,11 +534,12 @@ func TestDecodeTemplateFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := builder.DecodeTemplateFile([]byte(text))
+			_, refused := errors.AsType[*builder.TemplateFileError](err)
 
 			switch {
 			case !errors.Is(err, builder.ErrInvalidTemplateFile):
 				t.Errorf("DecodeTemplateFile(%q) error = %v, want ErrInvalidTemplateFile", text, err)
-			case errors.As(err, &refused):
+			case refused:
 				t.Errorf("DecodeTemplateFile(%q) error = %v, a TemplateFileError, want a decoding error", text, err)
 			}
 		})

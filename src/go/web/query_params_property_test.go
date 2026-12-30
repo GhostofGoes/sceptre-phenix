@@ -19,8 +19,8 @@ import (
 // badRequest returns "" when err is a *weberror.WebError with status 400, and
 // otherwise why not.
 func badRequest(err error) string {
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) {
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		return "not a *weberror.WebError"
 	}
 

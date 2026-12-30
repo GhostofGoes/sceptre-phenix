@@ -131,9 +131,8 @@ type ErrorHandler func(http.ResponseWriter, *http.Request) error
 
 func (err ErrorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := err(w, r); err != nil {
-		web := &WebError{} //nolint:exhaustruct // partial initialization
-
-		if !errors.As(err, &web) {
+		web, ok := errors.AsType[*WebError](err)
+		if !ok {
 			plog.Error(plog.TypeSystem, "handling request", "method", r.Method, "path", r.URL.Path, "err", err)
 
 			web = New(http.StatusInternalServerError, internalMessage)

@@ -840,12 +840,10 @@ func addStartFlags(cmd *cobra.Command) {
 // startFlags are the start options of the flags that addStartFlags added to
 // cmd, checked as POST /experiments/{name}/start checks its body.
 func startFlags(cmd *cobra.Command) (startopts.Options, error) {
-	periodic := mustGet(cmd.Flags().GetBool, "honor-run-periodically")
-
 	opts := startopts.Options{
 		DryRun:                        mustGet(cmd.Flags().GetBool, "dry-run"),
 		TreatMinimegaErrorsAsWarnings: mustGet(cmd.Flags().GetBool, "treat-mm-errors-as-warnings"),
-		HonorRunPeriodically:          &periodic,
+		HonorRunPeriodically:          new(mustGet(cmd.Flags().GetBool, "honor-run-periodically")),
 		VLANMin:                       mustGet(cmd.Flags().GetInt, "vlan-min"),
 		VLANMax:                       mustGet(cmd.Flags().GetInt, "vlan-max"),
 	}

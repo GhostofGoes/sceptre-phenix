@@ -98,8 +98,8 @@ func substituteVarsDeferUnused(
 // describes, and returns its files.
 func logSubstitution(res envsubst.Result, err error, attrs []any) ([]envsubst.File, error) {
 	if err != nil {
-		var subErr *envsubst.Error
-		if !errors.As(err, &subErr) {
+		subErr, ok := errors.AsType[*envsubst.Error](err)
+		if !ok {
 			return nil, fmt.Errorf("filling in the variables: %w", err)
 		}
 

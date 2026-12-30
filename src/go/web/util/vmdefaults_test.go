@@ -13,8 +13,6 @@ import (
 func TestVMDefaultsToProtobuf(t *testing.T) {
 	t.Parallel()
 
-	three := 3
-
 	tests := []struct {
 		name  string
 		saved experiment.VMDefaults
@@ -23,7 +21,7 @@ func TestVMDefaultsToProtobuf(t *testing.T) {
 		{
 			name: "a disk and its inject partition",
 			saved: experiment.VMDefaults{
-				CPUs: 2, RAM: 1024, Disk: "/images/../images/a.qc2", InjectPartition: &three, Snapshot: true, DNB: true, Host: "node1",
+				CPUs: 2, RAM: 1024, Disk: "/images/../images/a.qc2", InjectPartition: new(3), Snapshot: true, DNB: true, Host: "node1",
 			},
 			want: &proto.VMDefaults{
 				Cpus: 2, Ram: 1024, Disk: "/images/a.qc2", InjectPartition: 3, Snapshot: true, Dnb: true, Host: "node1",

@@ -373,9 +373,7 @@ func (h *builderHarness) getConfig(name string) (*store.Config, error) {
 
 	for i := range h.configs {
 		if h.configs[i].FullName() == name {
-			config := h.configs[i]
-
-			return &config, nil
+			return new(h.configs[i]), nil
 		}
 	}
 
@@ -2233,8 +2231,8 @@ func TestBuilderCodedError(t *testing.T) {
 			// It is wrapped, as a handler may return it.
 			err := builderCodedError(fmt.Errorf("handler: %w", tt.err))
 
-			var web *weberror.WebError
-			if !errors.As(err, &web) {
+			web, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("builderCodedError(%v) = %T, want a *weberror.WebError", tt.err, err)
 			}
 
@@ -2249,8 +2247,8 @@ func TestBuilderCodedError(t *testing.T) {
 // builderWebStatus returns the status of err, a *weberror.WebError, and 0
 // for any other error or nil.
 func builderWebStatus(err error) int {
-	var web *weberror.WebError
-	if !errors.As(err, &web) {
+	web, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		return 0
 	}
 

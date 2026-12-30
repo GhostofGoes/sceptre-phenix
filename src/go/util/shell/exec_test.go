@@ -154,8 +154,7 @@ func TestExecCommandResult(t *testing.T) {
 			}
 
 			if tt.wantExit != 0 {
-				var exitErr *exec.ExitError
-				if !errors.As(err, &exitErr) || exitErr.ExitCode() != tt.wantExit {
+				if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != tt.wantExit {
 					t.Errorf("ExecCommand() error = %v, want an exit error with code %d", err, tt.wantExit)
 				}
 			}

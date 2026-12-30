@@ -311,8 +311,7 @@ func TestStartRefusesALiveMarker(t *testing.T) { //nolint:paralleltest // replac
 
 			err := Start(notes.Context(t.Context(), false), StartWithName("exp"))
 
-			var starting *StartingError
-			if !errors.As(err, &starting) || !errors.Is(err, ErrExperimentStarting) || err.Error() != tc.want {
+			if _, ok := errors.AsType[*StartingError](err); !ok || !errors.Is(err, ErrExperimentStarting) || err.Error() != tc.want {
 				t.Fatalf("Start error = %v, want a StartingError %q", err, tc.want)
 			}
 

@@ -359,15 +359,13 @@ func C2SendFile(f string) C2Option {
 
 func C2Mount() C2Option {
 	return func(o *c2Options) {
-		t := true
-		o.mount = &t
+		o.mount = new(true)
 	}
 }
 
 func C2Unmount() C2Option {
 	return func(o *c2Options) {
-		f := false
-		o.mount = &f
+		o.mount = new(false)
 	}
 }
 

@@ -281,9 +281,8 @@ func DecodePackage(data []byte) (*Package, error) {
 // *[ValidationError], each at its path below "document", or else one issue
 // of [CodePackageDocumentInvalid] with the error's text.
 func packageDocumentIssues(err error) []Issue {
-	var invalid *ValidationError
-
-	if !errors.As(err, &invalid) {
+	invalid, ok := errors.AsType[*ValidationError](err)
+	if !ok {
 		return []Issue{NewIssue(CodePackageDocumentInvalid, keyDocument, err.Error())}
 	}
 

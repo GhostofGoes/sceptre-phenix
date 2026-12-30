@@ -44,8 +44,8 @@ func readClose(t *testing.T, conn *websocket.Conn) *websocket.CloseError {
 			continue
 		}
 
-		var closed *websocket.CloseError
-		if !errors.As(err, &closed) {
+		closed, ok := errors.AsType[*websocket.CloseError](err)
+		if !ok {
 			t.Fatalf("reading until the broker closes the websocket: %v, want a close frame", err)
 		}
 

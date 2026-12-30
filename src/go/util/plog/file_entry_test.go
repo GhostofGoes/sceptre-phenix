@@ -78,8 +78,7 @@ func TestLogEntryUnmarshalJSON(t *testing.T) {
 				t.Fatalf("json.Unmarshal(%s) error = %v, want error %t", test.data, err, test.wantErr)
 			}
 
-			var parseErr *time.ParseError
-			if errors.As(err, &parseErr) != test.wantParseErr {
+			if _, ok := errors.AsType[*time.ParseError](err); ok != test.wantParseErr {
 				t.Errorf("json.Unmarshal(%s) error = %v, want a *time.ParseError %t", test.data, err, test.wantParseErr)
 			}
 

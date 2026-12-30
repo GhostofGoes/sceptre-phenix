@@ -388,8 +388,7 @@ func imageChanges(stored, published map[string][]string, server []string) []Imag
 		var onServer *bool
 
 		if server != nil {
-			has := slices.Contains(server, path.Base(name))
-			onServer = &has
+			onServer = new(slices.Contains(server, path.Base(name)))
 		}
 
 		changes = append(changes, ImageChange{

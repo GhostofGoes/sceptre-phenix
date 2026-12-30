@@ -1230,8 +1230,8 @@ func TestDecodeLegacyRefusals(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			diagram, err := builder.DecodeLegacy([]byte(test.content))
 
-			var refusal *builder.LegacyError
-			if !errors.As(err, &refusal) || diagram != nil {
+			refusal, ok := errors.AsType[*builder.LegacyError](err)
+			if !ok || diagram != nil {
 				t.Fatalf("DecodeLegacy() = %v, %v, want a LegacyError", diagram, err)
 			}
 
@@ -1857,8 +1857,7 @@ func legacySeeds(tb testing.TB) [][]byte {
 func checkLegacyConversion(content []byte, topology store.Config) error {
 	diagram, err := builder.DecodeLegacy(content)
 	if err != nil {
-		var refusal *builder.LegacyError
-		if !errors.As(err, &refusal) || refusal.Message == "" || diagram != nil {
+		if refusal, ok := errors.AsType[*builder.LegacyError](err); !ok || refusal.Message == "" || diagram != nil {
 			return fmt.Errorf("DecodeLegacy() = %v, %w, want a LegacyError", diagram, err)
 		}
 

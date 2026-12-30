@@ -107,8 +107,8 @@ func (r *applyRun) stage(injectsBase string) error {
 	case errors.Is(err, fs.ErrPermission):
 		// Name the remedy for the path at fault: a source file that cannot
 		// be read, or else the injects directory.
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) && isSourcePermissionError(pathErr.Path, r.injects, injectsBase, cwd, r.opts.FollowInjectSymlinks) {
+		pathErr, ok := errors.AsType[*fs.PathError](err)
+		if ok && isSourcePermissionError(pathErr.Path, r.injects, injectsBase, cwd, r.opts.FollowInjectSymlinks) {
 			return fmt.Errorf("staging injects into %s: %w; make %s readable by the user running phenix", dest, err, pathErr.Path)
 		}
 

@@ -80,8 +80,8 @@ func schemaError(t *testing.T, err error) *openapi3.SchemaError {
 		t.Fatalf("ValidateDocument() error = %v, want ErrValidationFailed", err)
 	}
 
-	var schemaErr *openapi3.SchemaError
-	if !errors.As(err, &schemaErr) {
+	schemaErr, ok := errors.AsType[*openapi3.SchemaError](err)
+	if !ok {
 		t.Fatalf("ValidateDocument() error %v carries no *openapi3.SchemaError", err)
 	}
 

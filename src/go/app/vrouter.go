@@ -1228,8 +1228,8 @@ const (
 // every host of the namespace. A host with nothing staged for the VM answers noSuchRouter, and a host without the VM
 // answers noSuchVM: neither is a failure. If no host has the VM, the next router command fails.
 func clearRouterError(err error) error {
-	var hosts *multierror.Error
-	if !errors.As(err, &hosts) {
+	hosts, ok := errors.AsType[*multierror.Error](err)
+	if !ok {
 		return err
 	}
 

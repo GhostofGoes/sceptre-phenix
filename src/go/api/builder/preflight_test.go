@@ -301,12 +301,10 @@ func TestPreflightCapacityUnavailable(t *testing.T) {
 // networkDocument has networks EXP (101) and MGMT (300). Device a uses both, on
 // bridge lab, and the external device b is left out.
 func networkDocument() *builder.Document {
-	alias := func(n int) *int { return &n }
-
 	doc := builder.NewDocument("network")
 	doc.Networks = []builder.Network{
-		{ID: "net-exp", Name: "EXP", Alias: alias(101)},
-		{ID: "net-mgmt", Name: "MGMT", Alias: alias(300)},
+		{ID: "net-exp", Name: "EXP", Alias: new(101)},
+		{ID: "net-mgmt", Name: "MGMT", Alias: new(300)},
 	}
 	doc.Nodes = []builder.Node{
 		preflightNode("n-a", "a", map[string]any{"network": map[string]any{"interfaces": []any{

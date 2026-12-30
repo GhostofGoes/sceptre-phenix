@@ -99,16 +99,13 @@ func TestLogRangeProperties(t *testing.T) {
 }
 
 func TestLogsCommands(t *testing.T) {
-	size := int64(2048)
-	modified := time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC)
-
 	fake := newFakeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/logs":
 			writeJSONBody(w, []logEntry{{Timestamp: "2026-11-06 08:00:00.000", Level: "INFO", Type: "SYSTEM", Message: "started "}})
 		case "/api/v1/logs/files":
 			writeJSONBody(w, map[string][]web.LogFile{"files": {
-				{Name: "phenix", Available: true, Size: &size, Modified: &modified},
+				{Name: "phenix", Available: true, Size: new(int64(2048)), Modified: new(time.Date(2026, 11, 6, 8, 0, 0, 0, time.UTC))},
 				{Name: "minimega", Reason: "the minimega log file is not configured"},
 			}})
 		case "/api/v1/logs/files/phenix":

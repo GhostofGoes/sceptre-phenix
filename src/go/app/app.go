@@ -859,12 +859,10 @@ func PeriodicallyRunApps(ctx context.Context, wg *sync.WaitGroup, exp *types.Exp
 					app.RunPeriodically(),
 				)
 
-				wg.Add(1)
-
 				// Each worker has its own copy, so workers do not share a status.
-				go func(exp types.Experiment, app ifaces.ScenarioApp, duration time.Duration) {
-					defer wg.Done()
+				exp := *exp
 
+				wg.Go(func() {
 					logStoreErr := func(err error) {
 						if err != nil {
 							plog.Error(
@@ -945,7 +943,7 @@ func PeriodicallyRunApps(ctx context.Context, wg *sync.WaitGroup, exp *types.Exp
 							timer.Reset(duration)
 						}
 					}
-				}(*exp, app, duration)
+				})
 			}
 		}
 	}

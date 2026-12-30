@@ -87,9 +87,7 @@ func checkCreatedRole(t *testing.T, configName string, spec *v1.RoleSpec) {
 		t.Fatalf("config.Validate(role %s) error = %v", configName, err)
 	}
 
-	policies := rolePolicyList(spec.Policies)
-
-	again, err := json.Marshal(CreateRoleRequest{Name: spec.Name, MetadataName: configName, Policies: &policies})
+	again, err := json.Marshal(CreateRoleRequest{Name: spec.Name, MetadataName: configName, Policies: new(rolePolicyList(spec.Policies))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,9 +107,7 @@ func checkUpdatedRole(t *testing.T, name string, policies []*v1.PolicySpec) {
 		t.Fatalf("parseUpdateRole() policies = %+v, which fail their own checks", policies)
 	}
 
-	list := rolePolicyList(policies)
-
-	again, err := json.Marshal(UpdateRoleRequest{Name: name, Policies: &list})
+	again, err := json.Marshal(UpdateRoleRequest{Name: name, Policies: new(rolePolicyList(policies))})
 	if err != nil {
 		t.Fatal(err)
 	}

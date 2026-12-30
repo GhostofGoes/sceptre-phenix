@@ -365,8 +365,8 @@ func TestWorkflowClientErrors(t *testing.T) {
 			calls := map[string]error{"apply": applyErr, "configDryRun": dryRunErr, "upsertConfig": upsertErr, "options": optionsErr}
 
 			for call, err := range calls {
-				var apiErr *workflowAPIError
-				if !errors.As(err, &apiErr) {
+				apiErr, ok := errors.AsType[*workflowAPIError](err)
+				if !ok {
 					t.Errorf("%s() error = %v, want a *workflowAPIError", call, err)
 
 					continue
@@ -393,8 +393,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 	t.Run("nothing listening", func(t *testing.T) {
 		_, err := newWorkflowClient(filepath.Join(t.TempDir(), "none.sock")).options(t.Context())
 
-		var apiErr *workflowAPIError
-		if !errors.Is(err, errServerUnreachable) || errors.As(err, &apiErr) {
+		if _, ok := errors.AsType[*workflowAPIError](err); !errors.Is(err, errServerUnreachable) || ok {
 			t.Fatalf("options() error = %v, want errServerUnreachable", err)
 		}
 	})
@@ -446,8 +445,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 
 		err := newWorkflowClient(fake.socket).upsertConfig(ctx, "foo", nil, "application/x-yaml", nil)
 
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
+		if _, ok := errors.AsType[*url.Error](err); !ok || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
 			t.Fatalf("upsertConfig() error = %v, want a *url.Error wrapping context.Canceled, not errServerUnreachable", err)
 		}
 
@@ -472,8 +470,7 @@ func TestWorkflowClientTransportErrors(t *testing.T) {
 
 		err := newWorkflowClient(fake.socket).upsertConfig(ctx, "foo", []byte("kind: Topology\n"), "application/x-yaml", nil)
 
-		var urlErr *url.Error
-		if !errors.As(err, &urlErr) || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
+		if _, ok := errors.AsType[*url.Error](err); !ok || !errors.Is(err, context.Canceled) || errors.Is(err, errServerUnreachable) {
 			t.Fatalf("upsertConfig() error = %v, want a *url.Error wrapping context.Canceled, not errServerUnreachable", err)
 		}
 

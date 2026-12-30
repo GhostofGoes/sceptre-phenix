@@ -106,9 +106,7 @@ func (shell) ProcessExists(pid int) bool {
 		return false
 	}
 
-	var errno syscall.Errno
-
-	ok := errors.As(err, &errno)
+	errno, ok := errors.AsType[syscall.Errno](err)
 	if !ok {
 		return false
 	}

@@ -221,11 +221,9 @@ const lossyOverride = `.preprocess false vm config qemu-override "-vnc unix:" "-
 
 // scriptNode is a VM of the given type and OS for the script tests, with one interface.
 func scriptNode(hostname, vmType, osType string) *v1.Node {
-	snapshot := false
-
 	return &v1.Node{
 		TypeF:     "VirtualMachine",
-		GeneralF:  &v1.General{HostnameF: hostname, VMTypeF: vmType, SnapshotF: &snapshot},
+		GeneralF:  &v1.General{HostnameF: hostname, VMTypeF: vmType, SnapshotF: new(false)},
 		HardwareF: &v1.Hardware{OSTypeF: osType, DrivesF: []*v1.Drive{{ImageF: "image.qc2"}}},
 		NetworkF:  &v1.Network{InterfacesF: []*v1.Interface{{NameF: "eth0", VLANF: "EXP_1", BridgeF: "phenix"}}},
 	}
@@ -265,8 +263,6 @@ func scriptBlocks(script string) map[string][]string {
 func TestMinimegaScriptVNCSettings(t *testing.T) {
 	t.Parallel()
 
-	external := true
-
 	linux := scriptNode("linux-vm", "kvm", "linux")
 	linux.OverridesF = map[string]string{"-vnc unix:": "-vnc lossy=on,share=force-shared,vnc=unix:"}
 
@@ -276,7 +272,7 @@ func TestMinimegaScriptVNCSettings(t *testing.T) {
 	container := scriptNode("container-vm", "container", "linux")
 
 	externalVM := scriptNode("external-vm", "kvm", "linux")
-	externalVM.ExternalF = &external
+	externalVM.ExternalF = new(true)
 
 	spec := &v1.ExperimentSpec{
 		ExperimentNameF: "vnc-exp",
@@ -403,10 +399,8 @@ func TestPacketCaptureScriptVNCSettings(t *testing.T) {
 func TestMinimegaScriptSnapshotsEveryDrive(t *testing.T) {
 	t.Parallel()
 
-	snapshot := true
-
 	node := scriptNode("multi-disk", "kvm", "linux")
-	node.GeneralF.SnapshotF = &snapshot
+	node.GeneralF.SnapshotF = new(true)
 	node.HardwareF.DrivesF = []*v1.Drive{{ImageF: "os.qc2"}, {ImageF: "data.qc2", IfaceF: "virtio"}}
 	node.InjectionsF = []*v1.Injection{{SrcF: "/src/file", DstF: "/dst/file"}}
 

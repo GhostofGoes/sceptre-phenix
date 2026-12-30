@@ -2164,8 +2164,8 @@ func hasAddressIn(addresses []string, subnet *net.IPNet) bool {
 // minimegaLacksVM returns err, the error of a command that names one VM, as a *mm.VMNotFoundError when each error
 // that minimega answered says that it does not have the VM, else err as it is.
 func minimegaLacksVM(err error) error {
-	var answered *multierror.Error
-	if !errors.As(err, &answered) || len(answered.Errors) == 0 {
+	answered, ok := errors.AsType[*multierror.Error](err)
+	if !ok || len(answered.Errors) == 0 {
 		return err
 	}
 

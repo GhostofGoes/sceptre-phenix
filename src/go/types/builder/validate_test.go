@@ -403,9 +403,8 @@ func TestValidateReportsEveryIssue(t *testing.T) {
 
 	err := doc.Validate()
 
-	var validationErr *builder.ValidationError
-
-	if !errors.As(err, &validationErr) {
+	validationErr, ok := errors.AsType[*builder.ValidationError](err)
+	if !ok {
 		t.Fatalf("Validate() = %T %v, want a *ValidationError", err, err)
 	}
 
@@ -654,9 +653,8 @@ func TestValidationCorpus(t *testing.T) {
 				return
 			}
 
-			var invalid *builder.ValidationError
-
-			if !errors.As(err, &invalid) {
+			invalid, ok := errors.AsType[*builder.ValidationError](err)
+			if !ok {
 				t.Fatalf("Parse() = %v, want a *ValidationError with issues", err)
 			}
 
@@ -689,12 +687,7 @@ func issueLines(issues []builder.Issue) []string {
 // refusedAt reports whether err refuses the document at path: a validation issue there (with message
 // and code when given), or a decoder refusal of a wrong type or unknown key there.
 func refusedAt(err error, path, message string, code builder.Code) bool {
-	var (
-		invalid  *builder.ValidationError
-		mistyped *json.UnmarshalTypeError
-	)
-
-	if errors.As(err, &invalid) {
+	if invalid, ok := errors.AsType[*builder.ValidationError](err); ok {
 		return slices.ContainsFunc(invalid.Issues, func(issue builder.Issue) bool {
 			return issue.Path == path && (message == "" || issue.Message == message) && (code == "" || issue.Code == code)
 		})
@@ -709,7 +702,8 @@ func refusedAt(err error, path, message string, code builder.Code) bool {
 		parent, key = before, after
 	}
 
-	if !errors.As(err, &mistyped) {
+	mistyped, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	if !ok {
 		return strings.Contains(err.Error(), "unknown field "+strconv.Quote(key))
 	}
 
@@ -738,8 +732,10 @@ func TestValidateExtraPayloadsInKindOrder(t *testing.T) {
 	}
 
 	for range 20 {
-		var validationErr *builder.ValidationError
-		if err := doc.Validate(); !errors.As(err, &validationErr) {
+		err := doc.Validate()
+
+		validationErr, ok := errors.AsType[*builder.ValidationError](err)
+		if !ok {
 			t.Fatalf("Validate() = %v, want a *ValidationError", err)
 		}
 
@@ -914,8 +910,10 @@ func TestValidateParentChainEndsAtUnknownNode(t *testing.T) {
 	nodeWithHostname(doc, "host-a").ParentID = idGrpInner
 	nodeWithHostname(doc, "router").ParentID = idGrpInner
 
-	var invalid *builder.ValidationError
-	if err := doc.Validate(); !errors.As(err, &invalid) {
+	err := doc.Validate()
+
+	invalid, ok := errors.AsType[*builder.ValidationError](err)
+	if !ok {
 		t.Fatalf("Validate() = %v, want a *ValidationError", err)
 	}
 

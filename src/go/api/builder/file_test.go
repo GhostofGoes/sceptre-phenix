@@ -313,13 +313,12 @@ func TestReadDocumentFileRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			file, err := files.read(test.path)
 
-			var fileErr *DocumentFileError
-
 			if file != nil {
 				t.Errorf("ReadDocumentFile(%s) = %+v, want nil", test.path, file)
 			}
 
-			if !errors.As(err, &fileErr) {
+			fileErr, ok := errors.AsType[*DocumentFileError](err)
+			if !ok {
 				t.Fatalf("ReadDocumentFile(%s) error = %v, want a *DocumentFileError", test.path, err)
 			}
 
@@ -364,10 +363,9 @@ func TestReadDocumentFileHidesOtherFiles(t *testing.T) {
 	for _, name := range []string{"disk.qc2", "nodisk.qc2"} {
 		path := filepath.Join(files.path(name), "x.yaml")
 
-		var fileErr *DocumentFileError
-
 		_, err := files.read(path)
-		if !errors.As(err, &fileErr) {
+		fileErr, ok := errors.AsType[*DocumentFileError](err)
+		if !ok {
 			t.Errorf("ReadDocumentFile(%s) error = %v, want a *DocumentFileError", path, err)
 
 			continue
@@ -404,9 +402,8 @@ func TestReadDocumentFileUnreadable(t *testing.T) {
 		t.Fatalf("changing the mode of the file: %v", err)
 	}
 
-	var fileErr *DocumentFileError
-
-	if _, err := files.read(path); !errors.As(err, &fileErr) {
+	_, err := files.read(path)
+	if fileErr, ok := errors.AsType[*DocumentFileError](err); !ok {
 		t.Errorf("ReadDocumentFile(file of mode 0) error = %v, want a *DocumentFileError", err)
 	} else if fileErr.Reason != DocumentFileUnreadable {
 		t.Errorf("ReadDocumentFile(file of mode 0) reason = %q, want %q", fileErr.Reason, DocumentFileUnreadable)
@@ -470,8 +467,8 @@ func TestReadDocumentFileDirectories(t *testing.T) {
 			return "", nil
 		}
 
-		var fileErr *DocumentFileError
-		if !errors.As(err, &fileErr) {
+		fileErr, ok := errors.AsType[*DocumentFileError](err)
+		if !ok {
 			return "", err
 		}
 

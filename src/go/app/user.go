@@ -144,11 +144,9 @@ func (u UserApp) shellOut(ctx context.Context, action Action, exp *types.Experim
 
 	stdOut, _, err := shell.ExecCommand(ctx, opts...)
 	if err != nil {
-		var exitErr *exec.ExitError
-
 		// The user app returned a non-zero exit status, so see if it matches any of
 		// our special exit codes and handle accordingly.
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == ExitSchedule {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == ExitSchedule {
 			sched := strings.TrimSpace(string(stdOut))
 
 			warnings, err := scheduler.Schedule(ctx, sched, exp.Spec)

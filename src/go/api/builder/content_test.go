@@ -162,8 +162,8 @@ func TestReadPayloadDetectsDamagedContent(t *testing.T) {
 				t.Errorf("readPayload(%s) = %d bytes, want none", test.name, len(data))
 			}
 
-			var corrupt *CorruptError
-			if !errors.As(err, &corrupt) {
+			corrupt, ok := errors.AsType[*CorruptError](err)
+			if !ok {
 				t.Fatalf("readPayload(%s) error = %s, want a *CorruptError", test.name, fmtErr(err))
 			}
 
@@ -280,8 +280,8 @@ func TestReadPayloadRejectsMalformedManifests(t *testing.T) {
 
 			_, err := readPayload(h.store, "snapshot", manifest.ID, scope, manifest)
 
-			var corrupt *CorruptError
-			if !errors.As(err, &corrupt) {
+			corrupt, ok := errors.AsType[*CorruptError](err)
+			if !ok {
 				t.Fatalf("readPayload(%s) error = %s, want a *CorruptError", tt.name, fmtErr(err))
 			}
 
@@ -319,8 +319,8 @@ func TestDecompressRejects(t *testing.T) {
 				t.Errorf("decompress(%s) = %d bytes, want none", test.name, len(data))
 			}
 
-			var corrupt *CorruptError
-			if !errors.As(err, &corrupt) {
+			corrupt, ok := errors.AsType[*CorruptError](err)
+			if !ok {
 				t.Fatalf("decompress(%s) error = %s, want a *CorruptError", test.name, fmtErr(err))
 			}
 

@@ -101,17 +101,13 @@ func TestConcurrentAppendsElectExactlyOneWinner(t *testing.T) {
 		errs    = make([]error, writers)
 	)
 
-	wg.Add(writers)
-
 	for i := range writers {
-		go func() {
-			defer wg.Done()
-
+		wg.Go(func() {
 			results[i], errs[i] = h.service.AppendSnapshot(ctx, AppendSnapshotRequest{
 				DraftID: meta.ID, Actor: testActor, ExpectedRevision: meta.Revision,
 				Document: document, Summary: "concurrent",
 			})
-		}()
+		})
 	}
 
 	wg.Wait()

@@ -480,7 +480,7 @@ func TestInjectPartitionsQcow2(t *testing.T) {
 func TestInjectPartitionsStoredVMs(t *testing.T) {
 	t.Parallel()
 
-	no, zero, swap := false, 0, 2
+	swap := 2
 
 	in, dir, _ := storedInput(t, nil, nil)
 	files := filepath.Join(dir, "files")
@@ -492,13 +492,13 @@ func TestInjectPartitionsStoredVMs(t *testing.T) {
 	startup := snapshotNode("good")
 	startup.HardwareF.OSTypeF = "linux"
 	noSnapshot, noPartition, noInjects := snapshotNode("ns", "/x.txt"), snapshotNode("np", "/x.txt"), snapshotNode("ni")
-	noSnapshot.GeneralF.SnapshotF = &no
+	noSnapshot.GeneralF.SnapshotF = new(false)
 
 	for _, n := range []*v1.Node{noSnapshot, noPartition, noInjects} {
 		n.HardwareF.DrivesF[0].ImageF, n.HardwareF.DrivesF[0].InjectPartitionF = "bad.qc2", &swap
 	}
 
-	noPartition.HardwareF.DrivesF[0].InjectPartitionF = &zero
+	noPartition.HardwareF.DrivesF[0].InjectPartitionF = new(0)
 
 	exp := experimentConfig(t, "e1", filepath.Join(dir, "experiments", "e1"), []*v1.Node{
 		startup, noSnapshot, noPartition, noInjects,

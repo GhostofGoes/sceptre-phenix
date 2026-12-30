@@ -264,12 +264,9 @@ func workflowDiskWarnings(
 
 	warnings, err := experiment.CheckDisks(ctx, start)
 
-	var (
-		out    []string
-		broken *experiment.BrokenDisksError
-	)
+	var out []string
 
-	if errors.As(err, &broken) {
+	if broken, ok := errors.AsType[*experiment.BrokenDisksError](err); ok {
 		for _, p := range broken.Problems {
 			out = append(out, workflow.StartFailPrefix+p.String())
 		}

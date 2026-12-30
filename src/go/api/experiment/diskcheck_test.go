@@ -1241,8 +1241,7 @@ func TestMMCheckEnv(t *testing.T) { //nolint:paralleltest // replaces mm.Default
 			original := mm.DefaultMM
 			t.Cleanup(func() { mm.DefaultMM = original }) //nolint:reassign // restore default
 
-			fake := tc.fake
-			mm.DefaultMM = &fake //nolint:reassign // install test double
+			mm.DefaultMM = new(tc.fake) //nolint:reassign // install test double
 
 			env := mmCheckEnv()
 

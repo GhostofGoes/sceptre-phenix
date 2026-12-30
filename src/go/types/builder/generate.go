@@ -1184,8 +1184,7 @@ func (g *generator) importVLANs(value any) {
 		}
 
 		network := g.network(name)
-		value := alias
-		network.Alias = &value
+		network.Alias = new(alias)
 	}
 }
 

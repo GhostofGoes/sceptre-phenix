@@ -127,26 +127,20 @@ func TestChangeLogFileLimitsWhileLogging(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		for i := range changes {
 			Info(TypeSystem, "entry while the log file limits change", "i", i)
 		}
-	}()
+	})
 
-	go func() {
-		defer wg.Done()
-
+	wg.Go(func() {
 		for i := range changes {
 			ChangeMaxLogFileSize(100 + i)
 			ChangeMaxLogFileBackups(3 + i)
 			ChangeMaxLogFileAge(90 + i)
 			_ = LogFileLimits()
 		}
-	}()
+	})
 
 	wg.Wait()
 

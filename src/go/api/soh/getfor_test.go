@@ -23,7 +23,6 @@ import (
 func TestGetForStoppedExperimentShowsItsTopology(t *testing.T) {
 	t.Parallel()
 
-	dnb := true
 	node := func(name string, dnb *bool, vlans ...string) *v1.Node {
 		ifaces := make([]*v1.Interface, 0, len(vlans))
 		for _, vlan := range vlans {
@@ -43,7 +42,7 @@ func TestGetForStoppedExperimentShowsItsTopology(t *testing.T) {
 		Spec: &v1.ExperimentSpec{
 			ExperimentNameF: "exp",
 			TopologyF: &v1.TopologySpec{
-				NodesF: []*v1.Node{node("a", nil, "LAN", "MGMT"), node("b", &dnb, "LAN")},
+				NodesF: []*v1.Node{node("a", nil, "LAN", "MGMT"), node("b", new(true), "LAN")},
 			},
 		},
 		Status: &v1.ExperimentStatus{},
@@ -262,7 +261,6 @@ func useGetForMM(tb testing.TB, vms ...mm.VM) {
 func getForRunning(soh any) *types.Experiment {
 	router := sohNode("r", "linux", sohIface("eth0", "LAN", "static", "10.0.0.1", ""))
 	router.TypeF = "Router"
-	external := true
 
 	status := &v1.ExperimentStatus{
 		StartTimeF: "2026-11-06T00:00:00Z",
@@ -280,7 +278,7 @@ func getForRunning(soh any) *types.Experiment {
 				router,
 				sohNode("web", "linux", sohIface("eth0", "LAN", "static", "10.0.0.2", "")),
 				sohNode("db", "linux"),
-				{TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, HardwareF: &v1.Hardware{}, ExternalF: &external},
+				{TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, HardwareF: &v1.Hardware{}, ExternalF: new(true)},
 			}},
 			ScenarioF: &v2.ScenarioSpec{AppsF: []*v2.ScenarioApp{{NameF: "soh"}}},
 		},

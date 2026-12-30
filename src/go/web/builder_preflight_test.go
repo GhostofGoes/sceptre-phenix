@@ -446,8 +446,7 @@ func TestBuilderPreflightAliasesNeedExperimentsList(t *testing.T) {
 	harness, _ := preflightFixture(t, &hostReads, running)
 
 	document := generateBuilderDocument(t, harness, "Topology/lab")
-	alias := 150
-	document.Networks[0].Alias = &alias
+	document.Networks[0].Alias = new(150)
 	draft := createBuilderPublishDraft(t, harness, document)
 
 	role := builderRole(
@@ -526,8 +525,7 @@ func TestBuilderPreflightNetworkReadsExperiments(t *testing.T) {
 	harness, _ := preflightFixture(t, &hostReads, named, other, stopped)
 
 	document := generateBuilderDocument(t, harness, "Topology/lab")
-	alias := 150
-	document.Networks[0].Alias = &alias
+	document.Networks[0].Alias = new(150)
 	draft := createBuilderPublishDraft(t, harness, document)
 
 	result := preflightResultOf(t, preflightReport(t, postBuilderPreflight(harness, draft, nil,
@@ -643,8 +641,7 @@ func TestBuilderPreflightAliasesLeaveOutHiddenExperiments(t *testing.T) {
 	harness, _ := preflightFixture(t, &hostReads, mine, secret)
 
 	document := generateBuilderDocument(t, harness, "Topology/lab")
-	alias := 151
-	document.Networks[0].Alias = &alias
+	document.Networks[0].Alias = new(151)
 	draft := createBuilderPublishDraft(t, harness, document)
 
 	scoped := builderRole(

@@ -218,12 +218,7 @@ func serverChecks(
 // serverDialCheck explains err, the failure of a request to the phenix ui on
 // socket, which lstat describes. Only one this user may not send fails.
 func serverDialCheck(socket string, timeout time.Duration, lstat func(string) (os.FileInfo, error), err error) doctorCheck {
-	var (
-		netErr net.Error
-		urlErr *url.Error
-	)
-
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = urlErr.Err
 	}
 
@@ -232,6 +227,8 @@ func serverDialCheck(socket string, timeout time.Duration, lstat func(string) (o
 		return warnCheck(fmt.Sprintf("%s is not a socket, so no phenix ui listens on it", socket))
 	}
 
+	netErr, isNetErr := errors.AsType[net.Error](err)
+
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		return failCheck(fmt.Sprintf("this user cannot connect to %s: %v", socket, err))
@@ -239,7 +236,7 @@ func serverDialCheck(socket string, timeout time.Duration, lstat func(string) (o
 		return warnCheck(fmt.Sprintf("no phenix ui on %s: phenix ui is not running, or serves another unix socket", socket))
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return warnCheck(fmt.Sprintf("%s is a %s: no phenix ui listens on it", socket, stalePhrase))
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+	case errors.Is(err, context.DeadlineExceeded), isNetErr && netErr.Timeout():
 		return warnCheck(fmt.Sprintf("phenix ui on %s %s %s", socket, noAnswerPhrase, timeout))
 	}
 

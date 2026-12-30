@@ -220,8 +220,8 @@ func TestNetflowExportFailure(t *testing.T) {
 					t.Errorf("sendNetflowExport sent %d with %d bytes, want 200 and part of the export", w.Code, w.Body.Len())
 				}
 			} else {
-				var werr *weberror.WebError
-				if panicV != nil || !errors.As(err, &werr) || werr.Status != http.StatusInternalServerError {
+				werr, ok := errors.AsType[*weberror.WebError](err)
+				if panicV != nil || !ok || werr.Status != http.StatusInternalServerError {
 					t.Errorf("sendNetflowExport = %v, panic %v; want a 500 error and no panic", err, panicV)
 				}
 

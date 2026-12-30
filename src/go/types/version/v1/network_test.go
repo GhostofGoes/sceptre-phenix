@@ -26,22 +26,18 @@ func TestNetworkNilReceiver(t *testing.T) {
 func TestNetworkAccessors(t *testing.T) {
 	t.Parallel()
 
-	cost := 5
-	area := 0
-	dead, hello, retrans := 40, 10, 5
-
 	n := &Network{
 		InterfacesF: []*Interface{
 			{NameF: "eth0", VLANF: "EXP", AddressF: "10.0.0.1", MaskF: 24},
 			{NameF: "MGMT", VLANF: "MGMT", AddressF: "172.16.0.1", MaskF: 16},
 		},
-		RoutesF: []Route{{DestinationF: "0.0.0.0/0", NextF: "10.0.0.254", CostF: &cost}},
+		RoutesF: []Route{{DestinationF: "0.0.0.0/0", NextF: "10.0.0.254", CostF: new(5)}},
 		OSPFF: &OSPF{
 			RouterIDF:               "1.1.1.1",
-			DeadIntervalF:           &dead,
-			HelloIntervalF:          &hello,
-			RetransmissionIntervalF: &retrans,
-			AreasF:                  []Area{{AreaIDF: &area, AreaNetworksF: []AreaNetwork{{NetworkF: "10.0.0.0/24"}}}},
+			DeadIntervalF:           new(40),
+			HelloIntervalF:          new(10),
+			RetransmissionIntervalF: new(5),
+			AreasF:                  []Area{{AreaIDF: new(0), AreaNetworksF: []AreaNetwork{{NetworkF: "10.0.0.0/24"}}}},
 		},
 		RulesetsF: []*Ruleset{{NameF: "rs", DescriptionF: "d", DefaultF: "drop"}},
 		NATF:      []NAT{{InF: []string{"eth0"}, OutF: "MGMT"}},
@@ -192,16 +188,13 @@ func TestInterfaceAddressing(t *testing.T) {
 func TestNetworkSetDefaults(t *testing.T) {
 	t.Parallel()
 
-	setInTopo := true
-	notSetInTopo := false
-
 	n := &Network{InterfacesF: []*Interface{
 		{NameF: "same", BridgeF: "br0"},
 		{NameF: "empty"},
 		{NameF: "default", BridgeF: testBridge},
 		{NameF: "custom", BridgeF: "custom"},
-		{NameF: "marked custom", BridgeF: "other", BridgeSetInTopo: &setInTopo},
-		{NameF: "marked default", BridgeF: "old", BridgeSetInTopo: &notSetInTopo},
+		{NameF: "marked custom", BridgeF: "other", BridgeSetInTopo: new(true)},
+		{NameF: "marked default", BridgeF: "old", BridgeSetInTopo: new(false)},
 	}}
 
 	n.SetDefaults("br0")

@@ -237,8 +237,8 @@ func TestNotifyShutdownCancelsOnSignal(t *testing.T) {
 		t.Fatal("notifyShutdown() context not canceled 5s after SIGTERM, want canceled")
 	}
 
-	var got web.SignalError
-	if !errors.As(context.Cause(ctx), &got) {
+	got, ok := errors.AsType[web.SignalError](context.Cause(ctx))
+	if !ok {
 		t.Fatalf("context.Cause() after SIGTERM = %v, want a web.SignalError", context.Cause(ctx))
 	}
 
@@ -333,8 +333,7 @@ func TestUINotifyShutdownStopAfterSignal(t *testing.T) {
 
 	stop()
 
-	var got web.SignalError
-	if !errors.As(context.Cause(ctx), &got) || got.Signal != os.Interrupt {
+	if got, ok := errors.AsType[web.SignalError](context.Cause(ctx)); !ok || got.Signal != os.Interrupt {
 		t.Errorf("context.Cause() after SIGINT = %v, want a web.SignalError for %s", context.Cause(ctx), os.Interrupt)
 	}
 

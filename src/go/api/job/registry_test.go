@@ -1919,11 +1919,7 @@ func TestNewID(t *testing.T) {
 	seen := make(map[string]bool, 1000)
 
 	for range 1000 {
-		id, err := newID()
-		if err != nil {
-			t.Fatalf("newID() error = %v", err)
-		}
-
+		id := newID()
 		if !artifactDirName.MatchString(id) {
 			t.Fatalf("newID() = %q, want j and 16 hex digits", id)
 		}

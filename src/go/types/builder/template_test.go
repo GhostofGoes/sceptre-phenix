@@ -387,9 +387,8 @@ func TestValidateTemplates(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := test.doc().Validate()
 
-			var invalid *builder.ValidationError
-
-			if !errors.As(err, &invalid) {
+			invalid, ok := errors.AsType[*builder.ValidationError](err)
+			if !ok {
 				t.Fatalf("Validate() error = %v, want a *ValidationError", err)
 			}
 

@@ -1111,13 +1111,8 @@ func openedBuilderFile(token string) (string, string, bool) {
 	}
 
 	// A topology name holds no slash, and nor does a digest.
-	split := strings.LastIndex(rest, "/")
-	if split <= 0 {
-		return "", "", false
-	}
-
-	topology, digest := rest[:split], rest[split+1:]
-	if strings.Contains(topology, "/") || !bdoc.IsDigest(digest) {
+	topology, digest, ok := strings.CutLast(rest, "/")
+	if !ok || topology == "" || strings.Contains(topology, "/") || !bdoc.IsDigest(digest) {
 		return "", "", false
 	}
 
@@ -1249,11 +1244,10 @@ func (b *builderAPI) holdsDraftDocument(
 	held := builderHeldDocument{owned: draftNamesDocument(meta, snapshot, name, reference), unchanged: false, file: false}
 
 	resolved, found, err := b.topologyDocument(ctx, name, reference)
-
-	var fileErr *bapi.DocumentFileError
+	_, isFileErr := errors.AsType[*bapi.DocumentFileError](err)
 
 	switch {
-	case errors.As(err, &fileErr), errors.Is(err, bapi.ErrCorrupt):
+	case isFileErr, errors.Is(err, bapi.ErrCorrupt):
 		return held, nil
 	case err != nil:
 		return held, builderWebError(err, "unable to read the Builder document of topology %s", name)
@@ -2363,7 +2357,7 @@ func (b *builderAPI) writePublishPartial(
 ) error {
 	message, code := stage+" publication failed", bdoc.CodePublishStageFailed
 
-	var locked *cache.LockedError
+	locked, isLocked := errors.AsType[*cache.LockedError](cause)
 
 	switch {
 	case errors.Is(cause, errBuilderExperimentRunning), errors.Is(cause, experiment.ErrUpdateRunning):
@@ -2371,7 +2365,7 @@ func (b *builderAPI) writePublishPartial(
 		code = bdoc.CodePublishExperimentRunning
 	case errors.Is(cause, experiment.ErrExperimentStarting):
 		message += ": " + experiment.ErrExperimentStarting.Error()
-	case errors.As(cause, &locked):
+	case isLocked:
 		message += ": " + locked.Error()
 	}
 

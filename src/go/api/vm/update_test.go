@@ -328,15 +328,13 @@ func TestVMImage(t *testing.T) {
 // Update saves the inject partition it is given, 0 too, which turns off disk
 // injection, and keeps the partition (1 when unset) without the option.
 func TestUpdatePartition(t *testing.T) {
-	one, two, zero := 1, 2, 0
-
 	for name, test := range map[string]struct {
 		opts []vm.UpdateOption
 		want *int
 	}{
-		"partition 2":  {opts: []vm.UpdateOption{vm.UpdateWithPartition(2)}, want: &two},
-		"partition 0":  {opts: []vm.UpdateOption{vm.UpdateWithPartition(0)}, want: &zero},
-		"no partition": {opts: []vm.UpdateOption{vm.UpdateWithCPU(4)}, want: &one},
+		"partition 2":  {opts: []vm.UpdateOption{vm.UpdateWithPartition(2)}, want: new(2)},
+		"partition 0":  {opts: []vm.UpdateOption{vm.UpdateWithPartition(0)}, want: new(0)},
+		"no partition": {opts: []vm.UpdateOption{vm.UpdateWithCPU(4)}, want: new(1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stored := useExperiment(t, "", vmNode("router"))

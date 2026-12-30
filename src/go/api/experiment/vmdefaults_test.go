@@ -85,14 +85,12 @@ func storedVMDefaults(t *testing.T, name string) map[string]experiment.VMDefault
 // wantVMDefaults is the saved settings of the settings topology's VMs, with
 // the defaults that phenix gives client when it creates the experiment.
 func wantVMDefaults() map[string]experiment.VMDefaults {
-	server, client := 2, 1
-
 	return map[string]experiment.VMDefaults{
 		"server": {
-			CPUs: 4, RAM: 4096, Disk: "server.qc2", InjectPartition: &server,
+			CPUs: 4, RAM: 4096, Disk: "server.qc2", InjectPartition: new(2),
 			Snapshot: true, DNB: true, Host: "node1",
 		},
-		"client": {CPUs: 1, RAM: 512, Disk: "client.qc2", InjectPartition: &client, Snapshot: true},
+		"client": {CPUs: 1, RAM: 512, Disk: "client.qc2", InjectPartition: new(1), Snapshot: true},
 	}
 }
 

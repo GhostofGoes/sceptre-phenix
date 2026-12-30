@@ -67,8 +67,7 @@ func (b *builderAPI) listDocuments(w http.ResponseWriter, r *http.Request) error
 		response := newBuilderDocumentResponse(document)
 		response.Experiment = builderDocumentExperiment(actor.role, links, document)
 
-		config := references.configs[builderConfigName(document)]
-		if response.ETag, err = builderDocumentETag(document, &config); err != nil {
+		if response.ETag, err = builderDocumentETag(document, new(references.configs[builderConfigName(document)])); err != nil {
 			return err
 		}
 
@@ -226,11 +225,10 @@ func (b *builderAPI) readableTopologyDocument(
 	}
 
 	resolved, found, err := b.topologyDocument(ctx, name, reference)
-
-	var fileErr *bapi.DocumentFileError
+	fileErr, isFileErr := errors.AsType[*bapi.DocumentFileError](err)
 
 	switch {
-	case errors.As(err, &fileErr):
+	case isFileErr:
 		return nil, none, builderFileError(fileErr)
 	case err != nil:
 		return nil, none, builderWebError(err, "unable to read the Builder document of topology %s", name)

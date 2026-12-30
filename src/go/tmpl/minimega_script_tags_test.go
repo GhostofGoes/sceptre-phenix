@@ -14,14 +14,12 @@ import (
 
 // scriptSpec returns an experiment of one VM, host-01, changed by change.
 func scriptSpec(change func(*v1.Node)) *v1.ExperimentSpec {
-	snapshot := false
-
 	node := &v1.Node{
 		TypeF: "VirtualMachine",
 		GeneralF: &v1.General{
 			HostnameF: "host-01",
 			VMTypeF:   "kvm",
-			SnapshotF: &snapshot,
+			SnapshotF: new(false),
 		},
 		HardwareF: &v1.Hardware{
 			OSTypeF: "linux",

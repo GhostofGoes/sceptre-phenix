@@ -225,8 +225,7 @@ func TestExpCmdAllNotesNameTheirExperiment(t *testing.T) { //nolint:paralleltest
 func TestExpCmdAllWaitForTheScheduledApps(t *testing.T) { //nolint:paralleltest // replaces the store, minimega and PATH
 	var (
 		names = []string{"aaa", "bbb"}
-		yes   = true
-		opts  = startopts.Options{DryRun: true, HonorRunPeriodically: &yes}
+		opts  = startopts.Options{DryRun: true, HonorRunPeriodically: new(true)}
 	)
 
 	tests := []struct {

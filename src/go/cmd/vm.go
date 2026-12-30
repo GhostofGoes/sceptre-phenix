@@ -1016,9 +1016,7 @@ func changedInt(cmd *cobra.Command, name string) *int {
 		return nil
 	}
 
-	v := mustGet(cmd.Flags().GetInt, name)
-
-	return &v
+	return new(mustGet(cmd.Flags().GetInt, name))
 }
 
 // changedBool returns the value of the bool flag name when the command line
@@ -1028,9 +1026,7 @@ func changedBool(cmd *cobra.Command, name string) *bool {
 		return nil
 	}
 
-	v := mustGet(cmd.Flags().GetBool, name)
-
-	return &v
+	return new(mustGet(cmd.Flags().GetBool, name))
 }
 
 // exactStringArray returns the values of the string array flag name as the
@@ -1076,8 +1072,7 @@ func parseVMSetFlags(cmd *cobra.Command) (vmSetFlags, error) {
 	}
 
 	if cmd.Flags().Changed("host") {
-		host := mustGet(cmd.Flags().GetString, "host")
-		f.host = &host
+		f.host = new(mustGet(cmd.Flags().GetString, "host"))
 	}
 
 	if f.labels, err = parseLabelFlags(mustGet(cmd.Flags().GetStringArray, "label-changes")); err != nil {

@@ -178,8 +178,8 @@ func restartExperiment(ctx context.Context, name, owner string, opts restartOpti
 // A 409 is a start that another caller made or holds in the gap after the stop, so it keeps its own message. Else
 // the message says that the experiment is stopped, followed by the warnings, which details.warnings also lists.
 func restartStartError(err error, name string, warnings []string) error {
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) {
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		werr = weberror.NewWebError(err, "").SetStatus(http.StatusInternalServerError)
 	}
 

@@ -3295,8 +3295,8 @@ func TestIncludeClashRefusal(t *testing.T) {
 				return
 			}
 
-			var werr *weberror.WebError
-			if !errors.As(err, &werr) {
+			werr, ok := errors.AsType[*weberror.WebError](err)
+			if !ok {
 				t.Fatalf("includeClashRefusal(root, %d clashes) = %v, want a *weberror.WebError", len(tt.clashes), err)
 			}
 
@@ -3409,8 +3409,8 @@ func builderPublishRefusalOf(err error) (builderPublishRefusalView, bool) {
 		return builderPublishRefusalView{}, true
 	}
 
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) {
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		return builderPublishRefusalView{}, false
 	}
 
@@ -4094,12 +4094,11 @@ func TestBuilderPublishExperimentStageWarnings(t *testing.T) {
 				},
 			}
 			plan := builderPublishExperimentPlan{action: builderPublishActionCreate, name: "exp", applied: tt.applied}
-			topology := builderConfig(t, builderKindTopology, "topo")
 
 			var response builderPublishResponse
 
 			if err := api.publishExperimentStage(
-				t.Context(), plan, &topology, nil, "", builderExperimentPublication{}, &response,
+				t.Context(), plan, new(builderConfig(t, builderKindTopology, "topo")), nil, "", builderExperimentPublication{}, &response,
 			); err != nil {
 				t.Fatalf("publishExperimentStage returned error: %v", err)
 			}

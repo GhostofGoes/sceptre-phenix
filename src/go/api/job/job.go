@@ -127,18 +127,15 @@ func (j Job) clone() Job {
 	}
 
 	if j.Artifact != nil {
-		artifact := *j.Artifact
-		out.Artifact = &artifact
+		out.Artifact = new(*j.Artifact)
 	}
 
 	if j.Started != nil {
-		started := *j.Started
-		out.Started = &started
+		out.Started = new(*j.Started)
 	}
 
 	if j.Finished != nil {
-		finished := *j.Finished
-		out.Finished = &finished
+		out.Finished = new(*j.Finished)
 	}
 
 	return out

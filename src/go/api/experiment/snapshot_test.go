@@ -56,14 +56,12 @@ func TestDeleteSnapshotsDeletesInternalVMSnapshots(t *testing.T) {
 		mm.DefaultMM = originalMM                       //nolint:reassign // restore default
 	})
 
-	external := true
-	snapshot := true
 	exp := types.NewExperiment(store.ConfigMetadata{Name: "test-exp"})
 	exp.Spec.SetTopology(&v1.TopologySpec{
 		NodesF: []*v1.Node{
 			{GeneralF: &v1.General{HostnameF: "vm-one"}},
 			{
-				GeneralF: &v1.General{HostnameF: "vm-two", SnapshotF: &snapshot},
+				GeneralF: &v1.General{HostnameF: "vm-two", SnapshotF: new(true)},
 				HardwareF: &v1.Hardware{DrivesF: []*v1.Drive{
 					{ImageF: "os.qc2"},
 					{ImageF: "data.qc2"},
@@ -76,7 +74,7 @@ func TestDeleteSnapshotsDeletesInternalVMSnapshots(t *testing.T) {
 					{ImageF: "data.qc2"},
 				}},
 			},
-			{GeneralF: &v1.General{HostnameF: "outside"}, ExternalF: &external},
+			{GeneralF: &v1.General{HostnameF: "outside"}, ExternalF: new(true)},
 		},
 	})
 
@@ -211,14 +209,13 @@ func TestHookDeleteRemovesStagedStartupScripts(t *testing.T) { //nolint:parallel
 		mm.DefaultMM = originalMM                       //nolint:reassign // restore default
 	})
 
-	external := true
 	exp := types.NewExperiment(store.ConfigMetadata{Name: "test-exp"})
 	exp.Spec.SetExperimentName("test-exp")
 	exp.Spec.SetBaseDir(t.TempDir())
 	exp.Spec.SetTopology(&v1.TopologySpec{
 		NodesF: []*v1.Node{
 			{GeneralF: &v1.General{HostnameF: "vm-one"}},
-			{GeneralF: &v1.General{HostnameF: "outside"}, ExternalF: &external},
+			{GeneralF: &v1.General{HostnameF: "outside"}, ExternalF: new(true)},
 		},
 	})
 

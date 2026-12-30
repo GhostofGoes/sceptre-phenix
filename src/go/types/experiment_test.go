@@ -447,8 +447,7 @@ func TestDecodableExperiments(t *testing.T) { //nolint:paralleltest // replaces 
 
 	_, err := Experiments(false)
 
-	var decodeErr *ExperimentDecodeError
-	if !errors.As(err, &decodeErr) || !strings.HasPrefix(err.Error(), "decoding experiment bad") {
+	if _, ok := errors.AsType[*ExperimentDecodeError](err); !ok || !strings.HasPrefix(err.Error(), "decoding experiment bad") {
 		t.Errorf("Experiments(false) error = %v, want an *ExperimentDecodeError for a bad config", err)
 	}
 }

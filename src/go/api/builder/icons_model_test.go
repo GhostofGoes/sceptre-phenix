@@ -107,8 +107,8 @@ func (m *iconMachine) add(t *rapid.T) {
 	case existing != nil && existing.ID != id:
 		want := IconNameTakenError{Name: name, Icon: existing.Name, Owner: existing.Owner}
 
-		var taken *IconNameTakenError
-		if !errors.As(err, &taken) {
+		taken, ok := errors.AsType[*IconNameTakenError](err)
+		if !ok {
 			t.Fatalf("AddIcon(%q) of another image error = %v, want an IconNameTakenError", name, err)
 		}
 
@@ -167,8 +167,8 @@ func (m *iconMachine) rename(t *rapid.T) {
 	case taken != nil && other != serial:
 		want := IconNameTakenError{Name: to, Icon: taken.Name, Owner: taken.Owner}
 
-		var refusal *IconNameTakenError
-		if !errors.As(err, &refusal) {
+		refusal, ok := errors.AsType[*IconNameTakenError](err)
+		if !ok {
 			t.Fatalf("RenameIcon(%q, %q) onto another icon error = %v, want an IconNameTakenError", from, to, err)
 		}
 
@@ -223,8 +223,8 @@ func (m *iconMachine) remove(t *rapid.T) {
 	case tag != current.ETag:
 		want := IconStaleError{Name: current.Name, ETag: current.ETag}
 
-		var stale *IconStaleError
-		if !errors.As(err, &stale) || !errors.Is(err, ErrConflict) {
+		stale, ok := errors.AsType[*IconStaleError](err)
+		if !ok || !errors.Is(err, ErrConflict) {
 			t.Fatalf("DeleteIcon(%q, %s) = %v, want an IconStaleError that matches ErrConflict", name, tag, err)
 		}
 

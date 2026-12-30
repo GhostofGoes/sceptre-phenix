@@ -26,11 +26,10 @@ func TestCheckProposal(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := CheckProposal(tc.p)
-
-			var refused *ProposalError
+			_, refused := errors.AsType[*ProposalError](err)
 
 			switch {
-			case tc.wantErr && (!errors.As(err, &refused) || !errors.Is(err, ErrInvalid)):
+			case tc.wantErr && (!refused || !errors.Is(err, ErrInvalid)):
 				t.Errorf("CheckProposal(%+v) = %v, want a *ProposalError that wraps %v", tc.p, err, ErrInvalid)
 			case !tc.wantErr && err != nil:
 				t.Errorf("CheckProposal(%+v) = %v, want nil", tc.p, err)

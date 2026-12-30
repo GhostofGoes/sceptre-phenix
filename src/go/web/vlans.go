@@ -47,12 +47,11 @@ func vlanView(role rbac.Role, own string) vlan.View {
 
 // vlanWebError answers a VLAN API error with its status.
 func vlanWebError(err error, format string, args ...any) *weberror.WebError {
-	var conflict *vlan.ConflictError
-
 	status := http.StatusInternalServerError
+	conflict, isConflict := errors.AsType[*vlan.ConflictError](err)
 
 	switch {
-	case errors.As(err, &conflict):
+	case isConflict:
 		werr := weberror.NewWebError(err, "%s", conflict.Error()).SetStatus(http.StatusConflict)
 		werr.Issues = conflict.Issues
 

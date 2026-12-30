@@ -272,13 +272,12 @@ func (s *Service) addServerIcons(ctx context.Context, found *TemplateDirectory) 
 			data, _ := base64.StdEncoding.Strict().DecodeString(icons[name].Data)
 
 			icon, added, err := s.addServerIcon(name, data, held < limit)
-
-			var taken *IconNameTakenError
+			taken, isTaken := errors.AsType[*IconNameTakenError](err)
 
 			switch {
 			case errors.Is(err, errNoRoomForServerIcon):
 				skipped++
-			case errors.As(err, &taken):
+			case isTaken:
 				plog.Warn(
 					plog.TypeSystem, "builder template file icon differs from the icon library's, which is kept",
 					"file", file, "icon", name, "library", taken.Icon, "owner", iconOwnerText(taken.Owner),

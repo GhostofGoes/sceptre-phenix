@@ -9,8 +9,6 @@ import (
 func TestTemplateFuncs(t *testing.T) {
 	t.Parallel()
 
-	yes, no := true, false
-
 	tests := []struct {
 		name string
 		text string
@@ -19,8 +17,8 @@ func TestTemplateFuncs(t *testing.T) {
 	}{
 		{name: "addInt", text: `{{addInt 2 3}}`, want: "5"},
 		{name: "addInt negative", text: `{{addInt -4 1}}`, want: "-3"},
-		{name: "derefBool true", text: `{{derefBool .}}`, data: &yes, want: "true"},
-		{name: "derefBool false", text: `{{derefBool .}}`, data: &no, want: "false"},
+		{name: "derefBool true", text: `{{derefBool .}}`, data: new(true), want: "true"},
+		{name: "derefBool false", text: `{{derefBool .}}`, data: new(false), want: "false"},
 		{name: "derefBool nil", text: `{{derefBool .}}`, data: (*bool)(nil), want: "false"},
 		{name: "cidrToMask /24", text: `{{cidrToMask "10.0.0.0/24"}}`, want: "255.255.255.0"},
 		{name: "cidrToMask /30", text: `{{cidrToMask "192.168.1.5/30"}}`, want: "255.255.255.252"},

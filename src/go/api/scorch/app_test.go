@@ -975,8 +975,7 @@ func TestFilebeatStartErrors(t *testing.T) { //nolint:paralleltest // sets PATH
 
 		cmd, port, err := s.startFilebeat(context.Background(), t.TempDir())
 
-		var exit *exec.ExitError
-		if cmd != nil || port != 0 || !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		if exit, ok := errors.AsType[*exec.ExitError](err); cmd != nil || port != 0 || !ok || exit.ExitCode() != 3 {
 			t.Errorf("startFilebeat() = %v, %d, %v, want nil, 0 and exit status 3", cmd, port, err)
 		}
 

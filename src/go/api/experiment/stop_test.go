@@ -386,8 +386,7 @@ func TestStopRefusesAnExperimentThatIsStarting(t *testing.T) { //nolint:parallel
 
 	err := Stop(t.Context(), "exp")
 
-	var starting *StartingError
-	if !errors.As(err, &starting) || errors.Is(err, ErrStopNotRunning) {
+	if _, ok := errors.AsType[*StartingError](err); !ok || errors.Is(err, ErrStopNotRunning) {
 		t.Fatalf("Stop(exp) error = %v, want a StartingError", err)
 	}
 

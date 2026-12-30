@@ -313,8 +313,7 @@ func TestDiskCloneRenameDelete(t *testing.T) {
 
 	_, err = runDiskCmd(t, "delete", "base.qc2")
 
-	var inUse *disk.InUseError
-	if !errors.As(err, &inUse) || !strings.Contains(err.Error(), "--force") {
+	if _, ok := errors.AsType[*disk.InUseError](err); !ok || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("disk delete base.qc2 (backs snap.qc2) error = %v, want a *disk.InUseError that names --force", err)
 	}
 

@@ -144,8 +144,7 @@ func logFileStatus(name string) LogFile {
 	case !info.Mode().IsRegular():
 		file.Reason = "the " + name + " log file is not a regular file"
 	default:
-		size, modified := info.Size(), info.ModTime().UTC()
-		file.Available, file.Size, file.Modified = true, &size, &modified
+		file.Available, file.Size, file.Modified = true, new(info.Size()), new(info.ModTime().UTC())
 	}
 
 	return file

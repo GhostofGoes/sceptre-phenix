@@ -375,8 +375,8 @@ func TestWorkflowSchemaKeywords(t *testing.T) {
 		t.Errorf("spec.deployMode rejects No-Headnode: %v", err)
 	}
 
-	var schemaErr *openapi3.SchemaError
-	if err := deployMode.VisitJSON("none"); !errors.As(err, &schemaErr) || schemaErr.SchemaField != "pattern" {
+	err = deployMode.VisitJSON("none")
+	if schemaErr, ok := errors.AsType[*openapi3.SchemaError](err); !ok || schemaErr.SchemaField != "pattern" {
 		t.Errorf("spec.deployMode accepts none, or rejects it for another reason: %v", err)
 	}
 }

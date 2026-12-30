@@ -86,9 +86,7 @@ func resolveExisting(path string) (string, error) {
 		return "", fmt.Errorf("%q is not an absolute path", path)
 	}
 
-	links := 0
-
-	return resolveFrom(string(filepath.Separator), path, &links)
+	return resolveFrom(string(filepath.Separator), path, new(0))
 }
 
 // resolveFrom resolves path, one part at a time, from the resolved folder cur.

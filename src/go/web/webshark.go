@@ -175,9 +175,8 @@ func resolveSharkTarget(
 			return capability.Target{}, weberror.New(http.StatusBadRequest, sharkFileKinds)
 		}
 
-		var writing *experiment.CaptureWritingError
-
 		local, err := experiment.LocalFile(r.Context(), exp, req.Path)
+		writing, isWriting := errors.AsType[*experiment.CaptureWritingError](err)
 
 		switch {
 		case err == nil && !named && file.LocalCaptureFormat(local) == "":
@@ -186,9 +185,9 @@ func resolveSharkTarget(
 			return capability.Target{
 				Exp: exp, File: req.Path, VM: "", Interface: 0, Capture: "", Live: false, Local: local,
 			}, nil
-		case errors.As(err, &writing) && writing.ExperimentCapture != "":
+		case isWriting && writing.ExperimentCapture != "":
 			return experimentCaptureTarget(r, exp, writing.ExperimentCapture, a)
-		case errors.As(err, &writing):
+		case isWriting:
 			req.VM, req.Interface = writing.Capture.VM, &writing.Capture.Interface
 		default:
 			audit.Failure(r, a, "getting experiment file for WebShark failed", audit.Fields{Experiment: exp, File: req.Path}, err)

@@ -27,13 +27,11 @@ func brokenDiskExperiment(t *testing.T, name, started string) (store.Config, str
 	image := t.TempDir() + "/loop.qc2"
 	dct.WriteQcow2(t, image, dct.Qcow2{Backing: "loop.qc2"})
 
-	snapshot := true
-
 	exp := types.NewExperiment(store.ConfigMetadata{Name: name})
 	exp.Spec.SetExperimentName(name)
 	exp.Spec.SetBaseDir(t.TempDir())
 	exp.Spec.SetTopology(&v1.TopologySpec{NodesF: []*v1.Node{{
-		GeneralF:  &v1.General{HostnameF: "a", SnapshotF: &snapshot},
+		GeneralF:  &v1.General{HostnameF: "a", SnapshotF: new(true)},
 		HardwareF: &v1.Hardware{DrivesF: []*v1.Drive{{ImageF: image}}},
 	}}})
 	exp.Status.SetStartTime(started)

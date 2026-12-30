@@ -139,8 +139,7 @@ func targetAuditFields(t capability.Target) audit.Fields {
 	f := audit.Fields{Experiment: t.Exp, VM: t.VM, File: t.File}
 
 	if t.VM != "" {
-		iface := t.Interface
-		f.Interface = &iface
+		f.Interface = new(t.Interface)
 	}
 
 	return f
@@ -466,8 +465,7 @@ func newCaptureToken(g capability.Grant) captureToken {
 	}
 
 	if g.Target.VM != "" {
-		iface := g.Target.Interface
-		t.Target.VM, t.Target.Interface = g.Target.VM, &iface
+		t.Target.VM, t.Target.Interface = g.Target.VM, new(g.Target.Interface)
 	}
 
 	return t

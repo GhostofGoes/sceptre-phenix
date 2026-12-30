@@ -836,8 +836,7 @@ func TestStartVMKeepsOtherErrors(t *testing.T) {
 	for _, tc := range []struct{ exp, vm string }{{exp: "none", vm: "a"}, {exp: "exp", vm: "ghost"}} {
 		err := startVM(t.Context(), tc.exp, tc.vm)
 
-		var actionErr *vmActionError
-		if err == nil || errors.As(err, &actionErr) || !strings.Contains(err.Error(), "vm not found: "+tc.vm) {
+		if _, ok := errors.AsType[*vmActionError](err); err == nil || ok || !strings.Contains(err.Error(), "vm not found: "+tc.vm) {
 			t.Errorf("startVM(%s, %s) error = %v, want minimega's vm not found error", tc.exp, tc.vm, err)
 		}
 	}

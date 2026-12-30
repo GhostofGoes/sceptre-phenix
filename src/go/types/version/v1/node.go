@@ -437,9 +437,7 @@ func (g *General) Snapshot() *bool {
 	}
 
 	if g.SnapshotF == nil {
-		snapshot := false
-
-		return &snapshot
+		return new(false)
 	}
 
 	return g.SnapshotF
@@ -455,9 +453,7 @@ func (g *General) DoNotBoot() *bool {
 	}
 
 	if g.DoNotBootF == nil {
-		dnb := false
-
-		return &dnb
+		return new(false)
 	}
 
 	return g.DoNotBootF
@@ -564,9 +560,7 @@ func (d Drive) InjectPartition() *int {
 		return d.InjectPartitionF
 	}
 
-	part := 1
-
-	return &part
+	return new(1)
 }
 
 func (d *Drive) SetImage(i string) {
@@ -734,13 +728,11 @@ func (n *Node) setDefaults(bridge string) {
 	}
 
 	if n.GeneralF.SnapshotF == nil {
-		snapshot := true
-		n.GeneralF.SnapshotF = &snapshot
+		n.GeneralF.SnapshotF = new(true)
 	}
 
 	if n.GeneralF.DoNotBootF == nil {
-		dnb := false
-		n.GeneralF.DoNotBootF = &dnb
+		n.GeneralF.DoNotBootF = new(false)
 	}
 
 	if n.HardwareF.CPUF == "" {

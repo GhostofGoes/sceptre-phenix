@@ -146,8 +146,7 @@ func TestExpCmdDeleteLogsTheSteps(t *testing.T) { //nolint:paralleltest // repla
 			db := storetest.NewBolt(t)
 			storetest.Use(t, db)
 
-			cfg := vmCmdExperiment(t, "stopped", false)
-			if err := db.Create(&cfg); err != nil {
+			if err := db.Create(new(vmCmdExperiment(t, "stopped", false))); err != nil {
 				t.Fatalf("store.Create(stopped) error = %v", err)
 			}
 

@@ -176,14 +176,14 @@ func ResolvedPath(path string) string {
 		}
 
 		// filepath.Dir cleans, so the last part is cut off by hand.
-		cut := strings.LastIndex(dir, sep)
-		if cut < 0 {
+		parent, last, found := strings.CutLast(dir, sep)
+		if !found {
 			return filepath.Clean(path)
 		}
 
-		rest = filepath.Join(dir[cut+1:], rest)
+		rest = filepath.Join(last, rest)
 
-		if dir = strings.TrimRight(dir[:cut], sep); dir == "" {
+		if dir = strings.TrimRight(parent, sep); dir == "" {
 			dir = sep
 		}
 	}

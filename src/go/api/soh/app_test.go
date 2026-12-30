@@ -343,8 +343,6 @@ const (
 // stores each result and CPU load for the UI. Reachability pings each address
 // of each VLAN from each host, and custom tests reach a host's interface by name.
 func TestRunningRecordsEveryCheck(t *testing.T) { //nolint:paralleltest // replaces package globals
-	ext, dnb := true, true
-
 	exp := sohExperiment(t, map[string]any{
 		"c2Timeout":                 "1m",
 		"testReachability":          "full",
@@ -361,7 +359,7 @@ func TestRunningRecordsEveryCheck(t *testing.T) { //nolint:paralleltest // repla
 		"dockerContainers": map[string]any{"web": []any{"nginx"}},
 	}, []*v1.Node{
 		{
-			TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, ExternalF: &ext,
+			TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, ExternalF: new(true),
 			NetworkF: &v1.Network{InterfacesF: []*v1.Interface{sohIface("eth0", "A", "static", "10.0.0.9", "")}},
 		},
 		sohNode("web", "linux",
@@ -372,7 +370,7 @@ func TestRunningRecordsEveryCheck(t *testing.T) { //nolint:paralleltest // repla
 		sohNode("win", "windows", sohIface("eth0", "A", "dhcp", "", "")),
 		func() *v1.Node {
 			n := sohNode("spare", "linux", sohIface("eth0", "A", "static", "10.0.0.5", ""))
-			n.GeneralF.DoNotBootF = &dnb
+			n.GeneralF.DoNotBootF = new(true)
 
 			return n
 		}(),
@@ -1246,8 +1244,6 @@ func TestSOHIsRegistered(t *testing.T) {
 // An external node in skipHosts is not an ICMP reachability target, but a custom
 // reachability test can still reach it.
 func TestRunningSkipsExternalTarget(t *testing.T) { //nolint:paralleltest // replaces package globals
-	ext := true
-
 	exp := sohExperiment(t, map[string]any{
 		"c2Timeout":        "1m",
 		"testReachability": "full",
@@ -1257,7 +1253,7 @@ func TestRunningSkipsExternalTarget(t *testing.T) { //nolint:paralleltest // rep
 		},
 	}, []*v1.Node{
 		{
-			TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, ExternalF: &ext,
+			TypeF: "VirtualMachine", GeneralF: &v1.General{HostnameF: "ext"}, ExternalF: new(true),
 			NetworkF: &v1.Network{InterfacesF: []*v1.Interface{sohIface("eth0", "A", "static", "10.0.0.9", "")}},
 		},
 		sohNode("web", "linux", sohIface("eth0", "A", "static", "10.0.0.1", "")),

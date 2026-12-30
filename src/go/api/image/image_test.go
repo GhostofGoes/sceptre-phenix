@@ -219,9 +219,7 @@ func TestSetupImageErrors(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			img := tc.img
-
-			err := image.SetupImage(&img)
+			err := image.SetupImage(new(tc.img))
 			if err == nil {
 				t.Fatalf("SetupImage(%+v) error = nil, want an error", tc.img)
 			}

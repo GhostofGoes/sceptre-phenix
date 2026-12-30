@@ -67,6 +67,31 @@ func TestTypedC2Response(t *testing.T) {
 			typ:  C2ResponseStdout,
 			want: "",
 		},
+		"drops one carriage return at the end of each line": {
+			resp: "7/u1/stdout:\r\na\r\nb\r\r\n\r\n",
+			typ:  C2ResponseStdout,
+			want: "a\nb\r\n",
+		},
+		"an empty last line": {
+			resp: "7/u1/stdout:\na\n\n",
+			typ:  C2ResponseStdout,
+			want: "a\n",
+		},
+		"no final newline": {
+			resp: "7/u1/stdout:\na\nb",
+			typ:  C2ResponseStdout,
+			want: "a\nb",
+		},
+		"a carriage return and no final newline": {
+			resp: "7/u1/stdout:\na\nb\r",
+			typ:  C2ResponseStdout,
+			want: "a\nb",
+		},
+		"only a carriage return after the last newline": {
+			resp: "7/u1/stdout:\na\n\r",
+			typ:  C2ResponseStdout,
+			want: "a\n",
+		},
 		"the first of several commands": {
 			resp: c2Listing([2]string{"7/u1/stdout", "first"}, [2]string{"8/u1/stdout", "second"}),
 			typ:  C2ResponseStdout,

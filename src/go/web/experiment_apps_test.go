@@ -107,8 +107,7 @@ func TestTriggerExperimentAppsPublishesAConflict(t *testing.T) {
 			}
 
 			// the broker sends the description of a humanized error, and the text of each other error
-			var humanized *putil.HumanizedError
-			if got := errors.As(pub.Error, &humanized); got != tc.wantHumanized {
+			if _, got := errors.AsType[*putil.HumanizedError](pub.Error); got != tc.wantHumanized {
 				t.Errorf("published error %v is humanized = %t, want %t", pub.Error, got, tc.wantHumanized)
 			}
 		})

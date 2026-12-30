@@ -463,8 +463,8 @@ func TestPackageValidateFindsIssues(t *testing.T) {
 				t.Errorf("Issues() = %q (%+v), want one starting %q with the code %s", issues, found, tt.want, tt.code)
 			}
 
-			var invalid *builder.PackageError
-			if err := pkg.Validate(); !errors.As(err, &invalid) || !errors.Is(err, builder.ErrInvalidPackage) {
+			err = pkg.Validate()
+			if _, ok := errors.AsType[*builder.PackageError](err); !ok || !errors.Is(err, builder.ErrInvalidPackage) {
 				t.Errorf("Validate() = %v, want a PackageError wrapping ErrInvalidPackage", err)
 			}
 		})
@@ -553,8 +553,7 @@ func TestDecodePackageGivesDocumentIssuesTheirCodes(t *testing.T) {
 
 			_, err := builder.DecodePackage(packageText(t, value))
 
-			var invalid *builder.PackageError
-			if !errors.As(err, &invalid) || !errors.Is(err, builder.ErrInvalidPackage) {
+			if _, ok := errors.AsType[*builder.PackageError](err); !ok || !errors.Is(err, builder.ErrInvalidPackage) {
 				t.Errorf("DecodePackage() error = %v, want a PackageError wrapping ErrInvalidPackage", err)
 			}
 

@@ -212,8 +212,8 @@ func installValidationTestStore(t *testing.T) *store.MockStore {
 // validationWebErrorProblem reports how err differs from the 400 for an invalid
 // config, whose message, cause and metadata must match the [matchLine] patterns.
 func validationWebErrorProblem(err error, raw string, lines []string) error {
-	var werr *weberror.WebError
-	if !errors.As(err, &werr) {
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		return fmt.Errorf("error = %w, want a *weberror.WebError", err)
 	}
 
@@ -342,8 +342,10 @@ func TestCreateConfigRejectsKindAtWrongVersion(t *testing.T) {
 	body := []byte("apiVersion: phenix.sandia.gov/v1\nkind: Scenario\nmetadata:\n  name: demo\nspec:\n  apps: []\n")
 	req := validationTestRequest(t, http.MethodPost, "/api/v1/configs", "application/x-yaml", body, nil)
 
-	var werr *weberror.WebError
-	if err := CreateConfig(httptest.NewRecorder(), req); !errors.As(err, &werr) {
+	err := CreateConfig(httptest.NewRecorder(), req)
+
+	werr, ok := errors.AsType[*weberror.WebError](err)
+	if !ok {
 		t.Fatalf("expected a *weberror.WebError, got %v", err)
 	}
 

@@ -281,8 +281,7 @@ func vmUpdateFields(exp, name string, req *proto.UpdateVMRequest) audit.Fields {
 	}
 
 	if req.GetInterface() != nil {
-		iface := int(req.GetInterface().GetIndex())
-		f.Interface = &iface
+		f.Interface = new(int(req.GetInterface().GetIndex()))
 	}
 
 	f.Extra = []any{"phenix.vm.changed", changed}

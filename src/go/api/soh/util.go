@@ -661,7 +661,7 @@ func (s *SOH) waitForReachabilityTest(ctx context.Context, ns string, checks map
 }
 
 func (s *SOH) waitForFileTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
 		kind:    "path",
 		targets: s.md.HostFiles,
 		test:    s.fileTest,
@@ -672,7 +672,7 @@ func (s *SOH) waitForFileTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForFileAbsentTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
 		kind:    "path",
 		targets: s.md.HostFilesAbsent,
 		test:    s.fileAbsentTest,
@@ -683,7 +683,7 @@ func (s *SOH) waitForFileAbsentTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForServiceTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
 		kind:    "service",
 		targets: s.md.HostServices,
 		test:    s.serviceTest,
@@ -694,7 +694,7 @@ func (s *SOH) waitForServiceTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForContainerTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // no profile form
 		kind:    "container",
 		targets: s.md.HostContainers,
 		test:    s.containerTest,
@@ -705,7 +705,7 @@ func (s *SOH) waitForContainerTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForProcTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // label is the string
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // label is the string
 		kind:    "proc",
 		targets: s.md.HostProcesses,
 		profile: func(p sohProfile) []string { return p.Processes },
@@ -717,7 +717,7 @@ func (s *SOH) waitForProcTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForPortTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[string]{ //nolint:exhaustruct // label is the string
+	return s.runHostCheck(ctx, ns, hostCheck[string]{ //nolint:exhaustruct // label is the string
 		kind:    "port",
 		targets: s.md.HostListeners,
 		profile: func(p sohProfile) []string { return p.Listeners },
@@ -729,7 +729,7 @@ func (s *SOH) waitForPortTest(ctx context.Context, ns string) bool {
 }
 
 func (s *SOH) waitForCustomTest(ctx context.Context, ns string) bool {
-	return runHostCheck(ctx, s, ns, hostCheck[customHostTest]{
+	return s.runHostCheck(ctx, ns, hostCheck[customHostTest]{
 		kind:    "test",
 		targets: s.md.CustomHostTests,
 		profile: func(p sohProfile) []customHostTest { return p.CustomTests },
@@ -759,11 +759,7 @@ func (s *SOH) waitForCPULoad(ctx context.Context, ns string) bool { //nolint:fun
 
 	// Only check for CPU load in hosts that have confirmed C2 availability.
 	for host := range s.c2Hosts {
-		wg.Add(1)
-
-		go func(host string) {
-			defer wg.Done()
-
+		wg.Go(func() {
 			node := s.nodes[host]
 			exec := `cat /proc/loadavg`
 
@@ -835,7 +831,7 @@ func (s *SOH) waitForCPULoad(ctx context.Context, ns string) bool { //nolint:fun
 
 			hostState.CPULoad = load
 			s.status[host] = hostState
-		}(host)
+		})
 	}
 
 	cancel := periodicallyNotify(ctx, logger, "waiting for CPU load details...", notifyInterval)

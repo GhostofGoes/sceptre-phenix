@@ -91,8 +91,7 @@ func TestCreate(t *testing.T) {
 		Size: "5G", Mirror: "http://us.archive.ubuntu.com/ubuntu", Packages: []string{"git"},
 	}
 
-	img := in
-	if err := image.Create(&img); err != nil {
+	if err := image.Create(new(in)); err != nil {
 		t.Fatalf("image.Create(%+v) error = %v", in, err)
 	}
 
@@ -110,8 +109,7 @@ func TestCreate(t *testing.T) {
 		t.Errorf("image.Create(web) stored spec mismatch (-want +got):\n%s", diff)
 	}
 
-	again := in
-	if err := image.Create(&again); !errors.Is(err, store.ErrExist) {
+	if err := image.Create(new(in)); !errors.Is(err, store.ErrExist) {
 		t.Errorf("image.Create(web) again error = %v, want %v", err, store.ErrExist)
 	}
 }
