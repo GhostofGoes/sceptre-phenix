@@ -19,6 +19,7 @@ import (
 	"phenix/store"
 	"phenix/types"
 	v1 "phenix/types/version/v1"
+	"phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/broker"
@@ -74,18 +75,11 @@ type RoleUpdate struct {
 	Count int      `json:"count"`
 }
 
-// decodeStrict decodes the JSON object of body into v, refusing unknown fields
-// and anything after the object.
+// decodeStrict decodes the JSON object of body into v, as
+// [util.DecodeJSONStrict] does. The error wraps errRoleRequest.
 func decodeStrict(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-
-	if err := dec.Decode(v); err != nil {
+	if err := util.DecodeJSONStrict(bytes.NewReader(body), v); err != nil {
 		return fmt.Errorf("%w: %w", errRoleRequest, err)
-	}
-
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%w: data after the JSON object", errRoleRequest)
 	}
 
 	return nil

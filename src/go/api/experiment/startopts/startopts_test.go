@@ -38,6 +38,7 @@ func TestDecode(t *testing.T) {
 		{name: "one end of the VLAN range", body: `{"vlanMax": 4094}`, want: startopts.Options{VLANMax: 4094}},
 		{name: "periodic runs", body: `{"honorRunPeriodically": true}`, want: startopts.Options{HonorRunPeriodically: new(true)}},
 		{name: "an unknown field", body: `{"dry_run": true}`, wantErr: startopts.ErrInvalid},
+		{name: "an option two times", body: `{"dryRun": true, "dryRun": false}`, wantErr: startopts.ErrInvalid},
 		{name: "a value of the wrong type", body: `{"dryRun": "yes"}`, wantErr: startopts.ErrInvalid},
 		{name: "a VLAN ID that is not a whole number", body: `{"vlanMin": 1.5}`, wantErr: startopts.ErrInvalid},
 		{name: "not an object", body: `[]`, wantErr: startopts.ErrInvalid},
