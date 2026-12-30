@@ -138,6 +138,11 @@ list. Anything else, even an empty value or a bare `?name`, gets `400`
 (`invalid_request`) with the accepted values. Leave a parameter out to get its
 default.
 
+## JSON Bodies
+
+A JSON body gets `400` (`invalid_request`) when it gives a field twice in one
+object, or when there is more after its JSON value.
+
 ## Downloads
 
 Single-file downloads (experiment files, disk images, files in a mounted VM,

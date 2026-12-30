@@ -25,6 +25,7 @@ import (
 	"phenix/api/capture"
 	"phenix/api/experiment"
 	"phenix/api/livecapture"
+	putil "phenix/util"
 	"phenix/util/file"
 	"phenix/util/plog"
 	"phenix/web/audit"
@@ -123,7 +124,7 @@ func CreateWebSharkCapture(w http.ResponseWriter, r *http.Request) error {
 		return weberror.New(http.StatusNotImplemented, "WebShark is not installed on this phēnix server")
 	}
 
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes)).Decode(&req)
+	err := putil.DecodeJSON(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes), &req)
 	if err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}

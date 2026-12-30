@@ -34,6 +34,12 @@ info:
     and a message that names the values it takes. An empty value and a bare
     `?name` are also refused. An absent parameter takes its default.
 
+    ## JSON request bodies
+
+    A JSON request body holds one JSON value. The server refuses with 400 a
+    body that gives a field two times in one object, or that has more after
+    its value.
+
     ## Versions
 
     Every response of an `/api/v1` route past authentication also carries
@@ -1582,10 +1588,11 @@ paths:
                 $ref: "#/components/schemas/Job"
         "400":
           description: >-
-            the body is not start options (an unknown field, a value of the
-            wrong type, or more than one JSON value), a VLAN ID is not from 1
-            to 4094, the VLAN range is not lowest first, or `dryRun` comes
-            with `honorRunPeriodically: true`. Or the start failed. For a
+            the body is not start options (an unknown field, a field given
+            two times, a value of the wrong type, or more than one JSON
+            value), a VLAN ID is not from 1 to 4094, the VLAN range is not
+            lowest first, or `dryRun` comes with
+            `honorRunPeriodically: true`. Or the start failed. For a
             missing disk image or CD-ROM image, a
             broken backing chain, or an image that qemu cannot open, the code
             is `broken_disks`. Then
@@ -1856,9 +1863,10 @@ paths:
                 $ref: "#/components/schemas/Job"
         "400":
           description: >-
-            the body is not restart options (an unknown
-            field, a value of the wrong type, or more than one JSON value), a
-            VLAN ID is not from 1 to 4094, the VLAN range is not lowest first,
+            the body is not restart options (an unknown field, a field given
+            two times, a value of the wrong type, or more than one JSON
+            value), a VLAN ID is not from 1 to 4094, the VLAN range is not
+            lowest first,
             or `dryRun` is `true`. Or the disk check refused the restart, and
             the experiment is still running: the code is `broken_disks` and
             `details.disks` lists each disk, as for a start. Or the start

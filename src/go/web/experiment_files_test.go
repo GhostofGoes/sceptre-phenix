@@ -303,6 +303,9 @@ func TestDecodeFilesRequest(t *testing.T) {
 		"not JSON":    {body: `not json`, wantErr: "invalid request body: "},
 		"not strings": {body: `{"paths":[1]}`, wantErr: "invalid request body: "},
 		"too large":   {body: tooLarge, wantErr: "invalid request body: http: request body too large"},
+		"a second value": {
+			body: `{"paths":["a.log"]} {}`, wantErr: "invalid request body: unexpected trailing content",
+		},
 	}
 
 	for name, tc := range tests {

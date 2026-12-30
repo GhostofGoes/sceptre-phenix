@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"phenix/api/vlan"
+	"phenix/util"
 	"phenix/util/freshness"
 	"phenix/util/plog"
 	"phenix/web/audit"
@@ -319,7 +320,7 @@ func CheckVLANs(w http.ResponseWriter, r *http.Request) error {
 
 	var p vlan.Proposal
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes)).Decode(&p); err != nil {
+	if err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes), &p); err != nil {
 		return weberror.NewWebError(err, "unable to parse the VLAN check request")
 	}
 
@@ -571,7 +572,7 @@ func PinExperimentVLANAlias(w http.ResponseWriter, r *http.Request) error {
 	role := middleware.RoleFromContext(r.Context())
 
 	return changeExperimentVLANs(w, r, func(name string) error {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes)).Decode(&body); err != nil {
+		if err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes), &body); err != nil {
 			return fmt.Errorf("%w: the body is not {\"id\": <VLAN ID>}: %w", vlan.ErrInvalid, err)
 		}
 
@@ -601,7 +602,7 @@ func SetExperimentVLANRange(w http.ResponseWriter, r *http.Request) error {
 	role := middleware.RoleFromContext(r.Context())
 
 	return changeExperimentVLANs(w, r, func(name string) error {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes)).Decode(&body); err != nil {
+		if err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxVLANRequestBytes), &body); err != nil {
 			return fmt.Errorf("%w: the body is not {\"min\": <ID>, \"max\": <ID>}: %w", vlan.ErrInvalid, err)
 		}
 

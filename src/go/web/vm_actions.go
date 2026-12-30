@@ -15,6 +15,7 @@ import (
 	"phenix/api/experiment"
 	"phenix/api/job"
 	"phenix/api/vm"
+	putil "phenix/util"
 	"phenix/util/common"
 	"phenix/util/mm"
 	"phenix/util/plog"
@@ -442,7 +443,7 @@ func RunVMActions(w http.ResponseWriter, r *http.Request) error {
 		req  vmActionsRequest
 	)
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes)).Decode(&req); err != nil {
+	if err := putil.DecodeJSON(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes), &req); err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
 

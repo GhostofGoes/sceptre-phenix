@@ -7,6 +7,7 @@ import (
 
 	"phenix/api/config"
 	"phenix/store"
+	"phenix/util"
 	"phenix/web/audit"
 	"phenix/web/middleware"
 	"phenix/web/weberror"
@@ -41,7 +42,7 @@ func DeleteConfigs(w http.ResponseWriter, r *http.Request) error {
 
 	var req configsDeleteRequest
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes)).Decode(&req); err != nil {
+	if err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes), &req); err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
 

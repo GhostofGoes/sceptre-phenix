@@ -13,6 +13,7 @@ import (
 
 	"phenix/api/runtimesettings"
 	"phenix/api/settings"
+	"phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/middleware"
@@ -74,7 +75,7 @@ func (sr settingsRoutes) SetSettings(w http.ResponseWriter, r *http.Request) err
 
 	s := &settings.Settings{} //nolint:exhaustruct // partial initialization
 
-	err = json.Unmarshal(body, s)
+	err = util.UnmarshalJSON(body, s)
 	if err != nil {
 		plog.Error(plog.TypeSystem, "Unmarshaling request body", "err", err)
 

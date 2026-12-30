@@ -15,6 +15,7 @@ import (
 
 	"phenix/api/experiment"
 	"phenix/api/job"
+	putil "phenix/util"
 	"phenix/util/file"
 	"phenix/util/freshness"
 	"phenix/util/mm"
@@ -65,7 +66,7 @@ func fileErrorStatus(err error) int {
 func decodeFilesRequest(w http.ResponseWriter, r *http.Request) ([]string, error) {
 	var req filesRequest
 
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes)).Decode(&req)
+	err := putil.DecodeJSON(http.MaxBytesReader(w, r.Body, maxFilesRequestBytes), &req)
 	if err != nil {
 		return nil, weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}

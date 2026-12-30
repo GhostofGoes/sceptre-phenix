@@ -26,6 +26,10 @@ func TestUpdateExperimentVLANs(t *testing.T) {
 		},
 		"unknown experiment": {name: "none", body: `{"EXP_1": 201}`, want: http.StatusNotFound},
 		"malformed body":     {name: "stopped", body: `["EXP_1"]`, want: http.StatusBadRequest},
+		"an alias given two times": {
+			name: "stopped", body: `{"EXP_1": 201, "EXP_1": 202}`, want: http.StatusBadRequest,
+			aliases: map[string]int{"EXP_1": 101, "EXP_2": 102},
+		},
 		"running experiment": {name: "running", body: `{"EXP_1": 201}`, want: http.StatusBadRequest},
 		"no aliases": {
 			name: "stopped", body: `{}`, want: http.StatusNoContent, aliases: map[string]int{"EXP_1": 101, "EXP_2": 102},

@@ -12,6 +12,7 @@ import (
 
 	"phenix/api/vm"
 	"phenix/types"
+	putil "phenix/util"
 	"phenix/util/mm"
 	"phenix/util/plog"
 	"phenix/web/audit"
@@ -112,7 +113,7 @@ func SetVMInterfaceQoS(w http.ResponseWriter, r *http.Request) error {
 
 	var req vmQoSRequest
 
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQoSBody)).Decode(&req); err != nil {
+	if err := putil.DecodeJSON(http.MaxBytesReader(w, r.Body, maxQoSBody), &req); err != nil {
 		return weberror.New(http.StatusBadRequest, "unable to parse the link quality: "+err.Error())
 	}
 

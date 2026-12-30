@@ -17,6 +17,7 @@ import (
 
 	"phenix/api/experiment"
 	"phenix/store"
+	"phenix/util"
 	"phenix/util/plog"
 	"phenix/web/audit"
 	"phenix/web/capability"
@@ -508,7 +509,7 @@ func CreateCaptureToken(w http.ResponseWriter, r *http.Request) error {
 		req captureTokenRequest
 	)
 
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes)).Decode(&req)
+	err := util.DecodeJSON(http.MaxBytesReader(w, r.Body, maxSharkRequestBytes), &req)
 	if err != nil {
 		return weberror.New(http.StatusBadRequest, "invalid request body: "+err.Error())
 	}
