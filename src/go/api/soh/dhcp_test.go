@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -124,28 +125,35 @@ func stateFailures(wg *mm.StateGroup) []bool {
 func TestWaitForDHCPTimesOutPerInterface(t *testing.T) { //nolint:paralleltest // replaces package globals
 	useDHCP(t, []string{"10.0.0.1"})
 
-	s := newSOH()
-	s.md.c2Timeout = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		s := newSOH()
+		s.md.c2Timeout = 20 * time.Millisecond
 
-	var (
-		wg    = new(mm.StateGroup)
-		ipsMu sync.Mutex
-	)
+		var (
+			wg    = new(mm.StateGroup)
+			ipsMu sync.Mutex
+			start = time.Now()
+		)
 
-	s.waitForDHCP(context.Background(), wg, &ipsMu, "exp", "host", []dhcpInterface{
-		{idx: 0, iface: &v1.Interface{NameF: "eth0", ProtoF: "dhcp"}},
-		{idx: 1, iface: &v1.Interface{NameF: "eth1", ProtoF: "dhcp"}},
-		{idx: 5, iface: &v1.Interface{NameF: "eth5", ProtoF: "dhcp"}},
-	}, time.Millisecond)
+		s.waitForDHCP(context.Background(), wg, &ipsMu, "exp", "host", []dhcpInterface{
+			{idx: 0, iface: &v1.Interface{NameF: "eth0", ProtoF: "dhcp"}},
+			{idx: 1, iface: &v1.Interface{NameF: "eth1", ProtoF: "dhcp"}},
+			{idx: 5, iface: &v1.Interface{NameF: "eth5", ProtoF: "dhcp"}},
+		}, time.Millisecond)
 
-	// eth0's success, then a timeout for each of the others
-	if diff := cmp.Diff([]bool{false, true, true}, stateFailures(wg)); diff != "" {
-		t.Errorf("waitForDHCP(host, eth0, eth1, eth5) states failed mismatch (-want +got):\n%s", diff)
-	}
+		if took := time.Since(start); took != s.md.c2Timeout {
+			t.Errorf("waitForDHCP(host, eth0, eth1, eth5) took %s, want %s", took, s.md.c2Timeout)
+		}
 
-	if wg.ErrCount != 2 {
-		t.Errorf("waitForDHCP(host, eth0, eth1, eth5) ErrCount = %d, want 2", wg.ErrCount)
-	}
+		// eth0's success, then a timeout for each of the others
+		if diff := cmp.Diff([]bool{false, true, true}, stateFailures(wg)); diff != "" {
+			t.Errorf("waitForDHCP(host, eth0, eth1, eth5) states failed mismatch (-want +got):\n%s", diff)
+		}
+
+		if wg.ErrCount != 2 {
+			t.Errorf("waitForDHCP(host, eth0, eth1, eth5) ErrCount = %d, want 2", wg.ErrCount)
+		}
+	})
 }
 
 // waitForDHCP records one error for each DHCP interface when minimega cannot

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -756,22 +757,31 @@ func TestRunPreflightOrder(t *testing.T) {
 // A check that times out is unavailable. Only the blocked check runs, so
 // machine load does not matter.
 func TestRunPreflightTimeout(t *testing.T) {
-	block := make(chan struct{})
-	t.Cleanup(func() { close(block) })
+	const timeout = 20 * time.Millisecond
 
-	report := RunPreflight(t.Context(), disksDocument(), PreflightRequest{
-		Checks:     []PreflightCheck{PreflightCapacity},
-		Experiment: "",
-		Timeout:    20 * time.Millisecond,
-	}, &fakePreflight{block: block})
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		t.Cleanup(func() { close(block) })
 
-	if len(report.Checks) != 1 {
-		t.Fatalf("RunPreflight checks = %v, want the capacity check", report.Checks)
-	}
+		start := time.Now()
 
-	if diff := unavailableDiff(report.Checks[0], "The check did not finish within 20ms."); diff != "" {
-		t.Errorf("RunPreflight capacity check that timed out mismatch (-want +got):\n%s", diff)
-	}
+		report := RunPreflight(t.Context(), disksDocument(), PreflightRequest{
+			Checks:     []PreflightCheck{PreflightCapacity},
+			Experiment: "",
+			Timeout:    timeout,
+		}, &fakePreflight{block: block})
+		if took := time.Since(start); took != timeout {
+			t.Errorf("RunPreflight took %s, want the timeout %s", took, timeout)
+		}
+
+		if len(report.Checks) != 1 {
+			t.Fatalf("RunPreflight checks = %v, want the capacity check", report.Checks)
+		}
+
+		if diff := unavailableDiff(report.Checks[0], "The check did not finish within 20ms."); diff != "" {
+			t.Errorf("RunPreflight capacity check that timed out mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestParsePreflightCheck(t *testing.T) {

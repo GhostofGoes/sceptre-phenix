@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -33,6 +34,8 @@ func lookPathIn(found map[string]string) func(string) (string, error) {
 func TestQemuImgCheck(t *testing.T) {
 	t.Parallel()
 
+	const timeout = 50 * time.Millisecond
+
 	version := func(context.Context, string) (string, error) { return "qemu-img version 8.2.2", nil }
 	broken := func(context.Context, string) (string, error) { return "", errors.New("exit status 1") }
 	hangs := func(ctx context.Context, _ string) (string, error) {
@@ -45,6 +48,7 @@ func TestQemuImgCheck(t *testing.T) {
 	tests := map[string]struct {
 		lookPath func(string) (string, error)
 		version  func(context.Context, string) (string, error)
+		took     time.Duration
 		want     doctorCheck
 	}{
 		"found": {lookPath: found, version: version, want: row("", doctorPass, "/usr/bin/qemu-img: qemu-img version 8.2.2")},
@@ -58,7 +62,7 @@ func TestQemuImgCheck(t *testing.T) {
 				"running /usr/bin/qemu-img --version: exit status 1 (phenix commits VMs to disk images with it)"),
 		},
 		"hangs": {
-			lookPath: found, version: hangs,
+			lookPath: found, version: hangs, took: timeout,
 			want: row("", doctorFail, "running /usr/bin/qemu-img --version: context deadline exceeded "+
 				"(phenix commits VMs to disk images with it)"),
 		},
@@ -68,10 +72,18 @@ func TestQemuImgCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := qemuImgCheck(t.Context(), 50*time.Millisecond, tc.lookPath, tc.version)
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("qemuImgCheck() mismatch (-want +got):\n%s", diff)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+
+				got := qemuImgCheck(t.Context(), timeout, tc.lookPath, tc.version)
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("qemuImgCheck() took %v, want %v", took, tc.took)
+				}
+
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("qemuImgCheck() mismatch (-want +got):\n%s", diff)
+				}
+			})
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -203,64 +204,73 @@ func withBuilderDisksWaiting(list func() ([]disk.Details, error), wait time.Dura
 // listing goes on alone, is not started again while it runs, and is then
 // kept for the next requests.
 func TestBuilderDiskListerStopsWaiting(t *testing.T) {
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-
 	for _, tt := range []struct {
 		name  string
-		ctx   context.Context //nolint:containedctx // the context of the request under test
-		wait  time.Duration
+		ended bool // the request ends before the wait passes
+		took  time.Duration
 		cause error
 	}{
-		{name: "the wait passes", ctx: t.Context(), wait: 20 * time.Millisecond, cause: context.DeadlineExceeded},
-		{name: "the request ends", ctx: canceled, wait: time.Hour, cause: context.Canceled},
+		{name: "the wait passes", ended: false, took: time.Hour, cause: context.DeadlineExceeded},
+		{name: "the request ends", ended: true, took: 0, cause: context.Canceled},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			hung := newBuilderHungDisks(t)
-			lister := newBuilderDiskLister(hung.source, time.Now, tt.wait)
+			synctest.Test(t, func(t *testing.T) {
+				hung := newBuilderHungDisks(t)
+				lister := newBuilderDiskLister(hung.source, time.Now, time.Hour)
 
-			for i := range 3 {
-				images, err := lister.images(tt.ctx)
-				if !errors.Is(err, errBuilderDiskListWait) || !errors.Is(err, tt.cause) {
-					t.Errorf("images() call %d of a hung listing error = %v, want %v and %v", i, err, errBuilderDiskListWait, tt.cause)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				if tt.ended {
+					cancel()
 				}
 
-				if images != nil {
-					t.Errorf("images() call %d of a hung listing = %v, want nil", i, images)
+				for i := range 3 {
+					start := time.Now()
+
+					images, err := lister.images(ctx)
+					if !errors.Is(err, errBuilderDiskListWait) || !errors.Is(err, tt.cause) {
+						t.Errorf("images() call %d of a hung listing error = %v, want %v and %v", i, err, errBuilderDiskListWait, tt.cause)
+					}
+
+					if took := time.Since(start); took != tt.took {
+						t.Errorf("images() call %d of a hung listing took %v, want %v", i, took, tt.took)
+					}
+
+					if images != nil {
+						t.Errorf("images() call %d of a hung listing = %v, want nil", i, images)
+					}
 				}
-			}
 
-			lister.mu.Lock()
-			listing := lister.running
-			lister.mu.Unlock()
+				lister.mu.Lock()
+				listing := lister.running
+				lister.mu.Unlock()
 
-			if listing == nil {
-				t.Fatal("no listing runs after the requests stopped waiting, want the hung one")
-			}
+				if listing == nil {
+					t.Fatal("no listing runs after the requests stopped waiting, want the hung one")
+				}
 
-			hung.release()
-			<-listing.done
+				hung.release()
+				// the bubble also fails if the goroutine of the listing does not end
+				<-listing.done
 
-			if got := hung.calls.Load(); got != 1 {
-				t.Errorf("3 images() calls during a hung listing listed the images %d times, want once", got)
-			}
+				if got := hung.calls.Load(); got != 1 {
+					t.Errorf("3 images() calls during a hung listing listed the images %d times, want once", got)
+				}
 
-			if got := waitGoroutines("(*builderDiskLister).list", "goroutine ", func(n int) bool { return n == 0 }); got != 0 {
-				t.Errorf("%d listing goroutines remain after the listing ended, want none", got)
-			}
+				images, err := lister.images(t.Context())
+				if err != nil {
+					t.Errorf("images() after the late listing error: %v", err)
+				}
 
-			images, err := lister.images(t.Context())
-			if err != nil {
-				t.Errorf("images() after the late listing error: %v", err)
-			}
+				if diff := cmp.Diff([]disk.Details{{Name: "base.qc2"}}, images); diff != "" {
+					t.Errorf("images() after the late listing mismatch (-want +got):\n%s", diff)
+				}
 
-			if diff := cmp.Diff([]disk.Details{{Name: "base.qc2"}}, images); diff != "" {
-				t.Errorf("images() after the late listing mismatch (-want +got):\n%s", diff)
-			}
-
-			if got := hung.calls.Load(); got != 1 {
-				t.Errorf("after the late listing, the images were listed %d times, want the late listing reused", got)
-			}
+				if got := hung.calls.Load(); got != 1 {
+					t.Errorf("after the late listing, the images were listed %d times, want the late listing reused", got)
+				}
+			})
 		})
 	}
 }
@@ -299,70 +309,89 @@ func TestBuilderRoutesGoOnWithoutTheDiskListing(t *testing.T) {
 	const wait = 20 * time.Millisecond
 
 	t.Run("publish dry run", func(t *testing.T) {
-		hung := newBuilderHungDisks(t)
-		harness, draft := imagedPreview(t, func(api *builderAPI) {
-			withBuilderDisksWaiting(hung.source, wait)(api)
-		})
+		synctest.Test(t, func(t *testing.T) {
+			hung := newBuilderHungDisks(t)
+			harness, draft := imagedPreview(t, func(api *builderAPI) {
+				withBuilderDisksWaiting(hung.source, wait)(api)
+			})
 
-		recorder, preview := previewBuilderDraft(t, harness, draft, nil,
-			`{"mode":"topology","topology":{"name":"imaged","action":"update"},"dryRun":true}`)
-		if recorder.Code != http.StatusOK || preview.Changes == nil {
-			t.Fatalf("dry run of imaged = %d %s, want %d with changes", recorder.Code, recorder.Body, http.StatusOK)
-		}
+			start := time.Now()
 
-		for _, image := range preview.Changes.Images {
-			if image.OnServer != nil {
-				t.Errorf("dry run of imaged: image %s onServer = %t, want null", image.Name, *image.OnServer)
+			recorder, preview := previewBuilderDraft(t, harness, draft, nil,
+				`{"mode":"topology","topology":{"name":"imaged","action":"update"},"dryRun":true}`)
+			if recorder.Code != http.StatusOK || preview.Changes == nil {
+				t.Fatalf("dry run of imaged = %d %s, want %d with changes", recorder.Code, recorder.Body, http.StatusOK)
 			}
-		}
 
-		if len(preview.Changes.Images) == 0 {
-			t.Error("dry run of imaged: no images, want each image of the topology")
-		}
+			if took := time.Since(start); took != wait {
+				t.Errorf("dry run of imaged took %v, want the wait for the disk listing, %v", took, wait)
+			}
+
+			for _, image := range preview.Changes.Images {
+				if image.OnServer != nil {
+					t.Errorf("dry run of imaged: image %s onServer = %t, want null", image.Name, *image.OnServer)
+				}
+			}
+
+			if len(preview.Changes.Images) == 0 {
+				t.Error("dry run of imaged: no images, want each image of the topology")
+			}
+		})
 	})
 
 	t.Run("package resolve", func(t *testing.T) {
-		hung := newBuilderHungDisks(t)
-		harness := newBuilderResolveHarnessWith(t, hung.source)
-		harness.reroute(withBuilderDisksWaiting(hung.source, wait),
-			withBuilderApps(func() []string { return []string{"pkg-app", "ntp"} }))
+		synctest.Test(t, func(t *testing.T) {
+			hung := newBuilderHungDisks(t)
+			harness := newBuilderResolveHarnessWith(t, hung.source)
+			harness.reroute(withBuilderDisksWaiting(hung.source, wait),
+				withBuilderApps(func() []string { return []string{"pkg-app", "ntp"} }))
 
-		status, dependencies := resolveBuilderPackage(t, harness, nil, builderResolvePackage(t, harness))
-		if status != http.StatusOK {
-			t.Fatalf("POST /builder/package/resolve: status = %d, want %d", status, http.StatusOK)
-		}
+			body := builderResolvePackage(t, harness)
+			start := time.Now()
 
-		for _, name := range []string{"image//phenix/images/" + builderPackageImage, "image/gone.qc2"} {
-			got := dependencies[name]
-			if got.Status != builderDependencyUnknown || !strings.HasPrefix(got.Detail, builderDisksUnlisted) {
-				t.Errorf("POST /builder/package/resolve: %s = %s %q, want %s %q",
-					name, got.Status, got.Detail, builderDependencyUnknown, builderDisksUnlisted)
+			status, dependencies := resolveBuilderPackage(t, harness, nil, body)
+			if status != http.StatusOK {
+				t.Fatalf("POST /builder/package/resolve: status = %d, want %d", status, http.StatusOK)
 			}
-		}
+
+			if took := time.Since(start); took != wait {
+				t.Errorf("POST /builder/package/resolve took %v, want the wait for the disk listing, %v", took, wait)
+			}
+
+			for _, name := range []string{"image//phenix/images/" + builderPackageImage, "image/gone.qc2"} {
+				got := dependencies[name]
+				if got.Status != builderDependencyUnknown || !strings.HasPrefix(got.Detail, builderDisksUnlisted) {
+					t.Errorf("POST /builder/package/resolve: %s = %s %q, want %s %q",
+						name, got.Status, got.Detail, builderDependencyUnknown, builderDisksUnlisted)
+				}
+			}
+		})
 	})
 
 	t.Run("preflight disks check", func(t *testing.T) {
-		var hostReads atomic.Int32
+		synctest.Test(t, func(t *testing.T) {
+			var hostReads atomic.Int32
 
-		hung := newBuilderHungDisks(t)
-		harness, draft := preflightFixture(t, &hostReads)
-		harness.reroute(withBuilderPreflightSources(preflightSources(&hostReads)),
-			withBuilderDisksWaiting(hung.source, wait))
+			hung := newBuilderHungDisks(t)
+			harness, draft := preflightFixture(t, &hostReads)
+			harness.reroute(withBuilderPreflightSources(preflightSources(&hostReads)),
+				withBuilderDisksWaiting(hung.source, wait))
 
-		report := preflightReport(t, postBuilderPreflight(harness, draft, nil, `{"checks":["disks"]}`))
-		disks := preflightResultOf(t, report, bapi.PreflightDisks)
+			report := preflightReport(t, postBuilderPreflight(harness, draft, nil, `{"checks":["disks"]}`))
+			disks := preflightResultOf(t, report, bapi.PreflightDisks)
 
-		want := bapi.PreflightResult{
-			Name:    bapi.PreflightDisks,
-			Status:  bapi.PreflightUnavailable,
-			Summary: "The server did not list its disk images in time.",
-			Issues: []bdoc.Issue{
-				bdoc.NewIssue(bdoc.CodePreflightUnavailable, "", "the server did not list its disk images in time"),
-			},
-		}
-		if diff := cmp.Diff(want, disks); diff != "" {
-			t.Errorf("POST preflight: disks check mismatch (-want +got):\n%s", diff)
-		}
+			want := bapi.PreflightResult{
+				Name:    bapi.PreflightDisks,
+				Status:  bapi.PreflightUnavailable,
+				Summary: "The server did not list its disk images in time.",
+				Issues: []bdoc.Issue{
+					bdoc.NewIssue(bdoc.CodePreflightUnavailable, "", "the server did not list its disk images in time"),
+				},
+			}
+			if diff := cmp.Diff(want, disks); diff != "" {
+				t.Errorf("POST preflight: disks check mismatch (-want +got):\n%s", diff)
+			}
+		})
 	})
 }
 

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -138,7 +139,10 @@ const doctorTestOptions = `{"bridge-mode":"manual","deploy-mode":"no-headnode","
 func TestServerChecks(t *testing.T) {
 	t.Parallel()
 
-	const socket = "/run/phenix.sock"
+	const (
+		socket  = "/run/phenix.sock"
+		timeout = 50 * time.Millisecond
+	)
 
 	hung := doctorServer(func(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
@@ -158,6 +162,7 @@ func TestServerChecks(t *testing.T) {
 		client         func(string, time.Duration) *http.Client
 		mode           os.FileMode // of the file at socket; 0 is none
 		bridge, deploy string
+		took           time.Duration
 		want           []doctorCheck
 		wantUp         bool // a phenix ui answered
 	}{
@@ -200,7 +205,7 @@ func TestServerChecks(t *testing.T) {
 				"this user cannot connect to /run/phenix.sock: dial unix: connect: permission denied")},
 		},
 		"no answer": {
-			socket: socket, client: hung,
+			socket: socket, client: hung, took: timeout,
 			want: []doctorCheck{row("", doctorWarn, "phenix ui on /run/phenix.sock did not answer within 50ms")},
 		},
 		"refused": {
@@ -245,22 +250,30 @@ func TestServerChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			lstat := func(string) (os.FileInfo, error) {
-				if tc.mode == 0 {
-					return nil, os.ErrNotExist
+			synctest.Test(t, func(t *testing.T) {
+				lstat := func(string) (os.FileInfo, error) {
+					if tc.mode == 0 {
+						return nil, os.ErrNotExist
+					}
+
+					return doctorEnvMode{FileInfo: nil, mode: tc.mode}, nil
 				}
 
-				return doctorEnvMode{FileInfo: nil, mode: tc.mode}, nil
-			}
+				start := time.Now()
 
-			got, up := serverChecks(t.Context(), tc.socket, 50*time.Millisecond, tc.client, lstat, tc.bridge, tc.deploy)
-			if diff := cmp.Diff(tc.want, got); diff != "" {
-				t.Errorf("serverChecks() mismatch (-want +got):\n%s", diff)
-			}
+				got, up := serverChecks(t.Context(), tc.socket, timeout, tc.client, lstat, tc.bridge, tc.deploy)
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("serverChecks() took %v, want %v", took, tc.took)
+				}
 
-			if up != tc.wantUp {
-				t.Errorf("serverChecks() answered = %t, want %t", up, tc.wantUp)
-			}
+				if diff := cmp.Diff(tc.want, got); diff != "" {
+					t.Errorf("serverChecks() mismatch (-want +got):\n%s", diff)
+				}
+
+				if up != tc.wantUp {
+					t.Errorf("serverChecks() answered = %t, want %t", up, tc.wantUp)
+				}
+			})
 		})
 	}
 }
@@ -505,26 +518,28 @@ func TestMinimegaEnvChecks(t *testing.T) {
 func TestMinimegaEnvChecksNoArgs(t *testing.T) {
 	t.Parallel()
 
+	const timeout = 50 * time.Millisecond
+
 	dir := newDoctorTestDir(t)
-	hung := make(chan struct{})
-	t.Cleanup(func() { close(hung) })
 
 	tests := map[string]struct {
-		run  minimegaRunner
+		run  func(hung <-chan struct{}) ([]*minicli.Response, error)
+		took time.Duration
 		want string
 	}{
 		"old minimega": {
-			run: func(string, string, time.Duration) ([]*minicli.Response, error) {
+			run: func(<-chan struct{}) ([]*minicli.Response, error) {
 				return nil, errors.New("invalid command")
 			},
 			want: "minimega did not give its flags (args): invalid command",
 		},
 		"empty answer": {
-			run:  func(string, string, time.Duration) ([]*minicli.Response, error) { return nil, nil },
+			run:  func(<-chan struct{}) ([]*minicli.Response, error) { return nil, nil },
 			want: "minimega's answer to args holds no flags",
 		},
 		"hangs": {
-			run:  func(string, string, time.Duration) ([]*minicli.Response, error) { <-hung; return nil, nil },
+			run:  func(hung <-chan struct{}) ([]*minicli.Response, error) { <-hung; return nil, nil },
+			took: timeout,
 			want: "minimega did not give its flags (args) within 50ms",
 		},
 	}
@@ -533,18 +548,30 @@ func TestMinimegaEnvChecksNoArgs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			in := fakeDoctorInput(dir, nil)
-			in.minimega, in.timeout = tc.run, 50*time.Millisecond
-			in.found = &doctorFound{minimegaUp: true, minimegaArgs: nil}
+			synctest.Test(t, func(t *testing.T) {
+				hung := make(chan struct{})
+				defer close(hung)
 
-			want := []doctorCheck{row("", doctorWarn, tc.want)}
-			if diff := cmp.Diff(want, minimegaEnvChecks(t.Context(), in)); diff != "" {
-				t.Errorf("minimegaEnvChecks() mismatch (-want +got):\n%s", diff)
-			}
+				in := fakeDoctorInput(dir, nil)
+				in.minimega = func(string, string, time.Duration) ([]*minicli.Response, error) { return tc.run(hung) }
+				in.timeout = timeout
+				in.found = &doctorFound{minimegaUp: true, minimegaArgs: nil}
 
-			if got := minimegaEnvHint(row(name, doctorWarn, tc.want)); !strings.HasPrefix(got, "run minimega 3.0") {
-				t.Errorf("minimegaEnvHint() = %q, want the args hint", got)
-			}
+				start := time.Now()
+
+				want := []doctorCheck{row("", doctorWarn, tc.want)}
+				if diff := cmp.Diff(want, minimegaEnvChecks(t.Context(), in)); diff != "" {
+					t.Errorf("minimegaEnvChecks() mismatch (-want +got):\n%s", diff)
+				}
+
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("minimegaEnvChecks() took %v, want %v", took, tc.took)
+				}
+
+				if got := minimegaEnvHint(row(name, doctorWarn, tc.want)); !strings.HasPrefix(got, "run minimega 3.0") {
+					t.Errorf("minimegaEnvHint() = %q, want the args hint", got)
+				}
+			})
 		})
 	}
 }
@@ -622,27 +649,35 @@ func TestRunMinimegaAt(t *testing.T) {
 func TestBoundedCall(t *testing.T) {
 	t.Parallel()
 
-	hung := make(chan struct{})
-	t.Cleanup(func() { close(hung) })
+	synctest.Test(t, func(t *testing.T) {
+		hung := make(chan struct{})
+		t.Cleanup(func() { close(hung) })
 
-	answer := []*minicli.Response{{Host: "mm1", Response: "7"}}
-	answers := func() ([]*minicli.Response, error) { return answer, nil }
-	hangs := func() ([]*minicli.Response, error) { <-hung; return nil, nil }
+		answer := []*minicli.Response{{Host: "mm1", Response: "7"}}
+		answers := func() ([]*minicli.Response, error) { return answer, nil }
+		hangs := func() ([]*minicli.Response, error) { <-hung; return nil, nil }
 
-	if got, err := boundedCall(t.Context(), time.Second, answers); err != nil || len(got) != 1 || got[0] != answer[0] {
-		t.Errorf("boundedCall(answers) = %v, %v, want the answer", got, err)
-	}
+		if got, err := boundedCall(t.Context(), time.Second, answers); err != nil || len(got) != 1 || got[0] != answer[0] {
+			t.Errorf("boundedCall(answers) = %v, %v, want the answer", got, err)
+		}
 
-	if _, err := boundedCall(t.Context(), 10*time.Millisecond, hangs); !errors.Is(err, errNoAnswer) {
-		t.Errorf("boundedCall(hangs) error = %v, want errNoAnswer", err)
-	}
+		start := time.Now()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+		_, err := boundedCall(t.Context(), 10*time.Millisecond, hangs)
+		if took := time.Since(start); !errors.Is(err, errNoAnswer) || took != 10*time.Millisecond {
+			t.Errorf("boundedCall(hangs) error = %v after %v, want errNoAnswer after 10ms", err, took)
+		}
 
-	if _, err := boundedCall(ctx, time.Minute, hangs); !errors.Is(err, errNoAnswer) {
-		t.Errorf("boundedCall(canceled) error = %v, want errNoAnswer", err)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		start = time.Now()
+
+		_, err = boundedCall(ctx, time.Minute, hangs)
+		if took := time.Since(start); !errors.Is(err, errNoAnswer) || took != 0 {
+			t.Errorf("boundedCall(canceled) error = %v after %v, want errNoAnswer at once", err, took)
+		}
+	})
 }
 
 // A failed request names its cause, with or without the [url.Error] the client

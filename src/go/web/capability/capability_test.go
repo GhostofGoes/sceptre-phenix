@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -251,24 +252,34 @@ func TestExpiry(t *testing.T) {
 	}
 
 	// the grant ends at Expires without being used again
-	r = New(10, 10, nil)
-	g = viewGrant(newClock())
-	g.Expires = time.Now().Add(20 * time.Millisecond)
-	g = r.Mint("t", g)
+	synctest.Test(t, func(t *testing.T) {
+		r := New(10, 10, nil)
 
-	select {
-	case <-g.Done:
-	case <-time.After(5 * time.Second):
-		t.Error("Done is still open 5s after Expires, want it closed")
-	}
+		g := viewGrant(newClock())
+		g.Expires = time.Now().Add(time.Hour)
+		g = r.Mint("t", g)
 
-	r.mu.Lock()
-	n := len(r.grants)
-	r.mu.Unlock()
+		time.Sleep(time.Hour - time.Nanosecond)
 
-	if n != 0 {
-		t.Errorf("%d grants kept after expiry, want 0", n)
-	}
+		if isDone(g) {
+			t.Error("Done is closed before Expires, want it open")
+		}
+
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+
+		if !isDone(g) {
+			t.Error("Done is still open at Expires, want it closed")
+		}
+
+		r.mu.Lock()
+		n := len(r.grants)
+		r.mu.Unlock()
+
+		if n != 0 {
+			t.Errorf("%d grants kept after expiry, want 0", n)
+		}
+	})
 }
 
 func TestUseBy(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -728,29 +729,50 @@ func TestNotificationsThrottleProgress(t *testing.T) {
 func TestThrottledProgressIsSentLater(t *testing.T) {
 	t.Parallel()
 
-	var (
-		n       = new(recorder)
-		r       = newTestRegistry(t, WithNotifier(n.notify), WithNotifyInterval(20*time.Millisecond))
-		release = make(chan struct{})
-	)
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			n       = new(recorder)
+			r       = newTestRegistry(t, WithNotifier(n.notify))
+			release = make(chan struct{})
+		)
 
-	started, err := r.Start(Spec{Kind: "test", Owner: "alice", Run: func(_ context.Context, run *Run) error {
-		run.AddBytes(1)
-		run.AddBytes(1)
-		<-release
+		started, err := r.Start(Spec{Kind: "test", Owner: "alice", Run: func(_ context.Context, run *Run) error {
+			run.AddBytes(1)
+			run.AddBytes(1)
+			<-release
 
-		return nil
-	}})
-	if err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
+			return nil
+		}})
+		if err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
 
-	defer close(release)
+		defer close(release)
 
-	polltest.Until(t, "the held back progress update is sent", func() bool {
-		got := n.of(started.ID)
+		sent := func() []int64 {
+			synctest.Wait()
 
-		return len(got) > 0 && got[len(got)-1].Progress.Bytes == 2
+			jobs := n.of(started.ID)
+			sent := make([]int64, len(jobs))
+
+			for i, j := range jobs {
+				sent[i] = j.Progress.Bytes
+			}
+
+			return sent
+		}
+
+		time.Sleep(NotifyInterval - time.Nanosecond)
+
+		if diff := cmp.Diff([]int64{0}, sent()); diff != "" {
+			t.Errorf("notified Progress.Bytes before the interval passes mismatch (-want +got):\n%s", diff)
+		}
+
+		time.Sleep(time.Nanosecond)
+
+		if diff := cmp.Diff([]int64{0, 2}, sent()); diff != "" {
+			t.Errorf("notified Progress.Bytes once the interval passes mismatch (-want +got):\n%s", diff)
+		}
 	})
 }
 

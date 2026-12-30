@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -202,27 +203,32 @@ func TestRunChecksBoundsC2Probes(t *testing.T) { //nolint:paralleltest // replac
 		"CPU load, two at once": {md: map[string]any{"c2Concurrency": 2}, run: map[string]any{"checks": "cpu-load"}, limit: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			exp := sohExperiment(t, tc.md, nodes)
-			fake := newInFlight(3)
+			synctest.Test(t, func(t *testing.T) {
+				// a probe that runChecks left running ends in this time; a blocked one would stop the test binary
+				defer time.Sleep(time.Minute)
 
-			useSOHMM(t, fake.answer)
+				exp := sohExperiment(t, tc.md, nodes)
+				fake := newInFlight(3)
 
-			s := newSOH(withRetryDelay(time.Millisecond))
-			if err := s.decodeMetadata(exp); err != nil {
-				t.Fatalf("decodeMetadata(exp) error = %v", err)
-			}
+				useSOHMM(t, fake.answer)
 
-			if err := s.runChecks(app.SetContextMetadata(t.Context(), tc.run), exp); err != nil {
-				t.Fatalf("runChecks(%v) error = %v", tc.run, err)
-			}
+				s := newSOH(withRetryDelay(time.Millisecond))
+				if err := s.decodeMetadata(exp); err != nil {
+					t.Fatalf("decodeMetadata(exp) error = %v", err)
+				}
 
-			if got := fake.started.Load(); got != 3 {
-				t.Errorf("runChecks(%v) sent %d probes, want 3", tc.run, got)
-			}
+				if err := s.runChecks(app.SetContextMetadata(t.Context(), tc.run), exp); err != nil {
+					t.Fatalf("runChecks(%v) error = %v", tc.run, err)
+				}
 
-			if most := fake.most.Load(); most > tc.limit {
-				t.Errorf("runChecks(%v) ran %d probes at one time, want at most %d", tc.run, most, tc.limit)
-			}
+				if got := fake.started.Load(); got != 3 {
+					t.Errorf("runChecks(%v) sent %d probes, want 3", tc.run, got)
+				}
+
+				if most := fake.most.Load(); most != tc.limit {
+					t.Errorf("runChecks(%v) ran at most %d probes at one time, want %d", tc.run, most, tc.limit)
+				}
+			})
 		})
 	}
 }
@@ -235,34 +241,39 @@ func TestCustomProbesUseTheLimiter(t *testing.T) { //nolint:paralleltest // repl
 		t.Fatalf("os.MkdirAll(exp) error = %v", err)
 	}
 
-	for name, probe := range map[string]func(*SOH, *mm.StateGroup, int){
-		"custom test": func(s *SOH, wg *mm.StateGroup, i int) {
+	// minimega is asked for its files directory here: a bubble cannot wait for a network connection
+	_ = mm.GetMMFullPath("")
+
+	for name, probe := range map[string]func(context.Context, *SOH, *mm.StateGroup, int){
+		"custom test": func(ctx context.Context, s *SOH, wg *mm.StateGroup, i int) {
 			test := customHostTest{Name: fmt.Sprint("t", i), TestScript: "echo ok", TestStdout: "ok"}
-			s.customTest(t.Context(), wg, "exp", sohNode("web", "linux"), test)
+			s.customTest(ctx, wg, "exp", sohNode("web", "linux"), test)
 		},
-		"custom reachability": func(s *SOH, wg *mm.StateGroup, i int) {
-			s.connTest(t.Context(), wg, "exp", "web", "10.0.0.2", "tcp", 80+i, 0, "")
+		"custom reachability": func(ctx context.Context, s *SOH, wg *mm.StateGroup, i int) {
+			s.connTest(ctx, wg, "exp", "web", "10.0.0.2", "tcp", 80+i, 0, "")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := newInFlight(3)
+			synctest.Test(t, func(t *testing.T) {
+				fake := newInFlight(3)
 
-			useSOHMM(t, fake.answer)
+				useSOHMM(t, fake.answer)
 
-			s := newSOH()
-			s.limiter = mm.NewC2Limiter(1)
+				s := newSOH()
+				s.limiter = mm.NewC2Limiter(1)
 
-			wg := new(mm.StateGroup)
+				wg := new(mm.StateGroup)
 
-			for i := range 3 {
-				probe(s, wg, i)
-			}
+				for i := range 3 {
+					probe(t.Context(), s, wg, i)
+				}
 
-			wg.Wait()
+				wg.Wait()
 
-			if most := fake.most.Load(); most != 1 || fake.started.Load() != 3 {
-				t.Errorf("%d %s probes ran at most %d at one time, want 3 probes, 1 at a time", fake.started.Load(), name, most)
-			}
+				if most := fake.most.Load(); most != 1 || fake.started.Load() != 3 {
+					t.Errorf("%d %s probes ran at most %d at one time, want 3 probes, 1 at a time", fake.started.Load(), name, most)
+				}
+			})
 		})
 	}
 }

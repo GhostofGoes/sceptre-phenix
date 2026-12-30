@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -290,40 +291,46 @@ func TestBuilderSweepEvery(t *testing.T) {
 		t.Fatalf("CreateRecord returned error: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
-	// The sweep at start keeps the orphan, which is too recent. The sweep
-	// lists the topologies from its own goroutine, so it gets a list of its
-	// own.
-	_, err := newBuilderAPI(
-		withBuilderService(harness.service),
-		withBuilderConfigs(
-			func(string) (store.Configs, error) { return store.Configs{}, nil },
-			func(string) (*store.Config, error) { return nil, store.ErrNotExist },
-		),
-		withBuilderTemplateFiles(""),
-		withBuilderSweep(ctx, time.Millisecond),
-	)
-	if err != nil {
-		t.Fatalf("newBuilderAPI returned error: %v", err)
-	}
-
-	if got := harness.store.Count(bapi.NamespaceContent); got != 1 {
-		t.Fatalf("content after the sweep at start = %d records, want the recent orphan kept", got)
-	}
-
-	clock.Add(int64(2 * bapi.OrphanGracePeriod / time.Second))
-
-	deadline := time.Now().Add(10 * time.Second)
-
-	for harness.store.Count(bapi.NamespaceContent) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep did not remove the orphaned content within 10s")
+		// The sweep at start keeps the orphan, which is too recent. The sweep
+		// lists the topologies from its own goroutine, so it gets a list of its
+		// own.
+		_, err := newBuilderAPI(
+			withBuilderService(harness.service),
+			withBuilderConfigs(
+				func(string) (store.Configs, error) { return store.Configs{}, nil },
+				func(string) (*store.Config, error) { return nil, store.ErrNotExist },
+			),
+			withBuilderTemplateFiles(""),
+			withBuilderSweep(ctx, builderSweepEvery),
+		)
+		if err != nil {
+			t.Fatalf("newBuilderAPI returned error: %v", err)
 		}
 
-		time.Sleep(time.Millisecond)
-	}
+		if got := harness.store.Count(bapi.NamespaceContent); got != 1 {
+			t.Fatalf("content after the sweep at start = %d records, want the recent orphan kept", got)
+		}
+
+		clock.Add(int64(2 * bapi.OrphanGracePeriod / time.Second))
+
+		time.Sleep(builderSweepEvery - time.Nanosecond)
+		synctest.Wait()
+
+		if got := harness.store.Count(bapi.NamespaceContent); got != 1 {
+			t.Errorf("content just before the first tick = %d records, want the orphan kept", got)
+		}
+
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+
+		if got := harness.store.Count(bapi.NamespaceContent); got != 0 {
+			t.Errorf("content after the first tick = %d records, want the orphan removed", got)
+		}
+	})
 }
 
 // TestBuilderSweepEveryStops returns from the sweep when its context ends.
