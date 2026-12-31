@@ -183,6 +183,7 @@ func TestExecRefuses(t *testing.T) { //nolint:paralleltest // shares the fake mi
 		vm      string
 		argv    []string
 		stopped bool
+		dryRun  bool
 		active  bool
 		wantErr error
 	}{
@@ -190,6 +191,7 @@ func TestExecRefuses(t *testing.T) { //nolint:paralleltest // shares the fake mi
 		{name: "a redirect", vm: "vm1", argv: []string{"stdout=x", "y"}, active: true, wantErr: vm.ErrExecCommand},
 		{name: "no command", vm: "vm1", argv: nil, active: true, wantErr: vm.ErrExecCommand},
 		{name: "a stopped experiment", vm: "vm1", argv: []string{"ls"}, stopped: true, active: true, wantErr: vm.ErrExperimentNotRunning},
+		{name: "a dry run", vm: "vm1", argv: []string{"ls"}, dryRun: true, active: true, wantErr: vm.ErrExperimentNotRunning},
 		{name: "an unknown VM", vm: "vm9", argv: []string{"ls"}, active: true, wantErr: mm.ErrVMNotFound},
 		{name: "no miniccc", vm: "vm1", argv: []string{"ls"}, active: false, wantErr: vm.ErrC2NotActive},
 	} {
@@ -199,6 +201,10 @@ func TestExecRefuses(t *testing.T) { //nolint:paralleltest // shares the fake mi
 
 			if test.stopped {
 				useExperiment(t, "", vmNode("vm1"))
+			}
+
+			if test.dryRun {
+				useExperiment(t, dryRunTime, vmNode("vm1"))
 			}
 
 			_, err := vm.Exec(context.Background(), testExp, test.vm, test.argv, time.Minute)

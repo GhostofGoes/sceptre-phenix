@@ -83,6 +83,28 @@ func (h Hosts) FindHostByName(name string) *Host {
 	return nil
 }
 
+// OwnName returns the name minimega has for the host that name names, by that name or by its Name, which lacks the
+// hostname suffixes. It returns name as it is when it names no host of h, or more than one.
+func (h Hosts) OwnName(name string) string {
+	var owns []string
+
+	for _, host := range h {
+		if host.OwnName == name {
+			return name
+		}
+
+		if host.Name == name && host.OwnName != "" {
+			owns = append(owns, host.OwnName)
+		}
+	}
+
+	if len(owns) != 1 {
+		return name
+	}
+
+	return owns[0]
+}
+
 func (h Hosts) IncrHostVMs(name string, incr int) error {
 	for idx, host := range h {
 		if host.Name == name {
@@ -128,6 +150,7 @@ type Cluster struct {
 
 type Host struct {
 	Name        string     `json:"name"`
+	OwnName     string     `json:"-"                   yaml:"-"` // the name minimega has for the host, with the suffixes Name lacks
 	CPUs        int        `json:"cpus"`
 	CPUCommit   int        `json:"cpucommit"`
 	Load        []string   `json:"load"`
@@ -360,6 +383,13 @@ type NamespaceCapture struct {
 	VLANs                                         []string
 	Size                                          int64
 	Streams                                       []CaptureStream
+}
+
+// VMLaunch is how minimega launched a VM.
+type VMLaunch struct {
+	Host   string // the cluster host the VM is on
+	Failed bool   // whether the VM is in the ERROR state, as when QEMU exits at its launch
+	Reason string // why it failed, as minimega recorded it, or ""
 }
 
 // Running reports whether minimega still records the capture.

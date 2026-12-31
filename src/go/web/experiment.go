@@ -319,7 +319,7 @@ type observedVMs struct {
 // stale, while the read goes on (see experimentVMReads). It asks nothing
 // about an experiment that is not running.
 func listExperimentVMs(ctx context.Context, exp types.Experiment) ([]mm.VM, freshness.Observation) {
-	if !exp.Running() {
+	if !exp.Launched() {
 		return vm.ListForObserved(ctx, &exp)
 	}
 

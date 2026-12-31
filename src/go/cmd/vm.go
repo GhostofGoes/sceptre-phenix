@@ -243,14 +243,16 @@ func vmMatchesAnyLabel(vmInfo mm.VM, labels []string) (bool, error) {
 	return false, nil
 }
 
+// listVMsByLabel returns the experiment's VMs that match labels, and vm.List's
+// error wrapping vm.ErrPartialList with them.
 func listVMsByLabel(expName string, labels []string) ([]mm.VM, error) {
-	allVMs, err := vm.List(context.Background(), expName)
-	if err != nil {
-		return nil, err
+	allVMs, listErr := vm.List(context.Background(), expName)
+	if listErr != nil && !errors.Is(listErr, vm.ErrPartialList) {
+		return nil, listErr
 	}
 
 	if slices.ContainsFunc(labels, func(label string) bool { return strings.EqualFold(label, "all") }) {
-		return allVMs, nil
+		return allVMs, listErr
 	}
 
 	var matchedVMs []mm.VM
@@ -270,7 +272,19 @@ func listVMsByLabel(expName string, labels []string) ([]mm.VM, error) {
 		return nil, fmt.Errorf("no VMs matched label(s): %s", strings.Join(labels, ", "))
 	}
 
-	return matchedVMs, nil
+	return matchedVMs, listErr
+}
+
+// warnPartialList logs err when it wraps vm.ErrPartialList, and returns the
+// other errors: vm info shows the VMs it has with a partial list.
+func warnPartialList(expName string, err error) error {
+	if !errors.Is(err, vm.ErrPartialList) {
+		return err
+	}
+
+	plog.Warn(plog.TypeSystem, "showing the VMs minimega did not report as configured", "exp", expName, "err", err)
+
+	return nil
 }
 
 type vmInfoFilter struct {
@@ -433,8 +447,9 @@ func vmTargetNamesForCommand(cmd *cobra.Command, args []string, running bool) (s
 		return "", nil, errors.New("must provide at least one VM label filter")
 	}
 
+	// a VM minimega did not report matches by the labels the topology gives it
 	vms, err := listVMsByLabel(expName, labels)
-	if err != nil {
+	if err != nil && !errors.Is(err, vm.ErrPartialList) {
 		return "", nil, err
 	}
 
@@ -556,7 +571,7 @@ func listVMInfoVMs(cmd *cobra.Command, args []string) ([]mm.VM, error) {
 		}
 
 		vms, err = listVMsByLabel(args[0], labels)
-		if err != nil {
+		if err := warnPartialList(args[0], err); err != nil {
 			err := util.HumanizeError(err, "Unable to get a filtered list of VMs")
 
 			return nil, err.Humanized()
@@ -565,7 +580,7 @@ func listVMInfoVMs(cmd *cobra.Command, args []string) ([]mm.VM, error) {
 		switch len(args) {
 		case 1:
 			vms, err = vm.List(context.Background(), args[0])
-			if err != nil {
+			if err := warnPartialList(args[0], err); err != nil {
 				err := util.HumanizeError(err, "Unable to get a list of VMs")
 
 				return nil, err.Humanized()

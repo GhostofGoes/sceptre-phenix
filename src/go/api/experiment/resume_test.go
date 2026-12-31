@@ -862,7 +862,7 @@ func TestFinishStart(t *testing.T) { //nolint:paralleltest // replaces package g
 			name: "delayed VMs out of time stop the experiment", ctx: expired,
 			steps:       pendingSteps{delays: hour},
 			want:        []string{"handling delayed VMs: "},
-			wantCleared: []string{"exp", "exp"},
+			wantCleared: []string{"exp"},
 		},
 	}
 

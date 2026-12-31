@@ -22,6 +22,10 @@ type TopologySpec interface { //nolint:interfacebloat // legacy interface
 
 	// accepts name of default bridge
 	Init(string) error
+
+	// ValidateC2Delays checks the delay.c2 hostnames once the apps ran;
+	// the argument tells whether the pre-start apps ran.
+	ValidateC2Delays(bool) error
 }
 
 // NetworkSegment is a layer-2 segment of a topology: the node interfaces that

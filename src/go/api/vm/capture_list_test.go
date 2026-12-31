@@ -31,6 +31,7 @@ func TestCaptureLists(t *testing.T) {
 		{name: "a running experiment", started: startTime, captures: captures, want: sorted, wantListings: 1},
 		{name: "no captures", started: startTime, want: []mm.Capture{}, wantListings: 1},
 		{name: "a stopped experiment", captures: captures, want: []mm.Capture{}, wantListings: 0},
+		{name: "a dry run", started: dryRunTime, captures: captures, want: []mm.Capture{}, wantListings: 0},
 	}
 
 	for _, tc := range tests {

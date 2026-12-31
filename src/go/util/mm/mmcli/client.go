@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -349,6 +351,20 @@ func conn() (*miniclient.Conn, error) {
 // kept from minimega is good only while the count stays the same.
 func Redials() uint64 {
 	return redials.Load()
+}
+
+// Started returns when minimega made its command socket, which it does when it
+// starts, or zero while there is no socket: minimega removes it when it stops.
+// An answer kept from minimega is good only while Started stays the same. Unlike
+// Redials, it shows a restart before the next command finds the old connection
+// broken.
+func Started() time.Time {
+	info, err := os.Stat(filepath.Join(common.MinimegaBase, "minimega"))
+	if err != nil {
+		return time.Time{}
+	}
+
+	return info.ModTime()
 }
 
 // markDead flags the given connection for replacement on the next call, but only

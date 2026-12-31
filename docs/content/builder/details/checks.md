@@ -53,15 +53,16 @@ or the experiment from starting also
 | `device.ntp-server.no-mgmt` | The Vyatta and VyOS routers get no NTP server, unless an `ntp` app of the scenario names one. VLAN `mgmt` matches in any case. |
 | `device.enable-ssh.invalid` | phēnix doesn't enable SSH. Only Vyatta and VyOS routers read this annotation. |
 | `device.autotunnel.invalid` | phēnix skips each bad entry, and opens no tunnel for a value that isn't a list of texts. Ports are 1 to 65535, and a `dport` of `VNC`, in any case, permits an empty host. |
-| `device.default-apps.invalid` | phēnix runs its default apps. The text `"false"` isn't `false`. |
+| `device.default-apps.invalid` | phēnix refuses to create or start the experiment. The value is not `true` or `false`, such as the text `"maybe"`. |
 | `device.set-hostname.invalid` | phēnix sets the hostname. |
 
 Devices from included topologies and external devices get none of these
 warnings, but phēnix still reads the `ntp-server` label of an external
-device. A device whose `phenix/default-apps` annotation is `false` isn't
-configured by the phēnix apps, so it gets no warning about its OS type,
-interfaces, OSPF or `vrouter/enable-ssh`. It still gets the others. phēnix
-matches interface names in any case, so `ETH0` names `eth0`.
+device. A device whose `phenix/default-apps` annotation is `false` (or the
+text `"false"` or `"0"`, or the number `0`) isn't configured by the phēnix
+apps, so it gets no warning about its OS type, interfaces, OSPF or
+`vrouter/enable-ssh`. It still gets the others. phēnix matches interface names
+in any case, so `ETH0` names `eth0`.
 
 ### Fixing an Issue in One Step
 

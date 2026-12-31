@@ -1,10 +1,11 @@
 ## ELASTIC SERVER ##
 
 {{- range .Exp.Topology.FindNodesWithLabels "soh-elastic-server" }}
-## VM: {{ .General.Hostname }} ##
+## VM: {{ .ScriptWord "hostname" .General.Hostname }} ##
+{{- $node := . }}
 {{- $hostname := .General.Hostname }}
 {{- range $i, $drive := .Hardware.Drives }}
-disk snapshot {{ $drive.Image }} {{ $.Exp.DriveSnapshotName $hostname $i }}
+disk snapshot {{ $node.ScriptWord (printf "drive %d image" (addInt $i 1)) $drive.Image }} {{ $.Exp.DriveSnapshotName $hostname $i }}
 {{- end }}
 {{- $firstDrive := index .Hardware.Drives 0 }}
 {{- if gt (len .Injections) 0 }}
@@ -12,33 +13,34 @@ disk inject {{ $.Exp.SnapshotName .General.Hostname }}:{{ $firstDrive.GetInjectP
 {{- end }}
 clear vm config
 {{- if ne (index $.Exp.Schedules .General.Hostname) "" }}
-vm config schedule {{ index $.Exp.Schedules .General.Hostname }}
+vm config schedule {{ .ScriptWord "schedule host" (index $.Exp.Schedules .General.Hostname) }}
 {{- end }}
 {{- if .Hardware.Machine }}
 vm config machine {{ .Hardware.Machine }}
 {{- end }}
 vm config vcpus {{ .Hardware.VCPU }}
-vm config cpu {{ .Hardware.CPU }}
+vm config cpu {{ .ScriptWord "CPU" .Hardware.CPU }}
 vm config memory {{ .Hardware.Memory }}
 vm config snapshot true
-vm config disk {{ .Hardware.DiskConfig ($.Exp.SnapshotName .General.Hostname) }}
+vm config disk {{ .DiskConfig ($.Exp.SnapshotName .General.Hostname) }}
 {{- if .Hardware.VGA }}
 vm config vga {{ .Hardware.VGA }}
 {{- end }}
-vm config net {{ .Network.InterfaceConfig }}
+vm config net {{ .InterfaceConfig }}
 {{- if eq .General.VMType "kvm" }}
 .preprocess false vm config qemu-override "-vnc unix:" "-vnc lossy=on,vnc=unix:"
 {{- end }}
-vm launch {{ .General.VMType }} {{ .General.Hostname }}
+vm launch {{ .ScriptWord "VM type" .General.VMType }} {{ .General.Hostname }}
 {{- end }}
 
 ## CAPTURE/MONITOR VMS ##
 
 {{- range .Exp.Topology.FindNodesWithLabels "soh-monitor-node" }}
-## VM: {{ .General.Hostname }} ##
+## VM: {{ .ScriptWord "hostname" .General.Hostname }} ##
+        {{- $node := . }}
         {{- $hostname := .General.Hostname }}
         {{- range $i, $drive := .Hardware.Drives }}
-disk snapshot {{ $drive.Image }} {{ $.Exp.DriveSnapshotName $hostname $i }}
+disk snapshot {{ $node.ScriptWord (printf "drive %d image" (addInt $i 1)) $drive.Image }} {{ $.Exp.DriveSnapshotName $hostname $i }}
         {{- end }}
         {{- $firstDrive := index .Hardware.Drives 0 }}
         {{- if gt (len .Injections) 0 }}
@@ -46,24 +48,24 @@ disk inject {{ $.Exp.SnapshotName .General.Hostname }}:{{ $firstDrive.GetInjectP
         {{- end }}
 clear vm config
         {{- if ne (index $.Exp.Schedules .General.Hostname) "" }}
-vm config schedule {{ index $.Exp.Schedules .General.Hostname }}
+vm config schedule {{ .ScriptWord "schedule host" (index $.Exp.Schedules .General.Hostname) }}
         {{- end }}
         {{- if .Hardware.Machine }}
 vm config machine {{ .Hardware.Machine }}
         {{- end }}
 vm config vcpus {{ .Hardware.VCPU }}
-vm config cpu {{ .Hardware.CPU }}
+vm config cpu {{ .ScriptWord "CPU" .Hardware.CPU }}
 vm config memory {{ .Hardware.Memory }}
 vm config snapshot true
-vm config disk {{ .Hardware.DiskConfig ($.Exp.SnapshotName .General.Hostname) }}
+vm config disk {{ .DiskConfig ($.Exp.SnapshotName .General.Hostname) }}
         {{- if .Hardware.VGA }}
 vm config vga {{ .Hardware.VGA }}
         {{- end }}
-vm config net {{ .Network.InterfaceConfig }}
+vm config net {{ .InterfaceConfig }}
 {{- if eq .General.VMType "kvm" }}
 .preprocess false vm config qemu-override "-vnc unix:" "-vnc lossy=on,vnc=unix:"
 {{- end }}
-vm launch {{ .General.VMType }} {{ .General.Hostname }}
+vm launch {{ .ScriptWord "VM type" .General.VMType }} {{ .General.Hostname }}
 {{- end }}
 
 vm launch

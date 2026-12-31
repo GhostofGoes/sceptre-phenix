@@ -118,7 +118,7 @@ func TestConfigSchemaDocumented(t *testing.T) {
 }
 
 // missingJSONFields returns the JSON name of each field of model that schema
-// has no property for.
+// has no property for, but for the fields that JSON leaves out.
 func missingJSONFields(schema *openapi3.Schema, model reflect.Type) []string {
 	var missing []string
 
@@ -126,6 +126,10 @@ func missingJSONFields(schema *openapi3.Schema, model reflect.Type) []string {
 		field := model.Field(index)
 
 		jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if jsonName == "-" {
+			continue
+		}
+
 		if jsonName == "" {
 			jsonName = field.Name
 		}

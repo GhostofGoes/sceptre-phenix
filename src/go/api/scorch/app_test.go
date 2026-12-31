@@ -542,6 +542,12 @@ func TestScorchConfigure(t *testing.T) { //nolint:paralleltest // replaces packa
 	if err := (Scorch{}).Configure(context.Background(), exp); err == nil || !strings.HasPrefix(err.Error(), "decoding app metadata") {
 		t.Errorf("Configure() of metadata that does not decode error = %v, want a decoding error", err)
 	}
+
+	scorchApp.SetMetadata(map[string]any{"runs": []any{map[string]any{"start": []any{"typo"}}}})
+
+	if err := (Scorch{}).Configure(context.Background(), exp); !errors.Is(err, scorchmd.ErrUndefinedComponent) {
+		t.Errorf("Configure() of a run with an undefined component error = %v, want %v", err, scorchmd.ErrUndefinedComponent)
+	}
 }
 
 // appNoWrite makes dir read-only until the test ends, skipping the test for
@@ -583,6 +589,13 @@ func TestRunningErrors(t *testing.T) { //nolint:paralleltest // replaces package
 		},
 		{name: "a run past the last", runID: 1, want: "invalid Scorch run ID for experiment scorch-test"},
 		{name: "a negative run", runID: -1, want: "invalid Scorch run ID for experiment scorch-test"},
+		{
+			name: "a run with an undefined component", setup: func(_ *testing.T, exp *types.Experiment, _ *atomic.Bool) {
+				spec, _ := exp.Spec.(*v1.ExperimentSpec)
+				spec.ScenarioF.AppsF[0].SetMetadata(map[string]any{"runs": []any{map[string]any{"stop": []any{"typo"}}}})
+			},
+			want: `stop stage: "typo": component is not defined`,
+		},
 		{
 			name: "a run directory that cannot be removed", setup: func(t *testing.T, exp *types.Experiment, _ *atomic.Bool) {
 				t.Helper()
@@ -819,27 +832,19 @@ func TestArchiveRunWithoutData(t *testing.T) { //nolint:paralleltest // replaces
 	}
 }
 
-// startFilebeat starts nothing when Filebeat is off or not installed, and
-// stopFilebeat has nothing to stop then, so it checks no process.
-func TestFilebeatNotStarted(t *testing.T) { //nolint:paralleltest // sets PATH
+// startFilebeat starts nothing when Filebeat is not installed.
+func TestFilebeatNotInstalled(t *testing.T) { //nolint:paralleltest // sets PATH
 	t.Setenv("PATH", t.TempDir())
 
-	for name, enabled := range map[string]bool{"Filebeat off": false, "Filebeat not installed": true} {
-		t.Run(name, func(t *testing.T) {
-			fake := appUseShell(t)
-			s := Scorch{md: scorchmd.ScorchMetadata{Filebeat: scorchmd.FilebeatSpec{Enabled: enabled}}}
+	fake := appUseShell(t)
 
-			cmd, port, err := s.startFilebeat(context.Background(), t.TempDir())
-			if cmd != nil || port != 0 || err != nil {
-				t.Errorf("startFilebeat() = %v, %d, %v, want nil, 0, nil", cmd, port, err)
-			}
+	cmd, port, err := Scorch{}.startFilebeat(context.Background(), t.TempDir())
+	if cmd != nil || port != 0 || err != nil {
+		t.Errorf("startFilebeat() = %v, %d, %v, want nil, 0, nil", cmd, port, err)
+	}
 
-			polltest.Within(t, "stopFilebeat(nil)", func() { s.stopFilebeat(context.Background(), cmd, port) })
-
-			if fake.asked != 0 {
-				t.Errorf("ProcessExists asked %d times, want 0", fake.asked)
-			}
-		})
+	if fake.asked != 0 {
+		t.Errorf("ProcessExists asked %d times, want 0", fake.asked)
 	}
 }
 
@@ -1006,11 +1011,17 @@ func TestFilebeatStopAfterExit(t *testing.T) { //nolint:paralleltest // replaces
 }
 
 // A run with Filebeat inputs starts Filebeat before its stages and stops it
-// after them.
+// after them, also when only the run turns Filebeat on.
 func TestRunningWithFilebeatStarted(t *testing.T) { //nolint:paralleltest // replaces package state
 	useMinimega(t, nil)
 	exp, calls := scorchExperiment(t)
 	appFilebeat(exp, map[string]any{"filebeat.inputs": []any{map[string]any{"type": "log"}}})
+
+	md := exp.Apps()[0].Metadata()
+	run, _ := md["runs"].([]any)[0].(map[string]any) //nolint:forcetypeassert // set by scorchExperiment
+	run["filebeat"] = md["filebeat"]
+	delete(md, "filebeat")
+
 	args := appFakeFilebeat(t, "#!/bin/sh", "exit 0")
 	fake := appUseShell(t, true, false)
 

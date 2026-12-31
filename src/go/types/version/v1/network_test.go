@@ -245,12 +245,17 @@ func TestNetworkInterfaceConfig(t *testing.T) {
 	}}
 
 	want := "phenix,EXP br0,MGMT,00:11:22:33:44:55,e1000,qinq br0,X,virtio"
-	if got := n.InterfaceConfig(); got != want {
-		t.Errorf("InterfaceConfig() = %q, want %q", got, want)
+	if got, err := n.InterfaceConfig(); err != nil || got != want {
+		t.Errorf("InterfaceConfig() = %q, %v, want %q", got, err, want)
 	}
 
-	if got := (Network{}).InterfaceConfig(); got != "" {
-		t.Errorf("InterfaceConfig() with no interfaces = %q, want empty", got)
+	if got, err := (Network{}).InterfaceConfig(); err != nil || got != "" {
+		t.Errorf("InterfaceConfig() with no interfaces = %q, %v, want empty", got, err)
+	}
+
+	null := Network{InterfacesF: []*Interface{{BridgeF: testBridge, VLANF: "EXP"}, nil}}
+	if got, err := null.InterfaceConfig(); err == nil || err.Error() != "interface 2 is null" {
+		t.Errorf("InterfaceConfig() with a null interface = %q, %v, want error %q", got, err, "interface 2 is null")
 	}
 }
 

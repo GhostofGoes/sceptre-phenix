@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -97,6 +98,9 @@ type scorchFake struct {
 	cleanupOnly   bool
 	polls         int
 	final         string
+	errText       string // why the run failed, once it has ended
+	endPolls      int    // the polls after which the run ends once it is canceled
+	canceled      bool
 	omitExecuting bool
 	onStart       func()
 }
@@ -120,7 +124,7 @@ func (f *scorchFake) pipelines() map[string]any {
 		f.polls++
 
 		switch {
-		case f.polls == 1:
+		case f.polls == 1, f.canceled && f.polls <= f.endPolls:
 			nodes = []map[string]any{
 				node("configure", "", "running"), node("start", "", "unknown"), node("ping", "start", "unknown"),
 				node("cleanup", "", "unknown"), node("done", "", "unknown"),
@@ -139,10 +143,12 @@ func (f *scorchFake) pipelines() map[string]any {
 		}
 	}
 
-	body := map[string]any{
-		"pipelines": []any{map[string]any{"name": "baseline", "hasCleanup": true, "pipeline": nodes}},
-		"running":   -1,
+	pipeline := map[string]any{"name": "baseline", "hasCleanup": true, "pipeline": nodes}
+	if f.errText != "" && len(executing) == 0 {
+		pipeline["error"] = f.errText
 	}
+
+	body := map[string]any{"pipelines": []any{pipeline}, "running": -1}
 
 	if !f.omitExecuting {
 		body["executing"] = executing
@@ -172,6 +178,10 @@ func (f *scorchFake) handle(w http.ResponseWriter, r *http.Request) {
 
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete:
+		f.mu.Lock()
+		f.canceled = true
+		f.mu.Unlock()
+
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		weberrorBody(w, http.StatusNotFound, "Scorch run not found")
@@ -192,6 +202,7 @@ func TestExpCmdScorchOnServer(t *testing.T) { //nolint:paralleltest // replaces 
 		name    string
 		args    []string
 		final   string
+		errText string
 		path    string
 		wantOut []string
 		wantErr string
@@ -218,6 +229,20 @@ func TestExpCmdScorchOnServer(t *testing.T) { //nolint:paralleltest // replaces 
 			wantErr: `Scorch run 0 of experiment exp ended with done status "failure"`,
 		},
 		{
+			name:    "failure with its reason",
+			final:   "failure",
+			errText: "start component fail1: failing as instructed\n",
+			path:    "/api/v1/experiments/exp/scorch/pipelines/0",
+			wantErr: `ended with done status "failure": start component fail1: failing as instructed`,
+		},
+		{
+			name:    "failure outside of the stages",
+			final:   "success",
+			errText: "archiving the run: no space left on device",
+			path:    "/api/v1/experiments/exp/scorch/pipelines/0",
+			wantErr: `ended with done status "success": archiving the run: no space left on device`,
+		},
+		{
 			name:  "cleanup",
 			args:  []string{"--cleanup"},
 			final: "success",
@@ -240,7 +265,7 @@ func TestExpCmdScorchOnServer(t *testing.T) { //nolint:paralleltest // replaces 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &scorchFake{final: tt.final}
+			fake := &scorchFake{final: tt.final, errText: tt.errText}
 			server := newFakeServer(t, fake.handle)
 			expCmdUseSocket(t, server.socket)
 
@@ -385,32 +410,73 @@ func TestExpCmdScorchOnOlderServer(t *testing.T) { //nolint:paralleltest // repl
 	}
 }
 
-// An interrupt while experiment scorch waits cancels the run on the server.
+// An interrupt while experiment scorch waits cancels the run on the server and
+// waits until the run's stop and cleanup stages have ended. Only a failure of
+// those stages, or that they do not end, is an error other than the cancel.
 func TestScorchWaitCancelsOnInterrupt(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	const (
+		canceled = "Canceled Scorch run 0 of experiment exp on the phenix server\n" +
+			"Waiting for the stop and cleanup stages of Scorch run 0\n"
+		pipelines = "/api/v1/experiments/exp/scorch/pipelines"
+	)
 
-	fake := &scorchFake{final: "success", onStart: cancel}
-	server := newFakeServer(t, fake.handle)
-
-	var out bytes.Buffer
-
-	wait := scorchWait{
-		client: newExperimentClient(server.socket), exp: "exp", run: 0, interval: time.Millisecond, out: &out,
+	tests := map[string]struct {
+		errText    string
+		endPolls   int
+		endTimeout time.Duration
+		wantErr    error
+		wantReason string
+	}{
+		"the run ends": {endPolls: 3, endTimeout: time.Minute, wantErr: context.Canceled},
+		"a cleanup stage fails": {
+			errText:    "qdisc is busy",
+			endPolls:   3,
+			endTimeout: time.Minute,
+			wantErr:    errScorchRunFailed,
+			wantReason: "qdisc is busy",
+		},
+		"the run does not finish": {endPolls: math.MaxInt, endTimeout: 20 * time.Millisecond, wantErr: errScorchStillEnding},
 	}
 
-	if err := wait.startAndWait(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("startAndWait() after an interrupt = %v, want %v", err, context.Canceled)
-	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	got := server.recorded()
-	if last := got[len(got)-1]; last.method != http.MethodDelete || last.path != "/api/v1/experiments/exp/scorch/pipelines/0" {
-		t.Errorf("startAndWait() after an interrupt last sent %s %s, want DELETE of run 0", last.method, last.path)
-	}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
-	if want := "Canceled Scorch run 0 of experiment exp on the phenix server\n"; !strings.HasSuffix(out.String(), want) {
-		t.Errorf("startAndWait() after an interrupt wrote %q, want it to end with %q", out.String(), want)
+			fake := &scorchFake{final: "failure", errText: tc.errText, endPolls: tc.endPolls, onStart: cancel}
+			server := newFakeServer(t, fake.handle)
+
+			var out bytes.Buffer
+
+			wait := scorchWait{
+				client: newExperimentClient(server.socket), exp: "exp", run: 0,
+				interval: time.Millisecond, endTimeout: tc.endTimeout, out: &out,
+			}
+
+			err := wait.startAndWait(ctx)
+			if !errors.Is(err, tc.wantErr) || !strings.Contains(err.Error(), tc.wantReason) {
+				t.Errorf("startAndWait() after an interrupt = %v, want %v with %q", err, tc.wantErr, tc.wantReason)
+			}
+
+			deletes := 0
+
+			for _, r := range server.recorded() {
+				if r.method == http.MethodDelete && r.path == pipelines+"/0" {
+					deletes++
+				}
+			}
+
+			if deletes != 1 {
+				t.Errorf("startAndWait() after an interrupt canceled run 0 %d times, want once", deletes)
+			}
+
+			if !strings.Contains(out.String(), canceled) {
+				t.Errorf("startAndWait() after an interrupt wrote %q, want it to contain %q", out.String(), canceled)
+			}
+		})
 	}
 }

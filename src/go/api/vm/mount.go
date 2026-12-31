@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"phenix/api/experiment"
+	"phenix/util"
 	"phenix/util/mm"
 	"phenix/util/plog"
 )
@@ -159,22 +160,62 @@ func unmountExperiment(expName string) {
 		}
 	}
 
+	removeMountDirs(expName)
+}
+
+// removeMountDirs removes the experiment's mount directory with its empty
+// directories. It never removes what is in them: that is a VM's file system,
+// when an unmount failed, or files that someone else put there.
+func removeMountDirs(expName string) {
 	mountDir := mm.GetLocalMountPath(expName, "")
 
-	if _, err := os.Stat(mountDir); err != nil {
+	entries, err := os.ReadDir(mountDir)
+	if err != nil {
 		return
 	}
 
-	if err := os.RemoveAll(mountDir); err != nil {
-		plog.Warn(
-			plog.TypeSystem,
-			"removing experiment mount directory",
-			"exp",
-			expName,
-			"path",
-			mountDir,
-			"err",
-			err,
-		)
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(mountDir, entry.Name())); err != nil {
+			plog.Warn(plog.TypeSystem, "removing VM mount directory", "exp", expName, "vm", entry.Name(), "err", err)
+		}
 	}
+
+	if err := os.Remove(mountDir); err != nil {
+		plog.Warn(plog.TypeSystem, "removing experiment mount directory", "exp", expName, "path", mountDir, "err", err)
+	}
+}
+
+// vmMountType is the file system type of a VM mount: minimega serves `cc
+// mount` over 9p.
+const vmMountType = "9p"
+
+// Mounted reports whether a VM's file system is mounted at path on this host,
+// whichever process mounted it, such as `phenix vm mount` or phenix ui.
+func Mounted(path string) bool {
+	data, err := os.ReadFile("/proc/self/mounts")
+
+	return err == nil && mountedIn(string(data), path)
+}
+
+// mountedIn reports whether mounts, the content of /proc/mounts, has a VM's
+// file system at path.
+func mountedIn(mounts, path string) bool {
+	path = filepath.Clean(path)
+
+	// The kernel lists the path without symlinks, such as that of a /phenix
+	// that links elsewhere. The last element is left out: a stat of a VM mount
+	// whose VM is gone can hang.
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(dir, filepath.Base(path))
+	}
+
+	fsType := ""
+
+	for _, m := range util.ParseMounts(mounts) {
+		if m.Path == path {
+			fsType = m.Type
+		}
+	}
+
+	return fsType == vmMountType
 }

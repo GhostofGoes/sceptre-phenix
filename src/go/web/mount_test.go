@@ -28,6 +28,33 @@ import (
 	"phenix/web/weberror"
 )
 
+// mountTable is the mount table of the host for the tests that useMountTable:
+// the paths where a VM's file system is mounted.
+var mountTable sync.Map //nolint:gochecknoglobals // see above
+
+// useMountTable makes the handlers look VM mounts up in mountTable, which has
+// paths, until the test ends.
+func useMountTable(t *testing.T, paths ...string) {
+	t.Helper()
+
+	original := vmMounted
+	vmMounted = func(path string) bool {
+		_, ok := mountTable.Load(path)
+
+		return ok
+	}
+
+	for _, path := range paths {
+		mountTable.Store(path, true)
+	}
+
+	t.Cleanup(func() {
+		vmMounted = original
+
+		mountTable.Clear()
+	})
+}
+
 // useTestMount turns vm-mount on and mounts test-vm of test-experiment with files,
 // beside an unmounted sibling test-vm2 that test-vm's name prefixes.
 func useTestMount(t *testing.T) string {
@@ -56,6 +83,8 @@ func useTestMount(t *testing.T) string {
 			t.Fatalf("writing mounted file %s: %v", p, err)
 		}
 	}
+
+	useMountTable(t, base)
 
 	activeMountsMu.Lock()
 	activeMounts[base] = &MountInfo{users: 1, lock: &sync.RWMutex{}}
@@ -216,15 +245,17 @@ func useGatedMount(t *testing.T) *gatedMount {
 
 	originalMount, originalUnmount := mountFilesystem, unmountFilesystem
 
-	mountFilesystem = func(_, name string) error {
+	mountFilesystem = func(exp, name string) error {
 		g.entered <- name
 		<-g.gate
+		mountTable.Store(mm.GetLocalMountPath(exp, name), true)
 
 		return nil
 	}
 
-	unmountFilesystem = func(string, string) error {
+	unmountFilesystem = func(exp, name string) error {
 		g.unmounts.Add(1)
+		mountTable.Delete(mm.GetLocalMountPath(exp, name))
 
 		return nil
 	}
@@ -1104,6 +1135,70 @@ func TestDownloadMountFileAuditsRange(t *testing.T) {
 	wantAudit(t, events(), "file-download", "success", map[string]any{"http.request.range": "bytes=0-3"})
 }
 
+// Another process, such as `phenix vm mount`, can mount and unmount a VM. The
+// API serves the files of such a mount and leaves it mounted, and it mounts a
+// VM again whose mount is gone.
+func TestMountsOfAnotherProcess(t *testing.T) {
+	useTestMount(t)
+
+	var (
+		g    = useGatedMount(t)
+		base = mountServer(t) + "test-vm2"
+		key  = mm.GetLocalMountPath("test-experiment", "test-vm2")
+	)
+
+	g.release()
+
+	// want sends a request, and checks its status and what is mounted then
+	want := func(what, method, route string, status int, mounted, recorded bool) {
+		t.Helper()
+
+		if got := mountStatus(method, base+route); got != status {
+			t.Errorf("%s: %s %s = %d, want %d", what, method, route, got, status)
+		}
+
+		if _, _, ok := mountStateOf(key); vmMounted(key) != mounted || ok != recorded {
+			t.Errorf(
+				"%s: after %s %s, mounted %t and recorded %t, want %t and %t",
+				what,
+				method,
+				route,
+				vmMounted(key),
+				ok,
+				mounted,
+				recorded,
+			)
+		}
+	}
+
+	const files = "/files?path=/"
+
+	want("not mounted", http.MethodGet, files, http.StatusBadRequest, false, false)
+
+	mountTable.Store(key, true)
+
+	const cli = "mounted by the CLI"
+
+	want(cli, http.MethodGet, files, http.StatusOK, true, false)
+	want(cli, http.MethodPost, "/mount", http.StatusOK, true, false)
+	want(cli, http.MethodDelete, "/unmount", http.StatusOK, true, false)
+
+	mountTable.Delete(key)
+
+	const again = "unmounted by the CLI"
+
+	want(again, http.MethodPost, "/mount", http.StatusOK, true, true)
+	mountTable.Delete(key)
+	want(again, http.MethodGet, files, http.StatusBadRequest, false, true)
+	want(again, http.MethodPost, "/mount", http.StatusOK, true, true)
+	mountTable.Delete(key)
+	want(again, http.MethodDelete, "/unmount", http.StatusOK, false, false)
+
+	if got := len(g.entered); got != 2 || g.unmounts.Load() != 0 {
+		t.Errorf("the API mounted %d times and unmounted %d times, want 2 and 0", got, g.unmounts.Load())
+	}
+}
+
 func TestLockMountForFiles(t *testing.T) {
 	const key = "/lock-mount-for-files-test"
 
@@ -1137,6 +1232,12 @@ func TestLockMountForFiles(t *testing.T) {
 					delete(activeMounts, key)
 					activeMountsMu.Unlock()
 				})
+			}
+
+			useMountTable(t, key)
+
+			if tc.info == nil {
+				mountTable.Clear()
 			}
 
 			info, ok := lockMountForFiles(key)

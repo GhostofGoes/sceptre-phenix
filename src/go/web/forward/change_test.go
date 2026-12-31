@@ -477,6 +477,8 @@ func TestAppTunnelCreatesForward(t *testing.T) {
 	fake := &changeMM{host: "node1", vnc: mm.VNCInfo{Host: "node1", Port: 5901}}
 	received := useChangeMM(t, fake, nil)
 
+	startForwards(t)
+
 	pubsub.Publish("create-tunnel", app.CreateTunnel{
 		Experiment: "exp", VM: "vm", Sport: "5901", Dhost: "", Dport: "vnc", User: "app-user",
 	})

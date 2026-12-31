@@ -55,8 +55,8 @@ func filebeatClosedPort(t *testing.T) int {
 }
 
 // stopFilebeat waits for Filebeat to harvest its inputs, then interrupts it.
-// It interrupts Filebeat at once when Filebeat cannot tell its progress, and
-// when the context ends. The cases wait out the real Filebeat delays.
+// It interrupts Filebeat when Filebeat cannot tell its progress, and at once
+// when the context ends. The other cases wait out the real Filebeat delays.
 func TestFilebeatStopWhileRunning(t *testing.T) {
 	t.Parallel()
 
@@ -91,12 +91,9 @@ func TestFilebeatStopWhileRunning(t *testing.T) {
 
 			Scorch{}.stopFilebeat(ctx, cmd, port)
 
-			if took := time.Since(start); took < filebeatScanDelay {
-				t.Errorf("stopFilebeat() returned after %v, want after the %v scan delay", took, filebeatScanDelay)
-			}
-
-			if tc.canceled {
-				_ = cmd.Wait()
+			if took := time.Since(start); (took < filebeatScanDelay) != tc.canceled {
+				t.Errorf("stopFilebeat() returned after %v, want after the %v scan delay unless the context has ended",
+					took, filebeatScanDelay)
 			}
 
 			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || status.Signal() != syscall.SIGINT {
